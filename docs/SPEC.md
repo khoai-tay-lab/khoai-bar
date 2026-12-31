@@ -71,13 +71,13 @@ khoai-bar/
 ```toml
 [appearance]
 theme_preset = "dark_glass" # "dark_glass" | "light_glass" | "custom"
-bg_color = "#181825"
-bg_alpha = 0.72
+bg_color = "#14141d"
+bg_alpha = 0.78
 text_color = "#cdd6f4"
 accent_color = "#b4befe"
 border_width = 1.0
-border_alpha = 0.14
-corner_radius = 20.0
+border_alpha = 0.09
+corner_radius = 28.0
 bar_height = 56.0
 bottom_margin = 10.0
 island_gap = 14.0
@@ -86,7 +86,7 @@ island_gap = 14.0
 sync_gtk = false
 
 [behavior]
-hide_mode = "smart"         # "always" | "autohide" | "smart"
+hide_mode = "manual"        # "manual" | "always" | "autohide" | "smart"
 hide_delay_ms = 200
 trigger_height_px = 4
 monitor = "primary"         # "primary" or XRandR output name
@@ -98,7 +98,7 @@ right = ["system_stats"]
 
 [modules.launcher]
 enabled = true
-label = "khoai-bar"
+label = "Khoai"
 
 [modules.clock]
 enabled = true
@@ -114,7 +114,7 @@ refresh_interval_ms = 1000
 
 [modules.media]
 enabled = true
-max_title_len = 28
+max_title_len = 20
 
 [modules.battery]
 enabled = true
@@ -126,7 +126,7 @@ command = "khoai-fish"
 [modules.dock]
 enabled = true
 pinned = []                # Desktop IDs or executable names; empty uses GNOME favorites
-icon_size = 34.0
+icon_size = 30.0
 
 ```
 
@@ -134,7 +134,7 @@ icon_size = 34.0
 
 * If `config.toml` does not exist on startup, generate it with safe defaults.
 * If `config.toml` fails to parse, log a concise warning to stderr and fall back to defaults without crashing.
-* Running `khoai-bar --reset-ui` overwrites `appearance` and `behavior` with safe visible defaults (`bg_alpha = 0.72`, `hide_mode = "always"` or `"smart"`, valid dimensions).
+* Running `khoai-bar --reset-ui` overwrites `appearance` and `behavior` with safe visible defaults (`bg_alpha = 0.78`, `hide_mode = "manual"`, valid dimensions).
 * Newly added fields use serde defaults so older configuration files continue to load.
 
 ## 6. X11 Platform Specification
@@ -153,17 +153,19 @@ icon_size = 34.0
 3. **Dynamic Struts (`_NET_WM_STRUT_PARTIAL`):**
 * `hide_mode == "always"`: Reserve `bar_height + bottom_margin` pixels along the bottom edge of the target monitor so maximized windows do not overlap the bar.
 * `hide_mode == "autohide"` or `"smart"`: Set bottom strut to `0` so maximized/fullscreen windows can use 100% of the screen height.
+* `hide_mode == "manual"`: Reserve `bar_height + bottom_margin` while pinned open. Clicking Hide clears the strut; clicking Pin after a temporary reveal restores it. The manual hidden state starts false and is not persisted.
 
 
 4. **Click-Through (X11 Shape Extension):**
 * Compute bounding rectangles for every rendered island during each layout pass.
 * Apply Shape `Input` rectangles to the X11 window whenever island positions/sizes change so clicks on empty transparent gaps pass directly to windows underneath.
-* When hidden, keep only a thin bottom trigger strip (`trigger_height_px`) active for pointer detection.
+* When hidden, keep only a thin bottom trigger strip (`trigger_height_px`) active for pointer detection. While sliding, use stationary island input rectangles to avoid hover bounce.
 
 
 5. **Smart Auto-hide Detection:**
 * Poll active/top-level X11 windows periodically (lightweight check) to detect if any window on the target monitor is maximized vertically/both or fullscreen.
 * Slide bar down when occluded in `smart` mode; slide back up on desktop or when the pointer hits the bottom trigger strip.
+* In `manual` mode, the bar remains visible until Hide is clicked. A hidden bar opens from the global-pointer trigger zone, remains open within the keep-open zone, and slides down after `hide_delay_ms` outside that zone.
 
 
 
@@ -172,17 +174,19 @@ icon_size = 34.0
 ### Main Bar (`src/ui/bar.rs`)
 
 * Full-width transparent container aligned to the bottom edge of the target monitor with `bottom_margin`.
-* Islands arranged in three flex regions: `left`, `center`, `right`.
+* Compact islands are arranged in three regions: `left`, `center`, `right`, with visible click-through gaps between groups. The default clock and App Dock form a centered group.
 * Each island uses:
-* Filled rounded rectangle (`bg_color` with `bg_alpha`, `corner_radius`).
+* Equal-height filled pills (`bg_color` with `bg_alpha`, `corner_radius` capped at half the bar height).
 * Subtle outer stroke (`border_width`, white/tint with `border_alpha`).
 * Smooth hover highlight and click responsiveness.
 
 
 * Right-clicking any island toggles the Settings Panel. The settings button is a standalone circular island with a Painter-drawn gear. Left-clicking it launches `gnome-control-center`; right-clicking it toggles the Settings Panel. Hovering the gear shows `Left-click: Ubuntu Settings | Right-click: Taskbar Settings`.
+* In manual mode, a circular Hide/Pin button sits next to the gear. It participates in the Shape input mask and shows `Hide taskbar` or `Pin taskbar` on hover.
 * The system stats island optionally paints a 30-sample CPU sparkline and a RAM usage ring using the active accent color.
+* A subtle divider separates telemetry from battery status when both are present.
 * Enabled media and `khoai-fish` pills appear when applicable. Media defaults to the left region; `khoai-fish` defaults to the right. Their region can be changed in Layout. The media pill appears only when an MPRIS player is present.
-* The App Dock defaults to the center region after the clock. It combines pins with normal X11 windows, loads desktop icons from XDG locations, and marks running and focused apps. Clicking focuses a running window or launches a closed app. Its island participates in the Shape input mask.
+* The App Dock defaults to the center region after the clock. It combines pins with normal X11 windows, prefers scalable or high-resolution XDG icons, and scales them into uniform padded boxes with smooth filtering. Small accent marks indicate running apps. Clicking focuses a running window or launches a closed app. Its island participates in the Shape input mask.
 * Battery appears inside system stats when the battery and system stats modules are enabled and UPower reports a present primary battery.
 * Clicking the clock toggles the Dashboard. It is a separate normal X11 viewport positioned above the bar on the selected monitor, so the dock input shape remains based only on bar islands.
 
@@ -192,7 +196,7 @@ Standalone lightweight floating window with 4 tabs:
 
 1. **Appearance:** Dark Glass, Light Glass, and Custom presets, hex inputs and color pickers for `bg_color`, `text_color`, and `accent_color`, plus live sliders for `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, and `island_gap`.
 2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`, `dock`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`). Media title length, dock icon size, and `khoai-fish` command are editable here.
-3. **Behavior:** Mode selector (`always`, `autohide`, `smart`), `hide_delay_ms`, `trigger_height_px`, monitor selector.
+3. **Behavior:** Mode selector (`manual`, `always`, `autohide`, `smart`), `hide_delay_ms`, `trigger_height_px`, monitor selector.
 4. **System & Presets:** GTK sync on Save, Apply GTK Theme Now, Remove GTK Theme, Save, Revert, and Reset Defaults. Reset Defaults previews until saved.
 
 The panel runs in a separate native viewport. Its input does not change the dock's X11 Shape mask. GTK rules are placed between `/* BEGIN KHOAI-BAR THEME */` and `/* END KHOAI-BAR THEME */` in GTK3 and GTK4 `gtk.css`; applying replaces only that block, removing strips it, and the first write creates `gtk.css.bak` when an unmarked file already exists.

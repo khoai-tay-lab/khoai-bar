@@ -272,7 +272,7 @@ fn index_icon(icons: &mut HashMap<String, PathBuf>, path: &Path) {
 
 fn icon_score(path: &Path) -> u16 {
     if path.extension().is_some_and(|ext| ext == "svg") {
-        return 475;
+        return 375;
     }
     let name = path.to_string_lossy();
     for (directory, score) in [
@@ -348,6 +348,15 @@ fn gnome_favorites() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_resolution_prefers_usable_png_then_scalable_fallback() {
+        let png_48 = Path::new("/icons/48x48/apps/editor.png");
+        let svg = Path::new("/icons/scalable/apps/editor.svg");
+        let png_32 = Path::new("/icons/32x32/apps/editor.png");
+        assert!(icon_score(png_48) > icon_score(svg));
+        assert!(icon_score(svg) > icon_score(png_32));
+    }
 
     #[test]
     fn pinned_and_running_windows_share_one_app() {

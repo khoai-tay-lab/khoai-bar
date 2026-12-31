@@ -11,6 +11,7 @@ rectangle "khoai-bar" {
   usecase "Reload configuration" as Reload
   usecase "Show clock and telemetry" as Display
   usecase "Manage bar visibility" as Visibility
+  usecase "Pin or temporarily hide bar" as ManualVisibility
   usecase "Manage settings with live preview" as Settings
   usecase "Launch Ubuntu Settings" as Ubuntu
   usecase "Apply or remove GTK theme" as Gtk
@@ -26,6 +27,7 @@ User --> Start
 User --> Reload
 User --> Display
 User --> Visibility
+User --> ManualVisibility
 User --> Settings
 User --> Ubuntu
 User --> Gtk
@@ -37,6 +39,7 @@ User --> Calendar
 User --> AppDock
 WM --> Start
 WM --> Visibility
+ManualVisibility ..> Visibility : <<extend>>
 WM --> AppDock
 Players --> Media
 UPower --> Battery

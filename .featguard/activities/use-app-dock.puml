@@ -4,8 +4,11 @@ start
 :Read configured pins or GNOME favorites;
 :Poll normal X11 client windows and focused window;
 :Match windows to desktop entries and merge with pins;
-:Resolve XDG PNG or SVG icons, or paint fallback badges;
-:Paint configured-size app icons with comfortable spacing and running or focused indicators in rounded island;
+:Prefer XDG PNG icons at 48 pixels or larger;
+:Use scalable SVG before smaller raster icons;
+:Downsample large icons smoothly and preserve aspect ratio;
+:Paint icons in uniform padded square boxes with subtle hover tint;
+:Paint tiny centered accent marks for running apps;
 if (User left-clicks app?) then (yes)
   if (App has running window?) then (yes)
     :Send X11 active-window message to focus it;

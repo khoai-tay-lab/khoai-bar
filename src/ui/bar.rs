@@ -26,16 +26,18 @@ struct Island {
 
 const BODY_FONT_SIZE: f32 = 16.0;
 const CLOCK_FONT_SIZE: f32 = 17.0;
-const PILL_INSET: f32 = 20.0;
-const STATS_SPACING: f32 = 14.0;
+const PILL_INSET: f32 = 16.0;
+const STATS_SPACING: f32 = 12.0;
+const STATS_SEPARATOR_SPACE: f32 = 11.0;
 const SPARKLINE_GAP: f32 = 8.0;
 const SPARKLINE_WIDTH: f32 = 54.0;
 const SPARKLINE_HEIGHT: f32 = 20.0;
 const RAM_RING_RADIUS: f32 = 8.0;
 const RAM_RING_ADVANCE: f32 = 26.0;
 const BATTERY_ADVANCE: f32 = 30.0;
-const DOCK_INSET: f32 = 12.0;
-const DOCK_ICON_GAP: f32 = 12.0;
+const DOCK_INSET: f32 = 10.0;
+const DOCK_ICON_GAP: f32 = 8.0;
+const MANUAL_BUTTON_WIDTH: f32 = 42.0;
 
 pub struct BarApp {
     config: ConfigStore,
@@ -63,6 +65,8 @@ pub struct BarApp {
     last_pointer_zones: PointerZones,
     pointer_query_failed: bool,
     occluded: bool,
+    manual_hidden: bool,
+    manual_hide_pending: bool,
     hidden: f32,
     last_frame: Instant,
     last_scale: f32,
@@ -111,6 +115,8 @@ impl BarApp {
             last_pointer_zones: PointerZones::default(),
             pointer_query_failed: false,
             occluded: false,
+            manual_hidden: false,
+            manual_hide_pending: false,
             hidden: 0.0,
             last_frame: now,
             last_scale: 0.0,
@@ -166,6 +172,10 @@ impl BarApp {
     }
 
     fn apply_runtime_config(&mut self, ctx: &egui::Context) {
+        if self.config.current.behavior.hide_mode != "manual" {
+            self.manual_hidden = false;
+            self.manual_hide_pending = false;
+        }
         let config = &self.config.current;
         let _ = self.fish_request.send(fish::Request::SetCommand(
             config.modules.khoai_fish.command.clone(),
@@ -177,7 +187,10 @@ impl BarApp {
         match self.platform.select_monitor(&config.behavior.monitor) {
             Ok(_) => {
                 position_window(ctx, self.platform.monitor, config);
-                if let Err(error) = self.platform.update_strut(config, ctx.pixels_per_point()) {
+                if let Err(error) =
+                    self.platform
+                        .update_strut(config, ctx.pixels_per_point(), self.manual_hidden)
+                {
                     eprintln!("khoai-bar: strut update failed: {error}");
                 }
             }
@@ -353,7 +366,7 @@ impl BarApp {
         }
         if let Some(battery) = self.battery_data() {
             if content > 0.0 {
-                content += STATS_SPACING;
+                content += STATS_SEPARATOR_SPACE * 2.0 + 1.0;
             }
             content += BATTERY_ADVANCE + width(&format!("{:.0}%", battery.percentage));
         }
@@ -452,7 +465,12 @@ impl BarApp {
         }
         if let Some(battery) = self.battery_data() {
             if x > rect.left() + PILL_INSET {
-                x += STATS_SPACING;
+                x += STATS_SEPARATOR_SPACE;
+                painter.line_segment(
+                    [Pos2::new(x, center_y - 11.0), Pos2::new(x, center_y + 11.0)],
+                    Stroke::new(1.0_f32, with_alpha(text_color, 0.18)),
+                );
+                x += STATS_SEPARATOR_SPACE + 1.0;
             }
             let outline = Rect::from_min_size(Pos2::new(x, center_y - 7.5), Vec2::new(21.0, 15.0));
             painter.rect_stroke(
@@ -519,8 +537,8 @@ impl BarApp {
                             .x;
                         let item_width = match name.as_str() {
                             "system_stats" => self.stats_width(ui),
-                            "media" => text_width + 84.0,
-                            "khoai_fish" => text_width + 58.0,
+                            "media" => text_width + 64.0,
+                            "khoai_fish" => text_width + 42.0,
                             _ => text_width + PILL_INSET * 2.0,
                         };
                         (name.clone(), text, item_width)
@@ -552,6 +570,9 @@ impl BarApp {
         let left = make_group(&left_names);
         let center = make_group(&center_names);
         let mut right = make_group(&right_names);
+        if config.behavior.hide_mode == "manual" {
+            right.push(("manual_toggle".into(), String::new(), MANUAL_BUTTON_WIDTH));
+        }
         right.push((
             "settings".into(),
             String::new(),
@@ -564,12 +585,13 @@ impl BarApp {
         let left_width = group_width(&left);
         let center_width = group_width(&center);
         let right_width = group_width(&right);
-        let padding = 14.0;
+        let padding = 28.0;
+        let group_gap = gap.max(20.0);
         let center_start = ((width - center_width) / 2.0)
-            .max(padding + left_width + gap)
+            .max(padding + left_width + group_gap)
             .min(
-                (width - padding - right_width - gap - center_width)
-                    .max(padding + left_width + gap),
+                (width - padding - right_width - group_gap - center_width)
+                    .max(padding + left_width + group_gap),
             );
         let mut islands = Vec::new();
         for (group, start) in [
@@ -646,13 +668,12 @@ impl BarApp {
                 rect.center().y - 4.0,
             );
             let hovered = hover == Some(index);
-            let icon_size = size * if hovered { 1.12 } else { 1.0 };
-            let icon_rect = Rect::from_center_size(center, Vec2::splat(icon_size));
+            let icon_rect = Rect::from_center_size(center, Vec2::splat(size - 4.0));
             if hovered || app.active {
                 ui.painter().rect_filled(
-                    icon_rect.expand(3.5),
+                    Rect::from_center_size(center, Vec2::splat(size + 4.0)),
                     9.0,
-                    with_alpha(accent, if app.active { 0.20 } else { 0.12 }),
+                    with_alpha(accent, if hovered { 0.18 } else { 0.10 }),
                 );
             }
             let texture = app.icon.as_ref().and_then(|path| {
@@ -662,9 +683,15 @@ impl BarApp {
                     .as_ref()
             });
             if let Some(texture) = texture {
+                let [width, height] = texture.size();
+                let fit = (size - 4.0) / width.max(height) as f32;
+                let image_rect = Rect::from_center_size(
+                    center,
+                    Vec2::new(width as f32 * fit, height as f32 * fit),
+                );
                 ui.painter().image(
                     texture.id(),
-                    icon_rect,
+                    image_rect,
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                     Color32::WHITE,
                 );
@@ -729,7 +756,10 @@ impl eframe::App for BarApp {
         if (scale - self.last_scale).abs() > f32::EPSILON {
             self.last_scale = scale;
             position_window(ctx, self.platform.monitor, &self.config.current);
-            if let Err(error) = self.platform.update_strut(&self.config.current, scale) {
+            if let Err(error) =
+                self.platform
+                    .update_strut(&self.config.current, scale, self.manual_hidden)
+            {
                 eprintln!("khoai-bar: strut update failed: {error}");
             }
         }
@@ -741,6 +771,7 @@ impl eframe::App for BarApp {
         let should_hide = match config.behavior.hide_mode.as_str() {
             "always" => false,
             "autohide" => true,
+            "manual" => self.manual_hidden,
             _ => self.occluded,
         };
         if should_hide {
@@ -756,20 +787,28 @@ impl eframe::App for BarApp {
                 Err(_) => {}
             }
         }
-        let target = visibility_target(
-            self.hidden,
-            should_hide,
-            self.last_pointer_zones,
-            &mut self.left_keep_open_at,
-            now,
-            Duration::from_millis(config.behavior.hide_delay_ms),
-        );
+        let target = if self.manual_hide_pending {
+            self.left_keep_open_at = None;
+            1.0
+        } else {
+            visibility_target(
+                self.hidden,
+                should_hide,
+                self.last_pointer_zones,
+                &mut self.left_keep_open_at,
+                now,
+                Duration::from_millis(config.behavior.hide_delay_ms),
+            )
+        };
         let step = dt / 0.22;
         if self.hidden < target {
             self.hidden = (self.hidden + step).min(target);
         }
         if self.hidden > target {
             self.hidden = (self.hidden - step).max(target);
+        }
+        if self.hidden >= 1.0 {
+            self.manual_hide_pending = false;
         }
         let eased = self.hidden * self.hidden * (3.0 - 2.0 * self.hidden);
         let y = eased * height;
@@ -779,7 +818,7 @@ impl eframe::App for BarApp {
             .show(ctx, |ui| {
                 let islands = self.islands(ui, y);
                 let appearance = self.config.current.appearance.clone();
-                let bg = parse_color(&appearance.bg_color, Color32::from_rgb(24, 24, 37));
+                let bg = parse_color(&appearance.bg_color, Color32::from_rgb(20, 20, 29));
                 let text = parse_color(&appearance.text_color, Color32::from_rgb(205, 214, 244));
                 let accent =
                     parse_color(&appearance.accent_color, Color32::from_rgb(180, 190, 254));
@@ -798,6 +837,12 @@ impl eframe::App for BarApp {
                         response.on_hover_text(
                             "Left-click: Ubuntu Settings | Right-click: Taskbar Settings",
                         )
+                    } else if island.id == "manual_toggle" {
+                        response.on_hover_text(if self.manual_hidden {
+                            "Pin taskbar"
+                        } else {
+                            "Hide taskbar"
+                        })
                     } else if island.id == "dock" {
                         let hover = dock_hover_index(
                             response.hover_pos(),
@@ -825,8 +870,10 @@ impl eframe::App for BarApp {
                     };
                     let radius = if island.id == "settings" {
                         island.rect.height() / 2.0
+                    } else if island.id == "manual_toggle" {
+                        island.rect.width() / 2.0
                     } else {
-                        appearance.corner_radius
+                        appearance.corner_radius.min(island.rect.height() / 2.0)
                     };
                     ui.painter().rect_filled(island.rect, radius, fill);
                     if response.hovered() {
@@ -836,7 +883,9 @@ impl eframe::App for BarApp {
                     ui.painter().rect_stroke(
                         island.rect,
                         radius,
-                        if island.id == "settings" && response.hovered() {
+                        if (island.id == "settings" || island.id == "manual_toggle")
+                            && response.hovered()
+                        {
                             Stroke::new(
                                 appearance.border_width.max(1.0),
                                 with_alpha(accent, (appearance.border_alpha + 0.25).min(1.0)),
@@ -859,8 +908,8 @@ impl eframe::App for BarApp {
                             text,
                         );
                         let button = Rect::from_center_size(
-                            Pos2::new(island.rect.right() - 27.0, island.rect.center().y),
-                            Vec2::splat(34.0),
+                            Pos2::new(island.rect.right() - 23.0, island.rect.center().y),
+                            Vec2::splat(30.0),
                         );
                         let button_hovered =
                             response.hover_pos().is_some_and(|pos| button.contains(pos));
@@ -887,8 +936,8 @@ impl eframe::App for BarApp {
                         }
                     } else if island.id == "khoai_fish" {
                         ui.painter().circle_filled(
-                            Pos2::new(island.rect.left() + 22.0, island.rect.center().y),
-                            5.0,
+                            Pos2::new(island.rect.left() + 15.0, island.rect.center().y),
+                            4.0,
                             if self.fish_running {
                                 accent
                             } else {
@@ -896,7 +945,7 @@ impl eframe::App for BarApp {
                             },
                         );
                         ui.painter().text(
-                            Pos2::new(island.rect.left() + 38.0, island.rect.center().y),
+                            Pos2::new(island.rect.left() + 27.0, island.rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             &island.text,
                             FontId::proportional(BODY_FONT_SIZE),
@@ -906,6 +955,13 @@ impl eframe::App for BarApp {
                         paint_gear(
                             ui.painter(),
                             island.rect,
+                            if response.hovered() { accent } else { text },
+                        );
+                    } else if island.id == "manual_toggle" {
+                        paint_manual_toggle(
+                            ui.painter(),
+                            island.rect,
+                            self.manual_hidden,
                             if response.hovered() { accent } else { text },
                         );
                     } else {
@@ -928,6 +984,18 @@ impl eframe::App for BarApp {
                         if let Err(error) = Command::new("gnome-control-center").spawn() {
                             eprintln!("khoai-bar: could not open Ubuntu Settings: {error}");
                         }
+                    } else if island.id == "manual_toggle" && response.clicked() {
+                        self.manual_hidden = !self.manual_hidden;
+                        self.manual_hide_pending = self.manual_hidden;
+                        self.left_keep_open_at = None;
+                        if let Err(error) = self.platform.update_strut(
+                            &self.config.current,
+                            scale,
+                            self.manual_hidden,
+                        ) {
+                            eprintln!("khoai-bar: strut update failed: {error}");
+                        }
+                        ctx.request_repaint();
                     } else if island.id == "clock" && response.clicked() {
                         let mut dashboard =
                             self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
@@ -1023,7 +1091,17 @@ fn load_icon(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
     } else {
         std::fs::read(path).ok()?
     };
-    let rgba = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let mut rgba = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let longest = rgba.width().max(rgba.height());
+    if longest > 96 {
+        let fit = 96.0 / longest as f32;
+        rgba = image::imageops::resize(
+            &rgba,
+            (rgba.width() as f32 * fit).round().max(1.0) as u32,
+            (rgba.height() as f32 * fit).round().max(1.0) as u32,
+            image::imageops::FilterType::Lanczos3,
+        );
+    }
     let size = [rgba.width() as usize, rgba.height() as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
     Some(ctx.load_texture(
@@ -1036,9 +1114,11 @@ fn load_icon(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
 fn truncate_title(title: &str, max_len: usize) -> String {
     let mut chars = title.chars();
     let mut short: String = chars.by_ref().take(max_len).collect();
-    if chars.next().is_some() {
-        short.push('…');
+    if chars.next().is_none() {
+        return short;
     }
+    short.pop();
+    short.push('…');
     short
 }
 
@@ -1065,6 +1145,28 @@ fn paint_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
     }
     painter.add(egui::Shape::closed_line(outline, stroke));
     painter.circle_stroke(center, radius * 0.27, stroke);
+}
+
+fn paint_manual_toggle(painter: &egui::Painter, rect: Rect, hidden: bool, color: Color32) {
+    let center = rect.center();
+    let direction = if hidden { -1.0 } else { 1.0 };
+    let tip = Pos2::new(center.x, center.y + direction * 5.0);
+    let stroke = Stroke::new(2.0_f32, color);
+    painter.line_segment(
+        [Pos2::new(center.x - 7.0, center.y - direction * 2.0), tip],
+        stroke,
+    );
+    painter.line_segment(
+        [tip, Pos2::new(center.x + 7.0, center.y - direction * 2.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(center.x - 7.0, center.y + direction * 10.0),
+            Pos2::new(center.x + 7.0, center.y + direction * 10.0),
+        ],
+        Stroke::new(1.5_f32, color.gamma_multiply(0.65)),
+    );
 }
 
 fn paint_media_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -1163,6 +1265,16 @@ fn position_window(ctx: &egui::Context, monitor: Monitor, config: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_title_fits_limit_with_single_ellipsis() {
+        assert_eq!(
+            truncate_title("Long YouTube movie title", 20),
+            "Long YouTube movie …"
+        );
+        assert_eq!(truncate_title("short", 20), "short");
+        assert_eq!(truncate_title("áéíóú", 4), "áéí…");
+    }
 
     #[test]
     fn visibility_waits_after_leaving_keep_open_and_cancels_on_return() {

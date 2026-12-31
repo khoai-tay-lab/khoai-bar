@@ -165,17 +165,17 @@ impl X11Platform {
             AtomEnum::ATOM,
             &[self.atoms.skip_taskbar, self.atoms.skip_pager],
         )?;
-        self.update_strut(config, scale)?;
+        self.update_strut(config, scale, false)?;
         self.set_input_rects(&[])?;
         self.conn.flush()?;
         Ok(())
     }
 
-    pub fn update_strut(&self, config: &Config, scale: f32) -> Result<()> {
+    pub fn update_strut(&self, config: &Config, scale: f32, manual_hidden: bool) -> Result<()> {
         let Some(window) = self.window else {
             return Ok(());
         };
-        let reserve = bottom_strut(self.root_height, self.monitor, config, scale);
+        let reserve = bottom_strut(self.root_height, self.monitor, config, scale, manual_hidden);
         let start_x = i32::from(self.monitor.x).max(0) as u32;
         let end_x = (i32::from(self.monitor.x) + i32::from(self.monitor.width) - 1).max(0) as u32;
         self.conn.change_property32(
@@ -428,8 +428,16 @@ impl X11Platform {
     }
 }
 
-fn bottom_strut(root_height: u16, monitor: Monitor, config: &Config, scale: f32) -> u32 {
-    if config.behavior.hide_mode != "always" {
+fn bottom_strut(
+    root_height: u16,
+    monitor: Monitor,
+    config: &Config,
+    scale: f32,
+    manual_hidden: bool,
+) -> u32 {
+    if config.behavior.hide_mode != "always"
+        && (config.behavior.hide_mode != "manual" || manual_hidden)
+    {
         return 0;
     }
     let monitor_bottom = i32::from(monitor.y) + i32::from(monitor.height);
@@ -493,9 +501,15 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 1146);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 1146);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, true), 1146);
         config.behavior.hide_mode = "smart".into();
-        assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 0);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 0);
+        config.behavior.hide_mode = "autohide".into();
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 0);
+        config.behavior.hide_mode = "manual".into();
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 1146);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, true), 0);
     }
 
     #[test]

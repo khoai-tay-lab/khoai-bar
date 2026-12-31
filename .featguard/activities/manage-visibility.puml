@@ -1,39 +1,52 @@
 @startuml
 title Manage Bar Visibility
 start
-if (Always mode?) then (yes)
-  :Keep islands visible;
-  :Reserve bar height and margin with a root-relative bottom strut;
-else (no)
-  :Clear bottom strut;
-  if (Smart mode?) then (yes)
-    :Check maximized and fullscreen windows on target monitor;
-  endif
-  if (Hide condition active?) then (yes)
-    :Query global pointer on X11 root;
-    :Evaluate fixed trigger and keep-open zones on target monitor;
-    if (Bar fully hidden?) then (yes)
-      if (Pointer in trigger zone?) then (yes)
-        :Slide islands up immediately;
-      else (no)
-        :Remain hidden;
-      endif
+:Read configured hide mode and runtime manual_hidden state;
+if (Manual mode?) then (yes)
+  if (Hide or Pin clicked?) then (yes)
+    :Toggle manual_hidden;
+    :Update bottom strut immediately;
+    if (Now manually hidden?) then (yes)
+      :Slide down past the pointer once;
     else (no)
-      if (Pointer in keep-open zone?) then (yes)
-        :Cancel hide countdown;
-        :Keep islands visible or slide them up;
-      else (no)
-        :Start or continue hide countdown;
-        if (Hide delay elapsed?) then (yes)
-          :Slide islands down;
-        else (no)
-          :Keep islands visible;
-        endif
-      endif
+      :Pin visible and cancel hide countdown;
+    endif
+  endif
+  if (Manually hidden?) then (yes)
+    :Clear bottom strut;
+    :Enable pointer-driven temporary reveal;
+  else (no)
+    :Reserve bar height and margin;
+    :Keep islands visible;
+  endif
+else (no)
+  if (Always mode?) then (yes)
+    :Reserve bar height and margin;
+    :Keep islands visible;
+  else (no)
+    :Clear bottom strut;
+    if (Smart mode?) then (yes)
+      :Check maximized and fullscreen windows on target monitor;
+    endif
+    :Enable pointer-driven visibility when hide condition is active;
+  endif
+endif
+if (Pointer-driven visibility active?) then (yes)
+  :Query global pointer on X11 root;
+  :Evaluate fixed trigger and keep-open zones on target monitor;
+  if (Fully hidden?) then (yes)
+    if (Pointer in trigger zone?) then (yes)
+      :Slide islands up immediately;
     endif
   else (no)
-    :Cancel hide countdown;
-    :Keep islands visible or slide them up;
+    if (Pointer in keep-open zone?) then (yes)
+      :Cancel hide countdown and keep visible;
+    else (no)
+      :Start or continue hide countdown;
+      if (Hide delay elapsed?) then (yes)
+        :Slide islands down;
+      endif
+    endif
   endif
 endif
 :Keep stationary island input rectangles during slide;

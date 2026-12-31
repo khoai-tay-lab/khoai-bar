@@ -1,22 +1,23 @@
 @startuml
 title Show Clock and Telemetry
 start
-:Receive latest CPU, RAM, MPRIS, UPower, and Fish snapshots;
-:Format local clock;
-:Measure enlarged text and graphics with matching pill insets;
-:Build enabled module labels and App Dock width from layout;
-:Include media, Fish, and App Dock islands in default regions if not assigned;
-:Position left, center, and right pill islands;
-:Place a square gear island after the right pills with island gap;
-:Paint taller themed translucent pills, larger telemetry, and battery if present;
-:Paint scaled media control, Fish state, dock icons, and running and focused indicators when enabled;
-:Paint circular gear, hover tint, border, and tooltip;
+:Receive CPU, RAM, MPRIS, UPower, and Fish snapshots;
+:Format local clock and truncate media title to at most 20 characters;
+:Measure text and graphics with compact pill insets;
+:Build enabled modules and padded App Dock width from layout;
+:Include media, Fish, and App Dock in default regions if unassigned;
+:Center clock and App Dock group between compact left and right groups;
+:Place manual Hide or Pin control when mode is manual, then circular gear;
+:Paint equal-height translucent pills with true default pill corners;
+:Paint telemetry and a divider before battery status when present;
+:Paint Fish state and padded dock icons with running indicators;
+:Paint gear and manual control with hover tint and tooltips;
 if (CPU sparkline enabled?) then (yes)
   :Paint recent CPU samples with accent color;
 endif
 if (RAM ring enabled?) then (yes)
   :Paint RAM fraction with accent color;
 endif
-:Apply stationary pill, App Dock, and gear input rectangles for click-through gaps;
+:Apply stationary island and control rectangles for click-through gaps;
 stop
 @enduml

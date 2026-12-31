@@ -137,10 +137,12 @@ fn set_preset(appearance: &mut Appearance, preset: &str) {
     appearance.theme_preset = preset.into();
     match preset {
         "dark_glass" => {
-            appearance.bg_color = "#181825".into();
+            appearance.bg_color = "#14141d".into();
             appearance.text_color = "#cdd6f4".into();
             appearance.accent_color = "#b4befe".into();
-            appearance.bg_alpha = 0.72;
+            appearance.bg_alpha = 0.78;
+            appearance.border_width = 1.0;
+            appearance.border_alpha = 0.09;
         }
         "light_glass" => {
             appearance.bg_color = "#f4f4f8".into();
@@ -217,7 +219,7 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
         .changed();
     *changed |= ui
         .add(
-            egui::Slider::new(&mut config.modules.media.max_title_len, 4..=120)
+            egui::Slider::new(&mut config.modules.media.max_title_len, 4..=20)
                 .text("Media title length"),
         )
         .changed();
@@ -278,7 +280,7 @@ fn behavior(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
     egui::ComboBox::from_label("Mode")
         .selected_text(&config.behavior.hide_mode)
         .show_ui(ui, |ui| {
-            for mode in ["always", "autohide", "smart"] {
+            for mode in ["manual", "always", "autohide", "smart"] {
                 *changed |= ui
                     .selectable_value(&mut config.behavior.hide_mode, mode.into(), mode)
                     .changed();

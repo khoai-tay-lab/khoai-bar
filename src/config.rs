@@ -34,13 +34,13 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme_preset: "dark_glass".into(),
-            bg_color: "#181825".into(),
-            bg_alpha: 0.72,
+            bg_color: "#14141d".into(),
+            bg_alpha: 0.78,
             text_color: "#cdd6f4".into(),
             accent_color: "#b4befe".into(),
             border_width: 1.0,
-            border_alpha: 0.14,
-            corner_radius: 20.0,
+            border_alpha: 0.09,
+            corner_radius: 28.0,
             bar_height: 56.0,
             bottom_margin: 10.0,
             island_gap: 14.0,
@@ -66,7 +66,7 @@ pub struct Behavior {
 impl Default for Behavior {
     fn default() -> Self {
         Self {
-            hide_mode: "smart".into(),
+            hide_mode: "manual".into(),
             hide_delay_ms: 200,
             trigger_height_px: 4,
             monitor: "primary".into(),
@@ -117,7 +117,7 @@ impl Default for Dock {
         Self {
             enabled: true,
             pinned: Vec::new(),
-            icon_size: 34.0,
+            icon_size: 30.0,
         }
     }
 }
@@ -133,7 +133,7 @@ impl Default for Media {
     fn default() -> Self {
         Self {
             enabled: true,
-            max_title_len: 28,
+            max_title_len: 20,
         }
     }
 }
@@ -177,7 +177,7 @@ impl Default for Launcher {
     fn default() -> Self {
         Self {
             enabled: true,
-            label: "khoai-bar".into(),
+            label: "Khoai".into(),
         }
     }
 }
@@ -335,9 +335,9 @@ impl Config {
         }
         if !matches!(
             self.behavior.hide_mode.as_str(),
-            "always" | "autohide" | "smart"
+            "always" | "autohide" | "smart" | "manual"
         ) {
-            self.behavior.hide_mode = "smart".into();
+            self.behavior.hide_mode = "manual".into();
         }
         self.behavior.trigger_height_px = self.behavior.trigger_height_px.clamp(1, 24);
         self.modules.system_stats.refresh_interval_ms = self
@@ -345,7 +345,7 @@ impl Config {
             .system_stats
             .refresh_interval_ms
             .clamp(250, 60_000);
-        self.modules.media.max_title_len = self.modules.media.max_title_len.clamp(4, 120);
+        self.modules.media.max_title_len = self.modules.media.max_title_len.clamp(4, 20);
         if !self.modules.dock.icon_size.is_finite() {
             self.modules.dock.icon_size = Dock::default().icon_size;
         }
@@ -377,10 +377,10 @@ mod tests {
         let path = test_path();
         let store = ConfigStore::at_path(path.clone(), false).unwrap();
         assert!(path.exists());
-        assert_eq!(store.current.behavior.hide_mode, "smart");
+        assert_eq!(store.current.behavior.hide_mode, "manual");
         fs::write(&path, "[appearance\nbroken").unwrap();
         let recovered = ConfigStore::at_path(path.clone(), false).unwrap();
-        assert_eq!(recovered.current.appearance.bg_alpha, 0.72);
+        assert_eq!(recovered.current.appearance.bg_alpha, 0.78);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -395,15 +395,15 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, toml::to_string(&custom).unwrap()).unwrap();
         let reset = ConfigStore::at_path(path.clone(), true).unwrap();
-        assert_eq!(reset.current.appearance.bg_alpha, 0.72);
-        assert_eq!(reset.current.behavior.hide_mode, "smart");
+        assert_eq!(reset.current.appearance.bg_alpha, 0.78);
+        assert_eq!(reset.current.behavior.hide_mode, "manual");
         assert_eq!(reset.current.layout.left, vec!["clock"]);
         assert!(!reset.current.modules.launcher.enabled);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
-    fn older_config_uses_phase_two_defaults() {
+    fn older_config_uses_current_defaults() {
         let old = r##"
 [appearance]
 bg_color = "#123456"
@@ -414,19 +414,19 @@ enabled = true
         assert_eq!(config.appearance.theme_preset, "dark_glass");
         assert_eq!(config.appearance.bg_color, "#123456");
         assert_eq!(config.appearance.bar_height, 56.0);
-        assert_eq!(config.appearance.corner_radius, 20.0);
+        assert_eq!(config.appearance.corner_radius, 28.0);
         assert_eq!(config.appearance.bottom_margin, 10.0);
         assert_eq!(config.appearance.island_gap, 14.0);
         assert!(!config.theme.sync_gtk);
         assert!(config.modules.system_stats.show_sparkline);
         assert!(config.modules.system_stats.show_ram_ring);
         assert!(config.modules.media.enabled);
-        assert_eq!(config.modules.media.max_title_len, 28);
+        assert_eq!(config.modules.media.max_title_len, 20);
         assert!(config.modules.battery.enabled);
         assert!(config.modules.khoai_fish.enabled);
         assert_eq!(config.modules.khoai_fish.command, "khoai-fish");
         assert!(config.modules.dock.enabled);
         assert!(config.modules.dock.pinned.is_empty());
-        assert_eq!(config.modules.dock.icon_size, 34.0);
+        assert_eq!(config.modules.dock.icon_size, 30.0);
     }
 }

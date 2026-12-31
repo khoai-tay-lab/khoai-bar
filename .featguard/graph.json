@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Reads GNOME favorites when no pins are configured, resolves desktop entries and PNG or SVG icons from XDG data locations, merges pinned and running apps, and launches closed apps in detached sessions.",
+      "description": "Reads GNOME favorites when no pins are configured, resolves desktop entries and prefers high-resolution XDG PNG icons with scalable fallback, merges pinned and running apps, and launches closed apps in detached sessions.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -15,13 +15,14 @@
       "invariants": [
         "Pinned and running references to the same desktop app produce one dock entry.",
         "Closed apps launch without inheriting the bar's standard streams.",
-        "Missing desktop entries or icons use safe names and a UI fallback badge."
+        "Missing desktop entries or icons use safe names and a UI fallback badge.",
+        "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons."
       ]
     },
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents media, battery, Dashboard, Khoai Fish, App Dock, and enlarged appearance defaults.",
+      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents Phase 4 compact appearance and manual visibility defaults alongside media, battery, Dashboard, Khoai Fish, and App Dock behavior.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -65,7 +66,7 @@
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration, including appearance presets, GTK sync, telemetry visuals, media, battery, Khoai Fish, and App Dock options.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with compact dark-glass appearance defaults and manual visibility as the default mode.",
       "files": [
         "src/config.rs"
       ],
@@ -76,9 +77,10 @@
         "Reset UI restores appearance and behavior defaults while preserving layout and module preferences.",
         "Appearance dimensions and visibility settings remain within safe valid ranges.",
         "Older TOML files load new settings through serde defaults.",
-        "Media title length is clamped and an empty Khoai Fish command is replaced with its default.",
+        "Media title length is clamped to 4–20 characters and an empty Khoai Fish command is replaced with its default.",
         "Dock icon size is finite and clamped to a usable range; an empty pinned list permits GNOME favorite fallback.",
-        "Default appearance uses a 56-point bar, 20-point corners, 10-point bottom margin, and 14-point island gaps; default dock icons are 34 points."
+        "Default appearance uses a 56-point bar, 28-point corners, 10-point bottom margin, 14-point island gaps, and 30-point dock icons.",
+        "Manual is the default hide mode; always, autohide, and smart remain valid configuration values."
       ]
     },
     "dashboard": {
@@ -133,7 +135,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders proportionally spaced launcher, clock, telemetry, battery, media, Khoai Fish, and App Dock islands with readable text and a standalone circular gear, animates visibility, and routes app, clock, and gear clicks to their actions.",
+      "description": "Renders compact equal-height launcher, clock, telemetry, battery, media, Khoai Fish, and App Dock pills with a circular gear and manual Hide/Pin control; animates visibility and routes clicks to their actions.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -153,9 +155,11 @@
       "invariants": [
         "The root viewport clears to transparent.",
         "Stationary island rectangles drive the X11 input shape during slide animations while transparent gaps remain click-through.",
-        "Hidden autohide and smart modes retain a bottom trigger strip.",
+        "Hidden autohide, smart, and manual modes retain a bottom trigger strip.",
         "The bar opens from the trigger zone when hidden, stays visible in the keep-open zone, and starts its hide delay only after the pointer leaves that zone.",
+        "Manual mode starts pinned and visible; Hide clears the strut and slides down, and Pin restores visibility and the strut.",
         "The gear island has equal width and height, uses half its height as the corner radius, and remains in the X11 input shape.",
+        "The manual Hide/Pin control remains in the X11 input shape while visible or sliding.",
         "Left-clicking the gear spawns Ubuntu Settings; right-clicking any island toggles the Settings Panel directly.",
         "The clock toggles the separate Dashboard viewport without changing the dock input shape.",
         "The App Dock island participates in the input shape and focuses a running window or launches a closed app on left-click.",
@@ -179,7 +183,7 @@
     "settings-panel": {
       "id": "settings-panel",
       "name": "Interactive settings panel",
-      "description": "Displays a separate four-tab native viewport for live appearance, layout, behavior, GTK, media, battery, Khoai Fish, and App Dock configuration changes with Save, Revert, and Reset Defaults actions.",
+      "description": "Displays a separate four-tab native viewport for live appearance, layout, manual or automatic visibility behavior, GTK, media, battery, Khoai Fish, and App Dock configuration changes with Save, Revert, and Reset Defaults actions.",
       "files": [
         "src/ui/settings.rs"
       ],
@@ -190,7 +194,8 @@
       "invariants": [
         "Panel changes preview on the main bar before Save.",
         "Save persists current settings, Revert reloads the disk configuration, and Reset Defaults previews defaults until saved.",
-        "The settings viewport remains separate from the dock input shape."
+        "The settings viewport remains separate from the dock input shape.",
+        "Behavior mode selection includes manual, always, autohide, and smart."
       ]
     },
     "system-telemetry": {
@@ -216,7 +221,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative struts and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, and discovers or activates normal X11 application windows.",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative dynamic struts and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, and discovers or activates normal X11 application windows.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -227,7 +232,8 @@
       "invariants": [
         "Monitor geometry includes its XRandR origin.",
         "Transparent gaps are excluded from the X11 input shape.",
-        "Always mode reserves the target monitor's bar height and bottom margin using a root-relative bottom strut; autohide and smart modes reserve zero.",
+        "Always mode reserves the target monitor's bar height and bottom margin; autohide and smart reserve zero.",
+        "Manual mode reserves the root-relative bottom strut while pinned and reserves zero while manually hidden.",
         "Smart visibility checks only windows intersecting the target monitor.",
         "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones.",
         "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows."

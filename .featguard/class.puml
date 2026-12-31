@@ -28,7 +28,11 @@ class Appearance {
 class Theme {
   +sync_gtk: bool
 }
-class Behavior
+class Behavior {
+  +hide_mode: String
+  +hide_delay_ms: u64
+  +trigger_height_px: u16
+}
 class Layout
 class Modules
 class Launcher
@@ -57,7 +61,7 @@ class X11Platform {
   +monitor: Monitor
   +connect(monitor_name)
   +attach(window, config, scale)
-  +update_strut(config, scale)
+  +update_strut(config, scale, manual_hidden)
   +set_input_rects(rects)
   +pointer_zones(config, scale): PointerZones
   +has_maximized_window()
@@ -113,6 +117,8 @@ class Catalog {
   +apps(pinned, windows): Vec<App>
 }
 class BarApp {
+  +manual_hidden: bool
+  +manual_hide_pending: bool
   +new(config, platform, receiver, interval)
   +update(context, frame)
   +process_panel(context)

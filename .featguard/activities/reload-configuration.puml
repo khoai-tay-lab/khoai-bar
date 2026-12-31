@@ -11,7 +11,8 @@ if (File changed?) then (yes)
   endif
   :Update panel state, collector interval, Fish command, and App Dock pins;
   :Select configured monitor;
-  :Update viewport position and strut;
+  :Reset runtime manual hidden state if leaving manual mode;
+  :Update viewport position and strut for current manual state;
 endif
 stop
 @enduml
