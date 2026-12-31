@@ -94,7 +94,7 @@ trigger_height_px = 4
 monitor = "primary"         # "primary" or XRandR output name
 
 [layout]
-left = ["media"]
+left = ["media", "telemetry"]
 center = ["dock"]
 right = ["system_stats", "clock"]
 
@@ -156,13 +156,13 @@ enabled = false
 
 
 3. **Dynamic Struts (`_NET_WM_STRUT_PARTIAL`):**
-* `hide_mode == "always"`: Reserve `bar_height + bottom_margin` pixels along the bottom edge of the target monitor so maximized windows do not overlap the bar.
+* `hide_mode == "always"`: Reserve `bar_height + 2 × bottom_margin` pixels along the bottom edge of the target monitor, leaving equal space above and below the pills.
 * `hide_mode == "autohide"` or `"smart"`: Set bottom strut to `0` so maximized/fullscreen windows can use 100% of the screen height.
-* `hide_mode == "manual"`: Reserve `bar_height + bottom_margin` while pinned open. Clicking Hide clears the strut; clicking Pin after a temporary reveal restores it. The manual hidden state starts false and is not persisted.
+* `hide_mode == "manual"`: Reserve `bar_height + 2 × bottom_margin` while pinned open. Clicking Hide clears the strut; clicking Pin after a temporary reveal restores it. The manual hidden state starts false and is not persisted.
 
 
 4. **Click-Through (X11 Shape Extension):**
-* Compute bounding rectangles for every rendered island during each layout pass.
+* Compute bounding rectangles for every rendered island during each layout pass. The transparent margins above and below the centered pills are excluded from Shape `Input`.
 * Apply Shape `Input` rectangles to the X11 window whenever island positions/sizes change so clicks on empty transparent gaps pass directly to windows underneath.
 * When hidden, keep only a thin bottom trigger strip (`trigger_height_px`) active for pointer detection. While sliding, use stationary island input rectangles to avoid hover bounce.
 
@@ -178,21 +178,22 @@ enabled = false
 
 ### Main Bar (`src/ui/bar.rs`)
 
-* Full-width transparent container aligned to the bottom edge of the target monitor with `bottom_margin`.
+* Full-width transparent container aligned to the bottom edge of the target monitor. Islands sit at `bottom_margin` from both the top and bottom edges of the reserved band.
 * The App Dock is centered at half the monitor width. Other center-slot modules sit to its left. Left and right groups use the same `edge_margin`, with the manual Hide/Pin control last on the right.
 * Dock icons, the grid button, media controls, status graphics and text, the clock, and the Hide/Pin icon are aligned to each island midpoint.
 * Each island uses:
 * Equal-height filled pills (`bg_color` with `bg_alpha`, `corner_radius` capped at half the bar height).
 * Subtle outer stroke (`border_width`, white/tint with `border_alpha`).
-* A low-alpha hover tint over the base dark fill and a soft border change.
+* A very low-alpha hover tint over the base dark fill and a soft border change.
 
 
 * Right-clicking an island has no Settings action. The optional circular gear button launches `gnome-control-center` when `modules.settings_button.enabled` is true.
 * In manual mode, a Hide/Pin button is the far-right island. It participates in the Shape input mask and shows `Hide taskbar` or `Pin taskbar` on hover.
-* The system stats island paints concise CPU and RAM percentages, optional CPU sparkline and RAM ring, a battery icon, Wi-Fi signal, Bluetooth state, and speaker with volume percentage. Wi-Fi hover shows SSID; Bluetooth click toggles power; volume click mutes and scroll adjusts it. Status commands run on a worker thread.
-* A subtle divider separates telemetry from battery status when both are present.
+* The separate telemetry island paints CPU percentage and optional sparkline, plus RAM percentage and optional ring. It defaults to the left beside media. The CPU label reserves enough width for `100%` so the sparkline stays fixed as the value changes.
+* The right system status island paints the battery icon and percentage when present, Wi-Fi signal, Bluetooth state, and speaker with volume percentage. Wi-Fi hover shows SSID; Bluetooth click toggles power; volume click mutes and scroll adjusts it. Status commands run on a worker thread.
 * Enabled media and `khoai-fish` pills appear when applicable. Media defaults to the left region; `khoai-fish` is disabled by default. Their region can be changed in Layout. The media pill appears only when an MPRIS player is present.
-* The App Dock combines pins with normal X11 windows, prefers high-resolution PNG icons and scalable SVG fallback, and scales them into larger, vertically centered square boxes with balanced padding and linear filtering. A separator divides pinned and temporary running apps; focused apps have a brighter highlight, without marks under running icons. Clicking an app focuses or launches it. Its 2x2 grid button sends the GNOME Applications shortcut through XTest, with command fallbacks. Its island participates in the Shape input mask.
+* The App Dock combines pins with normal X11 windows, prefers high-resolution PNG icons and scalable SVG fallback, and scales them into larger, vertically centered square boxes with balanced padding and linear filtering. Icon pixels outside rounded corners are alpha masked. A separator divides pinned and temporary running apps; open unfocused apps have a subtle translucent background and the focused app has a stronger one, without marks under running icons. Clicking an app focuses or launches it. Its 2x2 grid button sends the GNOME Applications shortcut through XTest, with command fallbacks. Its island participates in the Shape input mask.
+* The UI loads an installed system TTF with Vietnamese glyph coverage before painting text.
 * Battery appears inside system stats when the battery and system stats modules are enabled and UPower reports a present primary battery.
 * Clicking the clock toggles the Dashboard. It is a separate normal X11 viewport positioned above the bar on the selected monitor, so the dock input shape remains based only on bar islands.
 
@@ -201,7 +202,7 @@ enabled = false
 Standalone lightweight floating window with 4 tabs:
 
 1. **Appearance:** Dark Glass, Light Glass, and Custom presets, hex inputs and color pickers for `bg_color`, `text_color`, and `accent_color`, plus live sliders for `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, `island_gap`, and `edge_margin`.
-2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`, `dock`, `settings_button`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`). The dock stays centered. Media title length, dock icon size, and `khoai-fish` command are editable here.
+2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`, `dock`, `settings_button`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`), including the separate CPU/RAM island. The dock stays centered. Media title length, dock icon size, and `khoai-fish` command are editable here.
 3. **Behavior:** Mode selector (`manual`, `always`, `autohide`, `smart`), `hide_delay_ms`, `trigger_height_px`, monitor selector.
 4. **System & Presets:** GTK sync on Save, Apply GTK Theme Now, Remove GTK Theme, Save, Revert, and Reset Defaults. Reset Defaults previews until saved.
 

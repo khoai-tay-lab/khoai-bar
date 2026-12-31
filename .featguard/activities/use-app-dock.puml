@@ -5,12 +5,13 @@ start
 :Poll normal X11 client windows and focused window;
 :Merge pinned and running apps while retaining pin state;
 :Select high-resolution PNG icons or scalable SVG fallback;
-:Downsample large icons smoothly into larger, evenly spaced square boxes with balanced padding;
+:Downsample large icons smoothly and alpha-mask rounded corners;
 :Center dock island at half the selected monitor width;
 :Draw a 2x2 Applications grid button;
 :Separate pinned and temporary running apps;
 :Center icons and grid button at the pill midpoint;
-:Use a brighter focused highlight without marks below running icons;
+:Paint subtle background for open unfocused apps and stronger background for focused app;
+:Keep marks below running icons absent;
 if (Grid button clicked?) then (yes)
   :Send Super+A through XTest;
   if (XTest failed?) then (yes)

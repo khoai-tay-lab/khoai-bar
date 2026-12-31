@@ -16,12 +16,12 @@ if (Manual mode?) then (yes)
     :Clear bottom strut;
     :Enable pointer-driven temporary reveal;
   else (no)
-    :Reserve bar height and margin;
+    :Reserve bar height plus two equal margins;
     :Keep islands visible;
   endif
 else (no)
   if (Always mode?) then (yes)
-    :Reserve bar height and margin;
+    :Reserve bar height plus two equal margins;
     :Keep islands visible;
   else (no)
     :Clear bottom strut;
@@ -49,7 +49,8 @@ if (Pointer-driven visibility active?) then (yes)
     endif
   endif
 endif
-:Keep stationary island input rectangles during slide;
+:Keep stationary pill input rectangles during slide;
+:Keep top and bottom transparent margins click-through;
 :Keep bottom trigger strip active while hidden or sliding;
 stop
 @enduml

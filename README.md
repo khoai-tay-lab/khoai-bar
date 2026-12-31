@@ -26,7 +26,8 @@ the GNOME Applications shortcut through X11, and app icons focus or launch X11 w
 `modules.dock.pinned` using desktop IDs or executable names. An empty list
 uses GNOME favorite apps when available.
 
-The right island shows CPU, RAM, battery, Wi-Fi, Bluetooth, and volume. Hover
+The left telemetry island shows CPU and RAM. The right status island shows
+battery, Wi-Fi, Bluetooth, and volume. Hover
 Wi-Fi for the SSID, click Bluetooth to toggle power, and click or scroll volume
 to mute or adjust it. The clock opens Dashboard. The far-right Hide/Pin button
 controls manual visibility. The launcher, Fish, and Ubuntu Settings button are

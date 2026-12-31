@@ -12,7 +12,8 @@ actor "Khoai Fish process" as Fish
 rectangle "khoai-bar" {
   usecase "Start floating bar" as Start
   usecase "Reload configuration" as Reload
-  usecase "Show clock and compact status" as Display
+  usecase "Show clock, telemetry, and status" as Display
+  usecase "View CPU and RAM" as Telemetry
   usecase "Manage bar visibility" as Visibility
   usecase "Pin or temporarily hide bar" as ManualVisibility
   usecase "Retained settings panel" as Settings
@@ -33,6 +34,7 @@ rectangle "khoai-bar" {
 User --> Start
 User --> Reload
 User --> Display
+User --> Telemetry
 User --> Visibility
 User --> ManualVisibility
 User --> Ubuntu
@@ -59,6 +61,7 @@ Fish --> ToggleFish
 Start ..> Display : <<include>>
 Start ..> Visibility : <<include>>
 Start ..> AppDock : <<include>>
+Display ..> Telemetry : <<include>>
 Display ..> Battery : <<include>>
 Display ..> Wifi : <<include>>
 Display ..> Bluetooth : <<include>>

@@ -2,7 +2,7 @@
 title Start Floating Bar
 start
 :Parse CLI arguments;
-:Open or create configuration with dark-glass, centered dock, and manual visibility defaults;
+:Open or create configuration with dark-glass, left telemetry, centered dock, and manual visibility defaults;
 if (Reset UI requested?) then (yes)
   :Restore appearance and behavior defaults;
   :Save configuration;
@@ -11,7 +11,8 @@ endif
 :Select XRandR target monitor;
 :Start background system, MPRIS, UPower, Fish, and desktop status workers;
 :Load desktop catalog and GNOME favorites;
-:Create transparent floating dock viewport;
-:Apply X11 hints, pinned manual strut, and input shape;
+:Create transparent floating dock viewport with a symmetric vertical band;
+:Load installed Vietnamese-capable system font when available;
+:Apply X11 hints, pinned manual strut, and pill-only input shape;
 stop
 @enduml

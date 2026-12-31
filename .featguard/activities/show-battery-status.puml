@@ -4,8 +4,8 @@ start
 :Poll UPower display device on system D-Bus every five seconds;
 if (Present battery found?) then (yes)
   :Read percentage and charging state;
-  if (Battery and system stats enabled?) then (yes)
-    :Paint compact battery icon and percentage in status island;
+  if (Battery and system status enabled?) then (yes)
+    :Paint compact battery icon and percentage in the right system status island;
   endif
 else (no)
   :Hide battery readout;

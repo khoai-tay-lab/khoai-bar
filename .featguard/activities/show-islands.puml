@@ -1,18 +1,20 @@
 @startuml
-title Show Clock and Compact Status
+title Show Clock, Telemetry, and Status
 start
 :Receive CPU, RAM, MPRIS, UPower, Fish, and desktop status snapshots;
 :Format compact clock and truncate media title;
-:Measure status icons, concise numbers, text, and insets;
-:Place left group at edge margin and right group at matching edge margin;
+:Load Vietnamese-capable system font when available;
+:Measure telemetry and system status separately with text, graphics, and insets;
+:Reserve width for a three-digit CPU percentage;
+:Place media and telemetry on the left by default;
+:Place battery, Wi-Fi, Bluetooth, volume, clock, and Hide or Pin on the right;
 :Place App Dock at the selected monitor midpoint using monitor width;
-:Place manual Hide or Pin control last on the right;
-:Paint all islands with the configured translucent fill and one-pixel default border;
-:Apply only subtle hover tint and soft border feedback;
-:Center media controls, status icons and text, clock, and Hide or Pin graphics vertically;
-:Paint CPU icon and optional sparkline, RAM ring, battery icon, Wi-Fi, Bluetooth, and volume;
+:Center all pills vertically between equal transparent margins;
+:Paint all islands with configured translucent fill and one-pixel default border;
+:Apply only very subtle hover tint and soft border feedback;
+:Center media controls, telemetry, status icons and text, clock, and Hide or Pin graphics vertically;
 :Paint optional media, Fish, launcher, and Settings modules when enabled;
-:Paint larger vertically centered dock icons with balanced padding, separator, and grid button;
+:Paint vertically centered dock icons with rounded alpha corners and distinct running highlights;
 :Apply stationary island and control rectangles to X11 Shape Input;
 stop
 @enduml

@@ -23,7 +23,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents centered App Dock with vertically aligned content, compact desktop status, manual visibility, media, battery, Dashboard, and optional Fish behavior.",
+      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, initializes Vietnamese-capable fonts, and documents a centered App Dock with vertically aligned content, separate CPU/RAM telemetry, compact desktop status, manual visibility, media, battery, Dashboard, and optional Fish behavior.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -68,7 +68,7 @@
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with compact dark-glass appearance, centered dock layout, optional launcher, Fish, and Settings button, and manual visibility defaults.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with compact dark-glass appearance, a centered dock, left media and telemetry islands, optional launcher, Fish, and Settings button, and manual visibility defaults.",
       "files": [
         "src/config.rs"
       ],
@@ -82,6 +82,7 @@
         "Media title length is clamped to 4–20 characters and an empty Khoai Fish command is replaced with its default.",
         "Dock icon size is finite and clamped to a usable range; an empty pinned list permits GNOME favorite fallback.",
         "Default appearance uses a 56-point bar, 28-point corners, 10-point bottom margin, 14-point island gaps, 20-point edge margins, and 40-point dock icons.",
+        "Default layout places media and telemetry on the left, the dock at monitor center, and system status and clock on the right.",
         "Launcher, Khoai Fish, and Settings button are disabled by default but remain configurable.",
         "Manual is the default hide mode; always, autohide, and smart remain valid configuration values."
       ]
@@ -152,7 +153,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders a true monitor-centered App Dock with vertically centered, padded icons and no running marks, left media and right compact desktop status, clock, and manual Hide/Pin islands; retains optional launcher, Fish, and Ubuntu Settings button modules, Dashboard, and visibility animation with subtle hover feedback.",
+      "description": "Renders a monitor-centered App Dock with alpha-masked rounded icons, distinct running and focused backgrounds, left media and CPU/RAM telemetry, and right battery and desktop status, clock, and manual Hide/Pin islands; centers pills in the reserved vertical band, loads Vietnamese-capable system fonts, and retains optional modules, Dashboard, and visibility animation.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -182,11 +183,15 @@
         "The clock toggles the separate Dashboard viewport without changing the dock input shape.",
         "The App Dock island remains centered at half the selected monitor width independently of side group widths and stays in the input shape.",
         "The App Dock grid button opens GNOME Applications; clicking an app focuses a running window or launches a closed app.",
-        "Dock icons and the grid button are vertically centered, with balanced outer padding and no marks below running apps.",
+        "Dock icons and the grid button are vertically centered, with balanced outer padding, transparent rounded icon corners, and no marks below running apps.",
+        "Unfocused running apps have a subtle translucent background and the focused running app has a stronger background.",
         "Media controls, status icons and text, clock, and Hide/Pin graphics align to each island midpoint.",
-        "The system status island shows concise CPU, RAM, battery, Wi-Fi, Bluetooth, and volume information; Bluetooth and volume actions are dispatched to a worker.",
+        "Pills are centered inside a vertical band with equal configured margins above and below.",
+        "The telemetry island shows CPU and RAM separately from the system status island, which shows battery, Wi-Fi, Bluetooth, and volume; Bluetooth and volume actions are dispatched to a worker.",
+        "CPU percentage reserves the width of 100% to keep its sparkline fixed when the value changes.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
-        "Hover feedback retains the configured translucent base fill and adds only a low-alpha tint."
+        "Hover feedback retains the configured translucent base fill and adds only a very low-alpha tint.",
+        "A readable installed system font with Vietnamese coverage precedes egui default fonts when available."
       ]
     },
     "media-playback": {
@@ -206,7 +211,7 @@
     "settings-panel": {
       "id": "settings-panel",
       "name": "Interactive settings panel",
-      "description": "Retains a separate four-tab native viewport for live appearance, layout, visibility, GTK, media, battery, Fish, and centered App Dock configuration changes with Save, Revert, and Reset Defaults actions; the bar has no right-click entry point.",
+      "description": "Retains a separate four-tab native viewport for live appearance, layout including the CPU/RAM island slot, visibility, GTK, media, battery, Fish, and centered App Dock configuration changes with Save, Revert, and Reset Defaults actions; the bar has no right-click entry point.",
       "files": [
         "src/ui/settings.rs"
       ],
@@ -219,7 +224,8 @@
         "Save persists current settings, Revert reloads the disk configuration, and Reset Defaults previews defaults until saved.",
         "The settings viewport remains separate from the dock input shape.",
         "Behavior mode selection includes manual, always, autohide, and smart.",
-        "The App Dock is centered independently of layout slot selection."
+        "The App Dock is centered independently of layout slot selection.",
+        "The CPU/RAM island has an independent layout slot and shares the system stats module enable setting."
       ]
     },
     "system-telemetry": {
@@ -246,7 +252,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative dynamic struts and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, discovers or activates normal X11 application windows, and sends the GNOME Applications shortcut through XTest.",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative dynamic struts with symmetric pill margins and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, discovers or activates normal X11 application windows, and sends the GNOME Applications shortcut through XTest.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -256,8 +262,8 @@
       ],
       "invariants": [
         "Monitor geometry includes its XRandR origin.",
-        "Transparent gaps are excluded from the X11 input shape.",
-        "Always mode reserves the target monitor's bar height and bottom margin; autohide and smart reserve zero.",
+        "Transparent gaps above, below, and between pills are excluded from the X11 input shape.",
+        "Always mode reserves the target monitor's bar height plus twice the bottom margin; autohide and smart reserve zero.",
         "Manual mode reserves the root-relative bottom strut while pinned and reserves zero while manually hidden.",
         "Smart visibility checks only windows intersecting the target monitor.",
         "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones.",

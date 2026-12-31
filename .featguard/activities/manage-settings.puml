@@ -5,10 +5,10 @@ start
 if (Panel open?) then (yes)
   :Show separate settings viewport;
   :Select Appearance, Layout, Behavior, or System tab;
-  :Edit module slots, edge margin, dock icon size, Fish command, or appearance;
+  :Edit module slots including the CPU and RAM island, edge margin, dock icon size, Fish command, or appearance;
   :Keep App Dock centered independently of slot controls;
   :Select manual, always, autohide, or smart visibility mode;
-  :Apply changes to the bar and dynamic strut immediately;
+  :Apply changes to the bar and symmetric dynamic strut immediately;
   if (Save?) then (yes)
     :Write config.toml;
     if (GTK sync enabled?) then (yes)

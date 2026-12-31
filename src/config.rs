@@ -87,7 +87,7 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            left: vec!["media".into()],
+            left: vec!["media".into(), "telemetry".into()],
             center: vec!["dock".into()],
             right: vec!["system_stats".into(), "clock".into()],
         }

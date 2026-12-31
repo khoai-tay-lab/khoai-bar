@@ -215,6 +215,20 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
             }
         });
     }
+    ui.horizontal(|ui| {
+        ui.label("CPU / RAM island");
+        let slot = slot_for(&config.layout, "telemetry");
+        egui::ComboBox::from_id_salt(("slot", "telemetry"))
+            .selected_text(slot)
+            .show_ui(ui, |ui| {
+                for choice in ["left", "center", "right"] {
+                    if ui.selectable_label(slot == choice, choice).clicked() {
+                        move_module(&mut config.layout, "telemetry", choice);
+                        *changed = true;
+                    }
+                }
+            });
+    });
     ui.separator();
     *changed |= ui
         .checkbox(
@@ -265,7 +279,7 @@ fn slot_for(layout: &Layout, name: &str) -> &'static str {
         "center"
     } else if layout.right.iter().any(|item| item == name) {
         "right"
-    } else if name == "media" {
+    } else if name == "media" || name == "telemetry" {
         "left"
     } else if name == "dock" {
         "center"

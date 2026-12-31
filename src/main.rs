@@ -46,7 +46,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     eframe::run_native(
         "khoai-bar",
         options,
-        Box::new(move |_context| {
+        Box::new(move |context| {
+            ui::configure_fonts(&context.egui_ctx);
             Ok(Box::new(ui::bar::BarApp::new(
                 config,
                 platform,

@@ -40,7 +40,8 @@ impl Monitor {
         }
 
         let trigger_top = (bottom - i32::from(config.behavior.trigger_height_px)).max(top);
-        let keep_height = ((config.appearance.bar_height + config.appearance.bottom_margin) * scale)
+        let keep_height = ((config.appearance.bar_height + 2.0 * config.appearance.bottom_margin)
+            * scale)
             .ceil() as i32
             + 8;
         let keep_top = (bottom - keep_height).max(top);
@@ -482,7 +483,8 @@ fn bottom_strut(
     let monitor_bottom = i32::from(monitor.y) + i32::from(monitor.height);
     let offset_from_root_bottom = (i32::from(root_height) - monitor_bottom).max(0) as u32;
     offset_from_root_bottom
-        + ((config.appearance.bar_height + config.appearance.bottom_margin) * scale).ceil() as u32
+        + ((config.appearance.bar_height + 2.0 * config.appearance.bottom_margin) * scale).ceil()
+            as u32
 }
 
 fn select_monitor(conn: &RustConnection, root: Window, wanted: &str) -> Result<Monitor> {
@@ -540,14 +542,14 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 1146);
-        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, true), 1146);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 1156);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, true), 1156);
         config.behavior.hide_mode = "smart".into();
         assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 0);
         config.behavior.hide_mode = "autohide".into();
         assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 0);
         config.behavior.hide_mode = "manual".into();
-        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 1146);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0, false), 1156);
         assert_eq!(bottom_strut(2160, monitor, &config, 1.0, true), 0);
     }
 
@@ -568,14 +570,14 @@ mod tests {
             }
         );
         assert_eq!(
-            monitor.pointer_zones(2000, 2086, &config, 1.0),
+            monitor.pointer_zones(2000, 2076, &config, 1.0),
             PointerZones {
                 trigger: false,
                 keep_open: true,
             }
         );
         assert_eq!(
-            monitor.pointer_zones(2000, 2085, &config, 1.0),
+            monitor.pointer_zones(2000, 2075, &config, 1.0),
             PointerZones::default()
         );
         assert_eq!(
@@ -593,7 +595,7 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        assert!(monitor.pointer_zones(100, 940, &config, 2.0).keep_open);
-        assert!(!monitor.pointer_zones(100, 939, &config, 2.0).keep_open);
+        assert!(monitor.pointer_zones(100, 920, &config, 2.0).keep_open);
+        assert!(!monitor.pointer_zones(100, 919, &config, 2.0).keep_open);
     }
 }

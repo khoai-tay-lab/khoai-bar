@@ -30,7 +30,6 @@ const PILL_INSET: f32 = 16.0;
 const STATUS_FONT_SIZE: f32 = 14.0;
 const STATUS_INSET: f32 = 12.0;
 const STATS_SPACING: f32 = 9.0;
-const STATS_SEPARATOR_SPACE: f32 = 7.0;
 const SPARKLINE_GAP: f32 = 5.0;
 const SPARKLINE_WIDTH: f32 = 26.0;
 const SPARKLINE_HEIGHT: f32 = 20.0;
@@ -307,6 +306,12 @@ impl BarApp {
                 Some(Local::now().format(&modules.clock.format).to_string())
             }
             "system_stats" if modules.system_stats.enabled => Some(String::new()),
+            "telemetry"
+                if modules.system_stats.enabled
+                    && (modules.system_stats.show_cpu || modules.system_stats.show_ram) =>
+            {
+                Some(String::new())
+            }
             "media" if modules.media.enabled => self.media_snapshot.as_ref().map(|track| {
                 let title = if track.title.is_empty() {
                     "Untitled track"
@@ -346,7 +351,7 @@ impl BarApp {
         (cpu, ram)
     }
 
-    fn stats_width(&self, ui: &egui::Ui) -> f32 {
+    fn telemetry_width(&self, ui: &egui::Ui) -> f32 {
         let (cpu, ram) = self.stats_parts();
         let options = &self.config.current.modules.system_stats;
         let font = FontId::proportional(STATUS_FONT_SIZE);
@@ -357,8 +362,8 @@ impl BarApp {
                 .x
         };
         let mut content = 0.0;
-        if let Some(cpu) = cpu {
-            content += 19.0 + width(&cpu);
+        if cpu.is_some() {
+            content += 19.0 + width("100%");
             if options.show_sparkline {
                 content += SPARKLINE_GAP + SPARKLINE_WIDTH;
             }
@@ -372,13 +377,20 @@ impl BarApp {
             }
             content += width(&ram);
         }
+        content + STATUS_INSET * 2.0
+    }
+
+    fn status_width(&self, ui: &egui::Ui) -> f32 {
+        let font = FontId::proportional(STATUS_FONT_SIZE);
+        let width = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.into(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let mut content = 0.0;
         if let Some(battery) = self.battery_data() {
-            if content > 0.0 {
-                content += STATS_SEPARATOR_SPACE * 2.0 + 1.0;
-            }
             content += BATTERY_ADVANCE + width(&format!("{:.0}%", battery.percentage));
-        }
-        if content > 0.0 {
             content += STATUS_SPACING;
         }
         content += STATUS_ICON_WIDTH * 2.0 + STATUS_SPACING * 2.0;
@@ -435,7 +447,7 @@ impl BarApp {
         ]
     }
 
-    fn paint_stats(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, accent: Color32) {
+    fn paint_telemetry(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, accent: Color32) {
         let (cpu, ram) = self.stats_parts();
         let options = &self.config.current.modules.system_stats;
         let painter = ui.painter();
@@ -446,12 +458,12 @@ impl BarApp {
             paint_cpu(ui.painter(), Pos2::new(x + 7.0, center_y), text_color);
             x += 19.0;
             let width = painter
-                .layout_no_wrap(label.clone(), font.clone(), text_color)
+                .layout_no_wrap("100%".into(), font.clone(), text_color)
                 .size()
                 .x;
             painter.text(
-                Pos2::new(x, center_y),
-                egui::Align2::LEFT_CENTER,
+                Pos2::new(x + width, center_y),
+                egui::Align2::RIGHT_CENTER,
                 label,
                 font.clone(),
                 text_color,
@@ -518,24 +530,19 @@ impl BarApp {
             painter.text(
                 Pos2::new(x, center_y),
                 egui::Align2::LEFT_CENTER,
-                label.clone(),
+                label,
                 font.clone(),
                 text_color,
             );
-            x += painter
-                .layout_no_wrap(label, font.clone(), text_color)
-                .size()
-                .x;
         }
+    }
+
+    fn paint_status(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, accent: Color32) {
+        let painter = ui.painter();
+        let center_y = rect.center().y;
+        let font = FontId::proportional(STATUS_FONT_SIZE);
         if let Some(battery) = self.battery_data() {
-            if x > rect.left() + STATUS_INSET {
-                x += STATS_SEPARATOR_SPACE;
-                painter.line_segment(
-                    [Pos2::new(x, center_y - 11.0), Pos2::new(x, center_y + 11.0)],
-                    Stroke::new(1.0_f32, with_alpha(text_color, 0.18)),
-                );
-                x += STATS_SEPARATOR_SPACE + 1.0;
-            }
+            let mut x = rect.left() + STATUS_INSET;
             let outline = Rect::from_min_size(Pos2::new(x, center_y - 7.5), Vec2::new(21.0, 15.0));
             painter.rect_stroke(
                 outline,
@@ -628,7 +635,8 @@ impl BarApp {
                             .size()
                             .x;
                         let item_width = match name.as_str() {
-                            "system_stats" => self.stats_width(ui),
+                            "system_stats" => self.status_width(ui),
+                            "telemetry" => self.telemetry_width(ui),
                             "media" => text_width + 64.0,
                             "khoai_fish" => text_width + 42.0,
                             _ => text_width + PILL_INSET * 2.0,
@@ -652,6 +660,9 @@ impl BarApp {
         };
         if !placed("media") {
             left_names.push("media".into());
+        }
+        if !placed("telemetry") {
+            left_names.push("telemetry".into());
         }
         if !placed("khoai_fish") {
             right_names.push("khoai_fish".into());
@@ -786,7 +797,7 @@ impl BarApp {
         );
         if grid_hover {
             ui.painter()
-                .rect_filled(grid, 9.0, with_alpha(accent, 0.08));
+                .rect_filled(grid, 9.0, with_alpha(accent, 0.03));
         }
         paint_app_grid(ui.painter(), grid, if grid_hover { accent } else { text });
         if separator > 0.0 {
@@ -805,13 +816,19 @@ impl BarApp {
                 rect.center().y,
             );
             let hovered = hover == Some(index);
+            let running = !app.windows.is_empty();
             let icon_rect = Rect::from_center_size(center, Vec2::splat(size - 2.0));
-            if hovered || app.active {
+            let highlight = Rect::from_center_size(center, Vec2::splat(size + 2.0));
+            if running {
                 ui.painter().rect_filled(
-                    Rect::from_center_size(center, Vec2::splat(size + 2.0)),
+                    highlight,
                     9.0,
-                    with_alpha(accent, if hovered { 0.08 } else { 0.06 }),
+                    with_alpha(accent, if app.active { 0.10 } else { 0.045 }),
                 );
+            }
+            if hovered {
+                ui.painter()
+                    .rect_filled(highlight, 9.0, with_alpha(accent, 0.025));
             }
             let texture = app.icon.as_ref().and_then(|path| {
                 self.icon_cache
@@ -933,7 +950,7 @@ impl eframe::App for BarApp {
             self.manual_hide_pending = false;
         }
         let eased = self.hidden * self.hidden * (3.0 - 2.0 * self.hidden);
-        let y = eased * height;
+        let y = config.appearance.bottom_margin + eased * height;
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -1039,7 +1056,7 @@ impl eframe::App for BarApp {
                     ui.painter().rect_filled(island.rect, radius, fill);
                     if response.hovered() {
                         ui.painter()
-                            .rect_filled(island.rect, radius, with_alpha(accent, 0.06));
+                            .rect_filled(island.rect, radius, with_alpha(accent, 0.025));
                     }
                     ui.painter().rect_stroke(
                         island.rect,
@@ -1049,7 +1066,7 @@ impl eframe::App for BarApp {
                         {
                             Stroke::new(
                                 appearance.border_width.max(1.0),
-                                with_alpha(accent, (appearance.border_alpha + 0.12).min(1.0)),
+                                with_alpha(accent, (appearance.border_alpha + 0.05).min(1.0)),
                             )
                         } else {
                             stroke
@@ -1059,7 +1076,9 @@ impl eframe::App for BarApp {
                     if island.id == "dock" {
                         self.paint_dock(ctx, ui, island.rect, dock_hover, grid_hover, accent, text);
                     } else if island.id == "system_stats" {
-                        self.paint_stats(ui, island.rect, text, accent);
+                        self.paint_status(ui, island.rect, text, accent);
+                    } else if island.id == "telemetry" {
+                        self.paint_telemetry(ui, island.rect, text, accent);
                     } else if island.id == "media" {
                         ui.painter().text(
                             Pos2::new(island.rect.left() + PILL_INSET, island.rect.center().y),
@@ -1076,7 +1095,7 @@ impl eframe::App for BarApp {
                             response.hover_pos().is_some_and(|pos| button.contains(pos));
                         if button_hovered {
                             ui.painter()
-                                .rect_filled(button, 9.0, with_alpha(accent, 0.07));
+                                .rect_filled(button, 9.0, with_alpha(accent, 0.03));
                         }
                         let icon = if self
                             .media_snapshot
@@ -1215,7 +1234,7 @@ impl eframe::App for BarApp {
                         }
                     }
                 }
-                self.update_input_shape(ctx, &islands, y);
+                self.update_input_shape(ctx, &islands, eased * height);
             });
         let panel = Arc::clone(&self.panel);
         let open = panel.lock().unwrap_or_else(|p| p.into_inner()).open;
@@ -1375,6 +1394,7 @@ fn load_icon(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
             image::imageops::FilterType::Lanczos3,
         );
     }
+    round_icon_alpha(&mut rgba);
     let size = [rgba.width() as usize, rgba.height() as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
     Some(ctx.load_texture(
@@ -1382,6 +1402,18 @@ fn load_icon(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
         image,
         egui::TextureOptions::LINEAR,
     ))
+}
+
+fn round_icon_alpha(rgba: &mut image::RgbaImage) {
+    let width = rgba.width() as f32;
+    let height = rgba.height() as f32;
+    let radius = width.min(height) * 0.18;
+    for (x, y, pixel) in rgba.enumerate_pixels_mut() {
+        let dx = ((x as f32 + 0.5 - width / 2.0).abs() - (width / 2.0 - radius)).max(0.0);
+        let dy = ((y as f32 + 0.5 - height / 2.0).abs() - (height / 2.0 - radius)).max(0.0);
+        let coverage = (0.5 - ((dx * dx + dy * dy).sqrt() - radius)).clamp(0.0, 1.0);
+        pixel.0[3] = (pixel.0[3] as f32 * coverage).round() as u8;
+    }
 }
 
 fn truncate_title(title: &str, max_len: usize) -> String {
@@ -1661,7 +1693,7 @@ pub fn window_height(config: &Config) -> f32 {
         bottom_margin,
         ..
     } = &config.appearance;
-    bar_height + bottom_margin
+    bar_height + 2.0 * bottom_margin
 }
 
 fn position_window(ctx: &egui::Context, monitor: Monitor, config: &Config) {
@@ -1679,6 +1711,25 @@ fn position_window(ctx: &egui::Context, monitor: Monitor, config: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_mask_clears_square_corners_without_changing_center() {
+        let mut icon = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 255, 255, 255]));
+        round_icon_alpha(&mut icon);
+        assert_eq!(icon.get_pixel(0, 0).0[3], 0);
+        assert_eq!(icon.get_pixel(63, 63).0[3], 0);
+        assert_eq!(icon.get_pixel(32, 32).0[3], 255);
+    }
+
+    #[test]
+    fn reserved_band_has_equal_top_and_bottom_margins() {
+        let config = Config::default();
+        assert_eq!(window_height(&config), 76.0);
+        assert_eq!(
+            window_height(&config) - config.appearance.bar_height,
+            2.0 * config.appearance.bottom_margin
+        );
+    }
 
     #[test]
     fn dock_stays_centered_with_balanced_outer_padding() {

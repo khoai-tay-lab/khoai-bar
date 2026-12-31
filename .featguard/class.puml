@@ -34,11 +34,17 @@ class Behavior {
   +hide_delay_ms: u64
   +trigger_height_px: u16
 }
-class Layout
+class Layout {
+  +left: Vec<String>
+  +center: Vec<String>
+  +right: Vec<String>
+}
 class Modules
 class Launcher
 class Clock
 class SystemStats {
+  +show_cpu: bool
+  +show_ram: bool
   +show_sparkline: bool
   +show_ram_ring: bool
 }
