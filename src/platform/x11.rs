@@ -7,6 +7,7 @@ use x11rb::protocol::xproto::{
     Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ClipOrdering,
     ConnectionExt as XProtoExt, EventMask, PropMode, Rectangle, Window,
 };
+use x11rb::protocol::xtest::ConnectionExt as XTestExt;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as WrapperExt;
 
@@ -219,6 +220,44 @@ impl X11Platform {
         )?;
         self.input_rects = rects.to_vec();
         self.input_initialized = true;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    pub fn show_app_grid(&self) -> Result<()> {
+        self.conn.xtest_get_version(2, 2)?.reply()?;
+        let setup = self.conn.setup();
+        let mapping = self
+            .conn
+            .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)?
+            .reply()?;
+        if mapping.keysyms_per_keycode == 0 {
+            return Err(std::io::Error::other("X11 keyboard mapping is empty").into());
+        }
+        let find_keycode = |keysym| {
+            mapping
+                .keysyms
+                .chunks(mapping.keysyms_per_keycode as usize)
+                .position(|symbols| symbols.contains(&keysym))
+                .map(|offset| setup.min_keycode + offset as u8)
+        };
+        let super_key = find_keycode(0xffeb)
+            .or_else(|| find_keycode(0xffec))
+            .ok_or_else(|| std::io::Error::other("Super key is unavailable"))?;
+        let a_key =
+            find_keycode(0x61).ok_or_else(|| std::io::Error::other("A key is unavailable"))?;
+        self.conn
+            .xtest_fake_input(2, super_key, 0, self.root, 0, 0, 0)?
+            .check()?;
+        self.conn
+            .xtest_fake_input(2, a_key, 0, self.root, 0, 0, 0)?
+            .check()?;
+        self.conn
+            .xtest_fake_input(3, a_key, 0, self.root, 0, 0, 0)?
+            .check()?;
+        self.conn
+            .xtest_fake_input(3, super_key, 0, self.root, 0, 0, 0)?
+            .check()?;
         self.conn.flush()?;
         Ok(())
     }

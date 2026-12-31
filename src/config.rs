@@ -28,6 +28,7 @@ pub struct Appearance {
     pub bar_height: f32,
     pub bottom_margin: f32,
     pub island_gap: f32,
+    pub edge_margin: f32,
 }
 
 impl Default for Appearance {
@@ -44,6 +45,7 @@ impl Default for Appearance {
             bar_height: 56.0,
             bottom_margin: 10.0,
             island_gap: 14.0,
+            edge_margin: 20.0,
         }
     }
 }
@@ -85,9 +87,9 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            left: vec!["launcher".into()],
-            center: vec!["clock".into()],
-            right: vec!["system_stats".into()],
+            left: vec!["media".into()],
+            center: vec!["dock".into()],
+            right: vec!["system_stats".into(), "clock".into()],
         }
     }
 }
@@ -102,6 +104,19 @@ pub struct Modules {
     pub battery: Battery,
     pub khoai_fish: KhoaiFish,
     pub dock: Dock,
+    pub settings_button: SettingsButton,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsButton {
+    pub enabled: bool,
+}
+
+impl Default for SettingsButton {
+    fn default() -> Self {
+        Self { enabled: false }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,7 +132,7 @@ impl Default for Dock {
         Self {
             enabled: true,
             pinned: Vec::new(),
-            icon_size: 30.0,
+            icon_size: 40.0,
         }
     }
 }
@@ -160,7 +175,7 @@ pub struct KhoaiFish {
 impl Default for KhoaiFish {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             command: "khoai-fish".into(),
         }
     }
@@ -176,7 +191,7 @@ pub struct Launcher {
 impl Default for Launcher {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             label: "Khoai".into(),
         }
     }
@@ -193,7 +208,7 @@ impl Default for Clock {
     fn default() -> Self {
         Self {
             enabled: true,
-            format: "%a %d %b  %H:%M".into(),
+            format: "%H:%M".into(),
         }
     }
 }
@@ -326,6 +341,7 @@ impl Config {
             (&mut a.bar_height, defaults.bar_height, 24.0, 100.0),
             (&mut a.bottom_margin, defaults.bottom_margin, 0.0, 40.0),
             (&mut a.island_gap, defaults.island_gap, 0.0, 60.0),
+            (&mut a.edge_margin, defaults.edge_margin, 0.0, 60.0),
         ] {
             if !value.is_finite() {
                 *value = fallback;
@@ -423,10 +439,11 @@ enabled = true
         assert!(config.modules.media.enabled);
         assert_eq!(config.modules.media.max_title_len, 20);
         assert!(config.modules.battery.enabled);
-        assert!(config.modules.khoai_fish.enabled);
+        assert!(!config.modules.khoai_fish.enabled);
         assert_eq!(config.modules.khoai_fish.command, "khoai-fish");
         assert!(config.modules.dock.enabled);
         assert!(config.modules.dock.pinned.is_empty());
-        assert_eq!(config.modules.dock.icon_size, 30.0);
+        assert_eq!(config.modules.dock.icon_size, 40.0);
+        assert!(!config.modules.settings_button.enabled);
     }
 }

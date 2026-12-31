@@ -14,6 +14,7 @@ pub struct App {
     pub icon: Option<PathBuf>,
     pub windows: Vec<Window>,
     pub active: bool,
+    pub pinned: bool,
 }
 
 #[derive(Clone)]
@@ -76,7 +77,7 @@ impl Catalog {
         let mut apps = Vec::new();
         let mut seen = HashSet::new();
         for id in pinned {
-            let app = self.make_app(id);
+            let app = self.make_app(id, true);
             let key = normalize(&app.id);
             if key.is_empty() || !seen.insert(key) {
                 continue;
@@ -89,7 +90,7 @@ impl Catalog {
             let key = normalize(id);
             if !seen.contains(&key) {
                 seen.insert(key);
-                apps.push(self.make_app(id));
+                apps.push(self.make_app(id, false));
             }
         }
         for window in windows {
@@ -106,7 +107,7 @@ impl Catalog {
         apps
     }
 
-    fn make_app(&self, id: &str) -> App {
+    fn make_app(&self, id: &str, pinned: bool) -> App {
         let entry = self.find_entry(id);
         let icon = entry.and_then(|entry| self.icon_path(&entry.icon));
         App {
@@ -115,6 +116,7 @@ impl Catalog {
             icon,
             windows: Vec::new(),
             active: false,
+            pinned,
         }
     }
 
@@ -276,7 +278,9 @@ fn icon_score(path: &Path) -> u16 {
     }
     let name = path.to_string_lossy();
     for (directory, score) in [
+        ("512x512", 600),
         ("256x256", 550),
+        ("192x192", 540),
         ("128x128", 525),
         ("96x96", 500),
         ("64x64", 450),
@@ -381,5 +385,9 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].windows, vec![42]);
         assert!(apps[0].active);
+        assert!(apps[0].pinned);
+        let temporary = catalog.apps(&[], &windows);
+        assert_eq!(temporary.len(), 1);
+        assert!(!temporary[0].pinned);
     }
 }

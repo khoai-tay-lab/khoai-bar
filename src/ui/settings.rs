@@ -126,6 +126,7 @@ fn appearance(ui: &mut egui::Ui, appearance: &mut Appearance, changed: &mut bool
         ("Bar height", &mut appearance.bar_height, 24.0..=100.0),
         ("Bottom margin", &mut appearance.bottom_margin, 0.0..=40.0),
         ("Island gap", &mut appearance.island_gap, 0.0..=60.0),
+        ("Edge margin", &mut appearance.edge_margin, 0.0..=60.0),
     ] {
         *changed |= ui
             .add(egui::Slider::new(value, range).text(label))
@@ -197,20 +198,30 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
                 _ => &mut config.modules.khoai_fish.enabled,
             };
             *changed |= ui.checkbox(enabled, label).changed();
-            let slot = slot_for(&config.layout, name);
-            egui::ComboBox::from_id_salt(("slot", name))
-                .selected_text(slot)
-                .show_ui(ui, |ui| {
-                    for choice in ["left", "center", "right"] {
-                        if ui.selectable_label(slot == choice, choice).clicked() {
-                            move_module(&mut config.layout, name, choice);
-                            *changed = true;
+            if name == "dock" {
+                ui.label("centered");
+            } else {
+                let slot = slot_for(&config.layout, name);
+                egui::ComboBox::from_id_salt(("slot", name))
+                    .selected_text(slot)
+                    .show_ui(ui, |ui| {
+                        for choice in ["left", "center", "right"] {
+                            if ui.selectable_label(slot == choice, choice).clicked() {
+                                move_module(&mut config.layout, name, choice);
+                                *changed = true;
+                            }
                         }
-                    }
-                });
+                    });
+            }
         });
     }
     ui.separator();
+    *changed |= ui
+        .checkbox(
+            &mut config.modules.settings_button.enabled,
+            "Ubuntu Settings button",
+        )
+        .changed();
     *changed |= ui
         .checkbox(
             &mut config.modules.battery.enabled,

@@ -2,14 +2,14 @@
 title Start Floating Bar
 start
 :Parse CLI arguments;
-:Open or create configuration with compact dark-glass and manual visibility defaults;
+:Open or create configuration with dark-glass, centered dock, and manual visibility defaults;
 if (Reset UI requested?) then (yes)
   :Restore appearance and behavior defaults;
   :Save configuration;
 endif
 :Initialize manual_hidden to false;
 :Select XRandR target monitor;
-:Start background system, MPRIS, UPower, and Fish workers;
+:Start background system, MPRIS, UPower, Fish, and desktop status workers;
 :Load desktop catalog and GNOME favorites;
 :Create transparent floating dock viewport;
 :Apply X11 hints, pinned manual strut, and input shape;

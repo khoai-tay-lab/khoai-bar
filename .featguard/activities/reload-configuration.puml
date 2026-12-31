@@ -5,7 +5,7 @@ start
 if (File changed?) then (yes)
   :Read and parse TOML with serde defaults;
   if (Valid?) then (yes)
-    :Sanitize numeric and visibility values;
+    :Sanitize appearance, edge margin, dock size, and visibility values;
   else (no)
     :Warn and use safe defaults;
   endif
@@ -13,6 +13,7 @@ if (File changed?) then (yes)
   :Select configured monitor;
   :Reset runtime manual hidden state if leaving manual mode;
   :Update viewport position and strut for current manual state;
+  :Remeasure islands and update X11 input shape;
 endif
 stop
 @enduml

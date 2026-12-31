@@ -5,42 +5,54 @@ actor User
 actor "X11 Window Manager" as WM
 actor "MPRIS players" as Players
 actor "UPower service" as UPower
+actor "NetworkManager" as NM
+actor "BlueZ" as BlueZ
+actor "Audio server" as Audio
 actor "Khoai Fish process" as Fish
 rectangle "khoai-bar" {
   usecase "Start floating bar" as Start
   usecase "Reload configuration" as Reload
-  usecase "Show clock and telemetry" as Display
+  usecase "Show clock and compact status" as Display
   usecase "Manage bar visibility" as Visibility
   usecase "Pin or temporarily hide bar" as ManualVisibility
-  usecase "Manage settings with live preview" as Settings
+  usecase "Retained settings panel" as Settings
   usecase "Launch Ubuntu Settings" as Ubuntu
   usecase "Apply or remove GTK theme" as Gtk
   usecase "Show and control media" as Media
   usecase "Show battery status" as Battery
+  usecase "Inspect Wi-Fi" as Wifi
+  usecase "Control Bluetooth" as Bluetooth
+  usecase "Control audio volume" as Volume
   usecase "Toggle Khoai Fish" as ToggleFish
   usecase "Open Dashboard" as Dashboard
   usecase "Use focus timer" as Timer
   usecase "View mini calendar" as Calendar
   usecase "Use App Dock" as AppDock
+  usecase "Open GNOME Applications" as Applications
 }
 User --> Start
 User --> Reload
 User --> Display
 User --> Visibility
 User --> ManualVisibility
-User --> Settings
 User --> Ubuntu
-User --> Gtk
 User --> Media
+User --> Wifi
+User --> Bluetooth
+User --> Volume
 User --> ToggleFish
 User --> Dashboard
 User --> Timer
 User --> Calendar
 User --> AppDock
+User --> Applications
 WM --> Start
 WM --> Visibility
-ManualVisibility ..> Visibility : <<extend>>
 WM --> AppDock
+WM --> Applications
+NM --> Wifi
+BlueZ --> Bluetooth
+Audio --> Volume
 Players --> Media
 UPower --> Battery
 Fish --> ToggleFish
@@ -48,6 +60,11 @@ Start ..> Display : <<include>>
 Start ..> Visibility : <<include>>
 Start ..> AppDock : <<include>>
 Display ..> Battery : <<include>>
+Display ..> Wifi : <<include>>
+Display ..> Bluetooth : <<include>>
+Display ..> Volume : <<include>>
+ManualVisibility ..> Visibility : <<extend>>
+Applications ..> AppDock : <<extend>>
 Settings ..> Display : <<include>>
 Settings ..> AppDock : <<include>>
 Gtk ..> Settings : <<extend>>

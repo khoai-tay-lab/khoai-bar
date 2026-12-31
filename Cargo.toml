@@ -13,5 +13,5 @@ raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 sysinfo = "0.33"
 toml = "0.8"
-x11rb = { version = "0.13", features = ["randr", "shape"] }
+x11rb = { version = "0.13", features = ["randr", "shape", "xtest"] }
 zbus = "4.4"

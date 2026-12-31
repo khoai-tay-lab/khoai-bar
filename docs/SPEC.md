@@ -6,7 +6,7 @@
 Primary design goals:
 - Low memory and CPU overhead (single lightweight native process).
 - Clean modular architecture separating X11 platform logic, background data collectors, configuration, and UI rendering.
-- Live customization via an integrated Settings Panel backed by hot-reloaded TOML configuration.
+- Live customization through hot-reloaded TOML configuration; Settings Panel code remains available for a future entry point.
 - Designed strictly for X11 so it coexists cleanly with `khoai-fish` and standard desktop windows.
 
 ## 2. Scope & Roadmap
@@ -54,6 +54,7 @@ khoai-bar/
     │   ├── media.rs            # Session bus MPRIS polling and commands
     │   ├── apps.rs             # Desktop entries, favorites, icon paths, detached launch
     │   ├── power.rs            # System bus UPower polling
+    │   ├── status.rs           # Wi-Fi, Bluetooth, and audio polling and commands
     │   └── fish.rs             # Process status and detached toggle
     ├── theme/
     │   ├── mod.rs
@@ -81,6 +82,7 @@ corner_radius = 28.0
 bar_height = 56.0
 bottom_margin = 10.0
 island_gap = 14.0
+edge_margin = 20.0
 
 [theme]
 sync_gtk = false
@@ -92,17 +94,17 @@ trigger_height_px = 4
 monitor = "primary"         # "primary" or XRandR output name
 
 [layout]
-left = ["launcher"]
-center = ["clock"]
-right = ["system_stats"]
+left = ["media"]
+center = ["dock"]
+right = ["system_stats", "clock"]
 
 [modules.launcher]
-enabled = true
+enabled = false
 label = "Khoai"
 
 [modules.clock]
 enabled = true
-format = "%a %d %b  %H:%M"
+format = "%H:%M"
 
 [modules.system_stats]
 enabled = true
@@ -120,13 +122,16 @@ max_title_len = 20
 enabled = true
 
 [modules.khoai_fish]
-enabled = true
+enabled = false
 command = "khoai-fish"
 
 [modules.dock]
 enabled = true
 pinned = []                # Desktop IDs or executable names; empty uses GNOME favorites
-icon_size = 30.0
+icon_size = 40.0
+
+[modules.settings_button]
+enabled = false
 
 ```
 
@@ -174,19 +179,20 @@ icon_size = 30.0
 ### Main Bar (`src/ui/bar.rs`)
 
 * Full-width transparent container aligned to the bottom edge of the target monitor with `bottom_margin`.
-* Compact islands are arranged in three regions: `left`, `center`, `right`, with visible click-through gaps between groups. The default clock and App Dock form a centered group.
+* The App Dock is centered at half the monitor width. Other center-slot modules sit to its left. Left and right groups use the same `edge_margin`, with the manual Hide/Pin control last on the right.
+* Dock icons, the grid button, media controls, status graphics and text, the clock, and the Hide/Pin icon are aligned to each island midpoint.
 * Each island uses:
 * Equal-height filled pills (`bg_color` with `bg_alpha`, `corner_radius` capped at half the bar height).
 * Subtle outer stroke (`border_width`, white/tint with `border_alpha`).
-* Smooth hover highlight and click responsiveness.
+* A low-alpha hover tint over the base dark fill and a soft border change.
 
 
-* Right-clicking any island toggles the Settings Panel. The settings button is a standalone circular island with a Painter-drawn gear. Left-clicking it launches `gnome-control-center`; right-clicking it toggles the Settings Panel. Hovering the gear shows `Left-click: Ubuntu Settings | Right-click: Taskbar Settings`.
-* In manual mode, a circular Hide/Pin button sits next to the gear. It participates in the Shape input mask and shows `Hide taskbar` or `Pin taskbar` on hover.
-* The system stats island optionally paints a 30-sample CPU sparkline and a RAM usage ring using the active accent color.
+* Right-clicking an island has no Settings action. The optional circular gear button launches `gnome-control-center` when `modules.settings_button.enabled` is true.
+* In manual mode, a Hide/Pin button is the far-right island. It participates in the Shape input mask and shows `Hide taskbar` or `Pin taskbar` on hover.
+* The system stats island paints concise CPU and RAM percentages, optional CPU sparkline and RAM ring, a battery icon, Wi-Fi signal, Bluetooth state, and speaker with volume percentage. Wi-Fi hover shows SSID; Bluetooth click toggles power; volume click mutes and scroll adjusts it. Status commands run on a worker thread.
 * A subtle divider separates telemetry from battery status when both are present.
-* Enabled media and `khoai-fish` pills appear when applicable. Media defaults to the left region; `khoai-fish` defaults to the right. Their region can be changed in Layout. The media pill appears only when an MPRIS player is present.
-* The App Dock defaults to the center region after the clock. It combines pins with normal X11 windows, prefers scalable or high-resolution XDG icons, and scales them into uniform padded boxes with smooth filtering. Small accent marks indicate running apps. Clicking focuses a running window or launches a closed app. Its island participates in the Shape input mask.
+* Enabled media and `khoai-fish` pills appear when applicable. Media defaults to the left region; `khoai-fish` is disabled by default. Their region can be changed in Layout. The media pill appears only when an MPRIS player is present.
+* The App Dock combines pins with normal X11 windows, prefers high-resolution PNG icons and scalable SVG fallback, and scales them into larger, vertically centered square boxes with balanced padding and linear filtering. A separator divides pinned and temporary running apps; focused apps have a brighter highlight, without marks under running icons. Clicking an app focuses or launches it. Its 2x2 grid button sends the GNOME Applications shortcut through XTest, with command fallbacks. Its island participates in the Shape input mask.
 * Battery appears inside system stats when the battery and system stats modules are enabled and UPower reports a present primary battery.
 * Clicking the clock toggles the Dashboard. It is a separate normal X11 viewport positioned above the bar on the selected monitor, so the dock input shape remains based only on bar islands.
 
@@ -194,12 +200,12 @@ icon_size = 30.0
 
 Standalone lightweight floating window with 4 tabs:
 
-1. **Appearance:** Dark Glass, Light Glass, and Custom presets, hex inputs and color pickers for `bg_color`, `text_color`, and `accent_color`, plus live sliders for `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, and `island_gap`.
-2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`, `dock`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`). Media title length, dock icon size, and `khoai-fish` command are editable here.
+1. **Appearance:** Dark Glass, Light Glass, and Custom presets, hex inputs and color pickers for `bg_color`, `text_color`, and `accent_color`, plus live sliders for `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, `island_gap`, and `edge_margin`.
+2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`, `dock`, `settings_button`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`). The dock stays centered. Media title length, dock icon size, and `khoai-fish` command are editable here.
 3. **Behavior:** Mode selector (`manual`, `always`, `autohide`, `smart`), `hide_delay_ms`, `trigger_height_px`, monitor selector.
 4. **System & Presets:** GTK sync on Save, Apply GTK Theme Now, Remove GTK Theme, Save, Revert, and Reset Defaults. Reset Defaults previews until saved.
 
-The panel runs in a separate native viewport. Its input does not change the dock's X11 Shape mask. GTK rules are placed between `/* BEGIN KHOAI-BAR THEME */` and `/* END KHOAI-BAR THEME */` in GTK3 and GTK4 `gtk.css`; applying replaces only that block, removing strips it, and the first write creates `gtk.css.bak` when an unmarked file already exists.
+The panel code remains available for a future entry point; no island opens it by right-click. When open, it runs in a separate native viewport and does not change the dock's X11 Shape mask. GTK rules are placed between `/* BEGIN KHOAI-BAR THEME */` and `/* END KHOAI-BAR THEME */` in GTK3 and GTK4 `gtk.css`; applying replaces only that block, removing strips it, and the first write creates `gtk.css.bak` when an unmarked file already exists.
 
 ### Dashboard (`src/ui/dashboard.rs`)
 

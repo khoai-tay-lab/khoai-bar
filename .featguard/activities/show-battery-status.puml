@@ -5,7 +5,7 @@ start
 if (Present battery found?) then (yes)
   :Read percentage and charging state;
   if (Battery and system stats enabled?) then (yes)
-    :Paint percentage and battery indicator in system stats island;
+    :Paint compact battery icon and percentage in status island;
   endif
 else (no)
   :Hide battery readout;

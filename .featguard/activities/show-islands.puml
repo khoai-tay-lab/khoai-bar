@@ -1,23 +1,18 @@
 @startuml
-title Show Clock and Telemetry
+title Show Clock and Compact Status
 start
-:Receive CPU, RAM, MPRIS, UPower, and Fish snapshots;
-:Format local clock and truncate media title to at most 20 characters;
-:Measure text and graphics with compact pill insets;
-:Build enabled modules and padded App Dock width from layout;
-:Include media, Fish, and App Dock in default regions if unassigned;
-:Center clock and App Dock group between compact left and right groups;
-:Place manual Hide or Pin control when mode is manual, then circular gear;
-:Paint equal-height translucent pills with true default pill corners;
-:Paint telemetry and a divider before battery status when present;
-:Paint Fish state and padded dock icons with running indicators;
-:Paint gear and manual control with hover tint and tooltips;
-if (CPU sparkline enabled?) then (yes)
-  :Paint recent CPU samples with accent color;
-endif
-if (RAM ring enabled?) then (yes)
-  :Paint RAM fraction with accent color;
-endif
-:Apply stationary island and control rectangles for click-through gaps;
+:Receive CPU, RAM, MPRIS, UPower, Fish, and desktop status snapshots;
+:Format compact clock and truncate media title;
+:Measure status icons, concise numbers, text, and insets;
+:Place left group at edge margin and right group at matching edge margin;
+:Place App Dock at the selected monitor midpoint using monitor width;
+:Place manual Hide or Pin control last on the right;
+:Paint all islands with the configured translucent fill and one-pixel default border;
+:Apply only subtle hover tint and soft border feedback;
+:Center media controls, status icons and text, clock, and Hide or Pin graphics vertically;
+:Paint CPU icon and optional sparkline, RAM ring, battery icon, Wi-Fi, Bluetooth, and volume;
+:Paint optional media, Fish, launcher, and Settings modules when enabled;
+:Paint larger vertically centered dock icons with balanced padding, separator, and grid button;
+:Apply stationary island and control rectangles to X11 Shape Input;
 stop
 @enduml

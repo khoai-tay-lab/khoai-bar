@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Reads GNOME favorites when no pins are configured, resolves desktop entries and prefers high-resolution XDG PNG icons with scalable fallback, merges pinned and running apps, and launches closed apps in detached sessions.",
+      "description": "Reads GNOME favorites when no pins are configured, resolves desktop entries with high-resolution PNG and scalable icon fallback, merges pinned and running apps while retaining pin state, and launches closed apps in detached sessions.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -14,6 +14,7 @@
       ],
       "invariants": [
         "Pinned and running references to the same desktop app produce one dock entry.",
+        "Pinned entries precede temporary running entries and retain their pin state.",
         "Closed apps launch without inheriting the bar's standard streams.",
         "Missing desktop entries or icons use safe names and a UI fallback badge.",
         "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons."
@@ -22,7 +23,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents Phase 4 compact appearance and manual visibility defaults alongside media, battery, Dashboard, Khoai Fish, and App Dock behavior.",
+      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents centered App Dock with vertically aligned content, compact desktop status, manual visibility, media, battery, Dashboard, and optional Fish behavior.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -41,7 +42,8 @@
         "battery-status",
         "fish-control",
         "dashboard",
-        "app-dock"
+        "app-dock",
+        "desktop-status"
       ],
       "invariants": [
         "The application targets Rust 2021 and Ubuntu X11.",
@@ -66,7 +68,7 @@
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with compact dark-glass appearance defaults and manual visibility as the default mode.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with compact dark-glass appearance, centered dock layout, optional launcher, Fish, and Settings button, and manual visibility defaults.",
       "files": [
         "src/config.rs"
       ],
@@ -79,7 +81,8 @@
         "Older TOML files load new settings through serde defaults.",
         "Media title length is clamped to 4–20 characters and an empty Khoai Fish command is replaced with its default.",
         "Dock icon size is finite and clamped to a usable range; an empty pinned list permits GNOME favorite fallback.",
-        "Default appearance uses a 56-point bar, 28-point corners, 10-point bottom margin, 14-point island gaps, and 30-point dock icons.",
+        "Default appearance uses a 56-point bar, 28-point corners, 10-point bottom margin, 14-point island gaps, 20-point edge margins, and 40-point dock icons.",
+        "Launcher, Khoai Fish, and Settings button are disabled by default but remain configurable.",
         "Manual is the default hide mode; always, autohide, and smart remain valid configuration values."
       ]
     },
@@ -98,6 +101,20 @@
         "The dashboard is a separate viewport and does not alter the dock input shape.",
         "Escape and a second clock click close the dashboard.",
         "Timer presets, pause, and reset keep countdown state consistent."
+      ]
+    },
+    "desktop-status": {
+      "id": "desktop-status",
+      "name": "Desktop network, Bluetooth, and audio status",
+      "description": "Polls NetworkManager, BlueZ, and the default audio sink through command tools on a worker and handles Bluetooth power, mute, and volume requests.",
+      "files": [
+        "src/collectors/status.rs"
+      ],
+      "dependsOn": null,
+      "invariants": [
+        "Status polling and control commands never block the UI thread.",
+        "Missing services or commands yield safe disconnected, off, or unavailable states without panicking.",
+        "Wi-Fi signal remains within zero to one hundred and displayed volume remains within zero to one hundred fifty."
       ]
     },
     "fish-control": {
@@ -135,7 +152,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders compact equal-height launcher, clock, telemetry, battery, media, Khoai Fish, and App Dock pills with a circular gear and manual Hide/Pin control; animates visibility and routes clicks to their actions.",
+      "description": "Renders a true monitor-centered App Dock with vertically centered, padded icons and no running marks, left media and right compact desktop status, clock, and manual Hide/Pin islands; retains optional launcher, Fish, and Ubuntu Settings button modules, Dashboard, and visibility animation with subtle hover feedback.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -150,7 +167,8 @@
         "battery-status",
         "fish-control",
         "dashboard",
-        "app-dock"
+        "app-dock",
+        "desktop-status"
       ],
       "invariants": [
         "The root viewport clears to transparent.",
@@ -158,12 +176,17 @@
         "Hidden autohide, smart, and manual modes retain a bottom trigger strip.",
         "The bar opens from the trigger zone when hidden, stays visible in the keep-open zone, and starts its hide delay only after the pointer leaves that zone.",
         "Manual mode starts pinned and visible; Hide clears the strut and slides down, and Pin restores visibility and the strut.",
-        "The gear island has equal width and height, uses half its height as the corner radius, and remains in the X11 input shape.",
-        "The manual Hide/Pin control remains in the X11 input shape while visible or sliding.",
-        "Left-clicking the gear spawns Ubuntu Settings; right-clicking any island toggles the Settings Panel directly.",
+        "The manual Hide/Pin control remains the far-right island and remains in the X11 input shape while visible or sliding.",
+        "The optional gear island has equal width and height, uses half its height as the corner radius, and left-clicking it spawns Ubuntu Settings.",
+        "Right-clicking any island does not open the Settings Panel.",
         "The clock toggles the separate Dashboard viewport without changing the dock input shape.",
-        "The App Dock island participates in the input shape and focuses a running window or launches a closed app on left-click.",
-        "Measured island widths account for the text, graphics, and horizontal insets that are painted."
+        "The App Dock island remains centered at half the selected monitor width independently of side group widths and stays in the input shape.",
+        "The App Dock grid button opens GNOME Applications; clicking an app focuses a running window or launches a closed app.",
+        "Dock icons and the grid button are vertically centered, with balanced outer padding and no marks below running apps.",
+        "Media controls, status icons and text, clock, and Hide/Pin graphics align to each island midpoint.",
+        "The system status island shows concise CPU, RAM, battery, Wi-Fi, Bluetooth, and volume information; Bluetooth and volume actions are dispatched to a worker.",
+        "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
+        "Hover feedback retains the configured translucent base fill and adds only a low-alpha tint."
       ]
     },
     "media-playback": {
@@ -183,7 +206,7 @@
     "settings-panel": {
       "id": "settings-panel",
       "name": "Interactive settings panel",
-      "description": "Displays a separate four-tab native viewport for live appearance, layout, manual or automatic visibility behavior, GTK, media, battery, Khoai Fish, and App Dock configuration changes with Save, Revert, and Reset Defaults actions.",
+      "description": "Retains a separate four-tab native viewport for live appearance, layout, visibility, GTK, media, battery, Fish, and centered App Dock configuration changes with Save, Revert, and Reset Defaults actions; the bar has no right-click entry point.",
       "files": [
         "src/ui/settings.rs"
       ],
@@ -195,13 +218,14 @@
         "Panel changes preview on the main bar before Save.",
         "Save persists current settings, Revert reloads the disk configuration, and Reset Defaults previews defaults until saved.",
         "The settings viewport remains separate from the dock input shape.",
-        "Behavior mode selection includes manual, always, autohide, and smart."
+        "Behavior mode selection includes manual, always, autohide, and smart.",
+        "The App Dock is centered independently of layout slot selection."
       ]
     },
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry and collector registration",
-      "description": "Registers system, media, battery, Fish, and app catalog collector modules and collects CPU usage, a bounded CPU history, and RAM utilization on a background thread for the UI.",
+      "description": "Registers system, media, battery, Fish, app catalog, and desktop status collector modules and collects CPU usage, a bounded CPU history, and RAM utilization on a background thread for the UI.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -210,7 +234,8 @@
         "media-playback",
         "battery-status",
         "fish-control",
-        "app-dock"
+        "app-dock",
+        "desktop-status"
       ],
       "invariants": [
         "System polling never blocks the UI thread.",
@@ -221,7 +246,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative dynamic struts and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, and discovers or activates normal X11 application windows.",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative dynamic struts and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, discovers or activates normal X11 application windows, and sends the GNOME Applications shortcut through XTest.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -236,7 +261,8 @@
         "Manual mode reserves the root-relative bottom strut while pinned and reserves zero while manually hidden.",
         "Smart visibility checks only windows intersecting the target monitor.",
         "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones.",
-        "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows."
+        "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows.",
+        "The Applications shortcut uses XTest key events and reports errors for fallback handling."
       ]
     }
   }

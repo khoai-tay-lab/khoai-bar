@@ -1,0 +1,21 @@
+@startuml
+title Show and Control Desktop Status
+start
+:Poll nmcli, bluetoothctl, and wpctl or pactl on worker;
+:Send Wi-Fi, Bluetooth, and audio snapshot to UI;
+:Paint signal, power, and speaker icons with concise volume;
+if (Wi-Fi hovered?) then (yes)
+  :Show SSID or disconnected state;
+endif
+if (Bluetooth clicked?) then (yes)
+  :Queue Bluetooth power toggle on worker;
+endif
+if (Volume clicked?) then (yes)
+  :Queue mute toggle on worker;
+endif
+if (Volume scrolled?) then (yes)
+  :Queue volume adjustment on worker;
+endif
+:Refresh status without blocking UI;
+stop
+@enduml

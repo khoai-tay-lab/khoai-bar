@@ -24,6 +24,7 @@ class Appearance {
   +corner_radius: f32
   +bottom_margin: f32
   +island_gap: f32
+  +edge_margin: f32
 }
 class Theme {
   +sync_gtk: bool
@@ -53,6 +54,9 @@ class DockConfig {
   +pinned: Vec<String>
   +icon_size: f32
 }
+class SettingsButton {
+  +enabled: bool
+}
 class KhoaiFishConfig {
   +enabled: bool
   +command: String
@@ -67,6 +71,7 @@ class X11Platform {
   +has_maximized_window()
   +app_windows(): Vec<AppWindow>
   +activate_window(window)
+  +show_app_grid()
 }
 class Monitor {
   +x: i16
@@ -111,14 +116,41 @@ class App {
   +icon: PathBuf
   +windows: Vec<Window>
   +active: bool
+  +pinned: bool
 }
 class Catalog {
   +load()
   +apps(pinned, windows): Vec<App>
 }
+class WifiStatus {
+  +connected: bool
+  +ssid: String
+  +signal: u8
+}
+class BluetoothStatus {
+  +enabled: bool
+  +device: Option<String>
+}
+class VolumeStatus {
+  +available: bool
+  +muted: bool
+  +percent: u8
+}
+class DesktopStatusSnapshot {
+  +wifi: WifiStatus
+  +bluetooth: BluetoothStatus
+  +volume: VolumeStatus
+}
+class "Desktop status worker" as DesktopStatus {
+  +spawn()
+  +toggle_bluetooth()
+  +toggle_mute()
+  +adjust_volume()
+}
 class BarApp {
   +manual_hidden: bool
   +manual_hide_pending: bool
+  +status_snapshot: DesktopStatusSnapshot
   +new(config, platform, receiver, interval)
   +update(context, frame)
   +process_panel(context)
@@ -169,6 +201,7 @@ Modules *-- MediaConfig
 Modules *-- BatteryConfig
 Modules *-- KhoaiFishConfig
 Modules *-- DockConfig
+Modules *-- SettingsButton
 X11Platform *-- Monitor
 X11Platform ..> Config
 X11Platform ..> PointerZones
@@ -181,6 +214,10 @@ Power ..> BatterySnapshot
 Fish ..> KhoaiFishConfig
 Catalog ..> AppWindow
 Catalog ..> App
+DesktopStatus ..> DesktopStatusSnapshot
+DesktopStatusSnapshot *-- WifiStatus
+DesktopStatusSnapshot *-- BluetoothStatus
+DesktopStatusSnapshot *-- VolumeStatus
 BarApp --> Catalog
 BarApp --> App
 BarApp --> ConfigStore
@@ -188,6 +225,8 @@ BarApp --> X11Platform
 BarApp --> Snapshot
 BarApp --> MediaSnapshot
 BarApp --> BatterySnapshot
+BarApp --> DesktopStatusSnapshot
+BarApp ..> DesktopStatus
 BarApp --> Fish
 BarApp --> PanelState
 BarApp --> DashboardState
