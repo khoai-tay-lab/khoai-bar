@@ -1,0 +1,11 @@
+@startuml
+title Show Clock and Telemetry
+start
+:Receive latest CPU and RAM snapshot;
+:Format local clock;
+:Build enabled module labels from layout;
+:Position left, center, and right islands;
+:Paint translucent pills, text, borders, and hover;
+:Apply island input rectangles for click-through gaps;
+stop
+@enduml

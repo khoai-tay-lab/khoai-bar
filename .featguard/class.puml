@@ -1,0 +1,61 @@
+@startuml
+title khoai-bar Core Structures
+class ConfigStore {
+  +current: Config
+  +open(reset_ui)
+  +poll()
+}
+class Config {
+  +appearance: Appearance
+  +behavior: Behavior
+  +layout: Layout
+  +modules: Modules
+}
+class Appearance
+class Behavior
+class Layout
+class Modules
+class Launcher
+class Clock
+class SystemStats
+class X11Platform {
+  +monitor: Monitor
+  +connect(monitor_name)
+  +attach(window, config, scale)
+  +update_strut(config, scale)
+  +set_input_rects(rects)
+  +has_maximized_window()
+}
+class Monitor {
+  +x: i16
+  +y: i16
+  +width: u16
+  +height: u16
+}
+class Snapshot {
+  +cpu_percent: f32
+  +ram_used_bytes: u64
+  +ram_total_bytes: u64
+}
+class BarApp {
+  +new(config, platform, receiver, interval)
+  +update(context, frame)
+}
+class "System collector" as Collector {
+  +spawn(refresh_interval)
+}
+ConfigStore --> Config
+Config *-- Appearance
+Config *-- Behavior
+Config *-- Layout
+Config *-- Modules
+Modules *-- Launcher
+Modules *-- Clock
+Modules *-- SystemStats
+X11Platform *-- Monitor
+X11Platform ..> Config
+Collector ..> Snapshot
+BarApp --> ConfigStore
+BarApp --> X11Platform
+BarApp --> Snapshot
+@enduml

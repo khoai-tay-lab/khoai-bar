@@ -1,0 +1,300 @@
+use crate::config::Config;
+use std::error::Error;
+use x11rb::connection::Connection;
+use x11rb::protocol::randr::ConnectionExt as RandrExt;
+use x11rb::protocol::shape::{ConnectionExt as ShapeExt, SK, SO};
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ClipOrdering, ConnectionExt as XProtoExt, PropMode, Rectangle, Window,
+};
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as WrapperExt;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    pub x: i16,
+    pub y: i16,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl Monitor {
+    fn intersects(self, x: i32, y: i32, width: u16, height: u16) -> bool {
+        x < i32::from(self.x) + i32::from(self.width)
+            && x + i32::from(width) > i32::from(self.x)
+            && y < i32::from(self.y) + i32::from(self.height)
+            && y + i32::from(height) > i32::from(self.y)
+    }
+}
+
+struct Atoms {
+    window_type: Atom,
+    dock: Atom,
+    state: Atom,
+    skip_taskbar: Atom,
+    skip_pager: Atom,
+    maximized_vert: Atom,
+    maximized_horz: Atom,
+    fullscreen: Atom,
+    strut: Atom,
+    strut_partial: Atom,
+    client_list: Atom,
+}
+
+impl Atoms {
+    fn new(conn: &RustConnection) -> Result<Self> {
+        let atom = |name: &str| -> Result<Atom> {
+            Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom)
+        };
+        Ok(Self {
+            window_type: atom("_NET_WM_WINDOW_TYPE")?,
+            dock: atom("_NET_WM_WINDOW_TYPE_DOCK")?,
+            state: atom("_NET_WM_STATE")?,
+            skip_taskbar: atom("_NET_WM_STATE_SKIP_TASKBAR")?,
+            skip_pager: atom("_NET_WM_STATE_SKIP_PAGER")?,
+            maximized_vert: atom("_NET_WM_STATE_MAXIMIZED_VERT")?,
+            maximized_horz: atom("_NET_WM_STATE_MAXIMIZED_HORZ")?,
+            fullscreen: atom("_NET_WM_STATE_FULLSCREEN")?,
+            strut: atom("_NET_WM_STRUT")?,
+            strut_partial: atom("_NET_WM_STRUT_PARTIAL")?,
+            client_list: atom("_NET_CLIENT_LIST")?,
+        })
+    }
+}
+
+pub struct X11Platform {
+    conn: RustConnection,
+    root: Window,
+    root_height: u16,
+    atoms: Atoms,
+    pub monitor: Monitor,
+    window: Option<Window>,
+    input_rects: Vec<Rectangle>,
+    input_initialized: bool,
+}
+
+impl X11Platform {
+    pub fn connect(monitor_name: &str) -> Result<Self> {
+        let (conn, screen_num) = x11rb::connect(None)?;
+        conn.shape_query_version()?.reply()?;
+        let root = conn.setup().roots[screen_num].root;
+        let root_height = conn.setup().roots[screen_num].height_in_pixels;
+        let atoms = Atoms::new(&conn)?;
+        let monitor = select_monitor(&conn, root, monitor_name)?;
+        Ok(Self {
+            conn,
+            root,
+            root_height,
+            atoms,
+            monitor,
+            window: None,
+            input_rects: Vec::new(),
+            input_initialized: false,
+        })
+    }
+
+    pub fn select_monitor(&mut self, monitor_name: &str) -> Result<bool> {
+        let next = select_monitor(&self.conn, self.root, monitor_name)?;
+        let changed = next != self.monitor;
+        self.monitor = next;
+        Ok(changed)
+    }
+
+    pub fn attach(&mut self, window: Window, config: &Config, scale: f32) -> Result<()> {
+        self.window = Some(window);
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            self.atoms.window_type,
+            AtomEnum::ATOM,
+            &[self.atoms.dock],
+        )?;
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            self.atoms.state,
+            AtomEnum::ATOM,
+            &[self.atoms.skip_taskbar, self.atoms.skip_pager],
+        )?;
+        self.update_strut(config, scale)?;
+        self.set_input_rects(&[])?;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    pub fn update_strut(&self, config: &Config, scale: f32) -> Result<()> {
+        let Some(window) = self.window else {
+            return Ok(());
+        };
+        let reserve = bottom_strut(self.root_height, self.monitor, config, scale);
+        let start_x = i32::from(self.monitor.x).max(0) as u32;
+        let end_x = (i32::from(self.monitor.x) + i32::from(self.monitor.width) - 1).max(0) as u32;
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            self.atoms.strut_partial,
+            AtomEnum::CARDINAL,
+            &[0, 0, 0, reserve, 0, 0, 0, 0, 0, 0, start_x, end_x],
+        )?;
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            self.atoms.strut,
+            AtomEnum::CARDINAL,
+            &[0, 0, 0, reserve],
+        )?;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    pub fn set_input_rects(&mut self, rects: &[Rectangle]) -> Result<()> {
+        if self.input_initialized
+            && self.input_rects.len() == rects.len()
+            && self.input_rects.iter().zip(rects).all(|(a, b)| {
+                a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
+            })
+        {
+            return Ok(());
+        }
+        let Some(window) = self.window else {
+            return Ok(());
+        };
+        self.conn.shape_rectangles(
+            SO::SET,
+            SK::INPUT,
+            ClipOrdering::UNSORTED,
+            window,
+            0,
+            0,
+            rects,
+        )?;
+        self.input_rects = rects.to_vec();
+        self.input_initialized = true;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    pub fn has_maximized_window(&self) -> Result<bool> {
+        let list = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atoms.client_list,
+                AtomEnum::WINDOW,
+                0,
+                u32::MAX,
+            )?
+            .reply()?;
+        for window in list.value32().into_iter().flatten() {
+            if Some(window) == self.window {
+                continue;
+            }
+            let Ok(state) = self
+                .conn
+                .get_property(false, window, self.atoms.state, AtomEnum::ATOM, 0, 64)?
+                .reply()
+            else {
+                continue;
+            };
+            let atoms: Vec<_> = state.value32().into_iter().flatten().collect();
+            let maximized = atoms.contains(&self.atoms.fullscreen)
+                || (atoms.contains(&self.atoms.maximized_vert)
+                    && atoms.contains(&self.atoms.maximized_horz));
+            if !maximized {
+                continue;
+            }
+            let Ok(geometry) = self.conn.get_geometry(window)?.reply() else {
+                continue;
+            };
+            let Ok(position) = self
+                .conn
+                .translate_coordinates(window, self.root, 0, 0)?
+                .reply()
+            else {
+                continue;
+            };
+            if self.monitor.intersects(
+                i32::from(position.dst_x),
+                i32::from(position.dst_y),
+                geometry.width,
+                geometry.height,
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn bottom_strut(root_height: u16, monitor: Monitor, config: &Config, scale: f32) -> u32 {
+    if config.behavior.hide_mode != "always" {
+        return 0;
+    }
+    let monitor_bottom = i32::from(monitor.y) + i32::from(monitor.height);
+    let offset_from_root_bottom = (i32::from(root_height) - monitor_bottom).max(0) as u32;
+    offset_from_root_bottom
+        + ((config.appearance.bar_height + config.appearance.bottom_margin) * scale).ceil() as u32
+}
+
+fn select_monitor(conn: &RustConnection, root: Window, wanted: &str) -> Result<Monitor> {
+    let reply = conn.randr_get_monitors(root, true)?.reply()?;
+    let mut primary = None;
+    let mut named = None;
+    for info in reply
+        .monitors
+        .into_iter()
+        .filter(|info| info.width > 0 && info.height > 0)
+    {
+        let monitor = Monitor {
+            x: info.x,
+            y: info.y,
+            width: info.width,
+            height: info.height,
+        };
+        if info.primary {
+            primary = Some(monitor);
+        }
+        if wanted != "primary" {
+            let monitor_name = conn.get_atom_name(info.name)?.reply()?.name;
+            let direct_match = monitor_name == wanted.as_bytes();
+            let mut output_match = false;
+            for output in info.outputs {
+                if let Ok(reply) = conn.randr_get_output_info(output, 0)?.reply() {
+                    output_match |= reply.name == wanted.as_bytes();
+                }
+            }
+            if direct_match || output_match {
+                named = Some(monitor);
+            }
+        } else if named.is_none() {
+            named = Some(monitor);
+        }
+    }
+    named
+        .filter(|_| wanted != "primary")
+        .or(primary)
+        .or(named)
+        .ok_or_else(|| "XRandR reported no active monitor".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strut_uses_root_edge_offset_for_stacked_monitors() {
+        let mut config = Config::default();
+        config.behavior.hide_mode = "always".into();
+        let monitor = Monitor {
+            x: 200,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 1132);
+        config.behavior.hide_mode = "smart".into();
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 0);
+    }
+}

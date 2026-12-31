@@ -1,0 +1,20 @@
+@startuml
+left to right direction
+title khoai-bar Core Use Cases
+actor User
+actor "X11 Window Manager" as WM
+rectangle "khoai-bar v0.1" {
+  usecase "Start floating bar" as Start
+  usecase "Reload configuration" as Reload
+  usecase "Show clock and telemetry" as Display
+  usecase "Manage bar visibility" as Visibility
+}
+User --> Start
+User --> Reload
+User --> Display
+User --> Visibility
+WM --> Start
+WM --> Visibility
+Start ..> Display : <<include>>
+Start ..> Visibility : <<include>>
+@enduml

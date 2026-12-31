@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "features": {
+    "application-bootstrap": {
+      "id": "application-bootstrap",
+      "name": "Application startup",
+      "description": "Defines Rust dependencies and starts the X11 dock, configuration, telemetry worker, and eframe application; documents how to run and recover the UI.",
+      "files": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/main.rs",
+        "README.md"
+      ],
+      "dependsOn": [
+        "configuration",
+        "system-telemetry",
+        "x11-integration",
+        "island-ui"
+      ],
+      "invariants": [
+        "The application targets Rust 2021 and Ubuntu X11.",
+        "The --reset-ui flag is applied before monitor selection and UI startup.",
+        "Unknown CLI arguments produce an error."
+      ]
+    },
+    "configuration": {
+      "id": "configuration",
+      "name": "Configuration management",
+      "description": "Creates, validates, reloads, and resets the TOML configuration stored in the user's config directory.",
+      "files": [
+        "src/config.rs"
+      ],
+      "dependsOn": null,
+      "invariants": [
+        "Missing configuration creates safe defaults.",
+        "Malformed configuration falls back to safe defaults without panicking.",
+        "Reset UI restores appearance and behavior defaults while preserving layout and module preferences.",
+        "Appearance dimensions and visibility settings remain within safe valid ranges."
+      ]
+    },
+    "island-ui": {
+      "id": "island-ui",
+      "name": "Floating island interface",
+      "description": "Renders the launcher, clock, and telemetry islands with hover feedback and animated visibility, and exposes a Settings Panel hook.",
+      "files": [
+        "src/ui/mod.rs",
+        "src/ui/bar.rs"
+      ],
+      "dependsOn": [
+        "configuration",
+        "system-telemetry",
+        "x11-integration"
+      ],
+      "invariants": [
+        "The root viewport clears to transparent.",
+        "Rendered island rectangles drive the X11 input shape.",
+        "Hidden autohide and smart modes retain a bottom trigger strip.",
+        "Right-clicking an island logs the Settings Panel hook."
+      ]
+    },
+    "system-telemetry": {
+      "id": "system-telemetry",
+      "name": "System telemetry",
+      "description": "Collects CPU usage and RAM utilization on a background thread and sends snapshots to the UI.",
+      "files": [
+        "src/collectors/mod.rs",
+        "src/collectors/system.rs"
+      ],
+      "dependsOn": null,
+      "invariants": [
+        "System polling never blocks the UI thread.",
+        "Polling interval is configurable and clamped to a safe range."
+      ]
+    },
+    "x11-integration": {
+      "id": "x11-integration",
+      "name": "X11 dock integration",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative struts and input shapes, and detects maximized or fullscreen windows.",
+      "files": [
+        "src/platform/mod.rs",
+        "src/platform/x11.rs"
+      ],
+      "dependsOn": [
+        "configuration"
+      ],
+      "invariants": [
+        "Monitor geometry includes its XRandR origin.",
+        "Transparent gaps are excluded from the X11 input shape.",
+        "Always mode reserves the target monitor's bar height and bottom margin using a root-relative bottom strut; autohide and smart modes reserve zero.",
+        "Smart visibility checks only windows intersecting the target monitor."
+      ]
+    }
+  }
+}

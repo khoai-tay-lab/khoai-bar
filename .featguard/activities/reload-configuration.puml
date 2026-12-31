@@ -1,0 +1,17 @@
+@startuml
+title Reload Configuration
+start
+:Poll configuration modification time;
+if (File changed?) then (yes)
+  :Read and parse TOML;
+  if (Valid?) then (yes)
+    :Sanitize numeric and visibility values;
+  else (no)
+    :Warn and use safe defaults;
+  endif
+  :Update collector interval;
+  :Select configured monitor;
+  :Update viewport position and strut;
+endif
+stop
+@enduml

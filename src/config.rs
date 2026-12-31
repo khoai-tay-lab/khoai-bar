@@ -1,0 +1,303 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub appearance: Appearance,
+    pub behavior: Behavior,
+    pub layout: Layout,
+    pub modules: Modules,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub bg_color: String,
+    pub bg_alpha: f32,
+    pub text_color: String,
+    pub accent_color: String,
+    pub border_width: f32,
+    pub border_alpha: f32,
+    pub corner_radius: f32,
+    pub bar_height: f32,
+    pub bottom_margin: f32,
+    pub island_gap: f32,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            bg_color: "#181825".into(),
+            bg_alpha: 0.72,
+            text_color: "#cdd6f4".into(),
+            accent_color: "#b4befe".into(),
+            border_width: 1.0,
+            border_alpha: 0.14,
+            corner_radius: 16.0,
+            bar_height: 44.0,
+            bottom_margin: 8.0,
+            island_gap: 12.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Behavior {
+    pub hide_mode: String,
+    pub hide_delay_ms: u64,
+    pub trigger_height_px: u16,
+    pub monitor: String,
+}
+
+impl Default for Behavior {
+    fn default() -> Self {
+        Self {
+            hide_mode: "smart".into(),
+            hide_delay_ms: 200,
+            trigger_height_px: 4,
+            monitor: "primary".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub left: Vec<String>,
+    pub center: Vec<String>,
+    pub right: Vec<String>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            left: vec!["launcher".into()],
+            center: vec!["clock".into()],
+            right: vec!["system_stats".into()],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Modules {
+    pub launcher: Launcher,
+    pub clock: Clock,
+    pub system_stats: SystemStats,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Launcher {
+    pub enabled: bool,
+    pub label: String,
+}
+
+impl Default for Launcher {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            label: "khoai-bar".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Clock {
+    pub enabled: bool,
+    pub format: String,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            format: "%a %d %b  %H:%M".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SystemStats {
+    pub enabled: bool,
+    pub show_cpu: bool,
+    pub show_ram: bool,
+    pub refresh_interval_ms: u64,
+}
+
+impl Default for SystemStats {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            show_cpu: true,
+            show_ram: true,
+            refresh_interval_ms: 1000,
+        }
+    }
+}
+
+pub struct ConfigStore {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    pub current: Config,
+}
+
+impl ConfigStore {
+    pub fn open(reset_ui: bool) -> io::Result<Self> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
+        Self::at_path(home.join(".config/khoai-bar/config.toml"), reset_ui)
+    }
+
+    fn at_path(path: PathBuf, reset_ui: bool) -> io::Result<Self> {
+        let current = if path.exists() {
+            read_config(&path)
+        } else {
+            Config::default()
+        };
+        let mut store = Self {
+            path,
+            modified: None,
+            current,
+        };
+        if reset_ui {
+            store.current.appearance = Appearance::default();
+            store.current.behavior = Behavior::default();
+            store.save()?;
+        } else if !store.path.exists() {
+            store.save()?;
+        }
+        store.modified = modified(&store.path);
+        Ok(store)
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let next = modified(&self.path);
+        if next == self.modified {
+            return false;
+        }
+        self.modified = next;
+        self.current = read_config(&self.path);
+        true
+    }
+
+    fn save(&mut self) -> io::Result<()> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let serialized = toml::to_string_pretty(&self.current)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        fs::write(&self.path, serialized)
+    }
+}
+
+fn modified(path: &PathBuf) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|meta| meta.modified()).ok()
+}
+
+fn read_config(path: &PathBuf) -> Config {
+    match fs::read_to_string(path).and_then(|contents| {
+        toml::from_str::<Config>(&contents)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }) {
+        Ok(mut config) => {
+            config.sanitize();
+            config
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let summary = message.lines().next().unwrap_or("invalid configuration");
+            eprintln!("khoai-bar: config warning: {summary}; using defaults");
+            Config::default()
+        }
+    }
+}
+
+impl Config {
+    fn sanitize(&mut self) {
+        let defaults = Appearance::default();
+        let a = &mut self.appearance;
+        for (value, fallback, min, max) in [
+            (&mut a.bg_alpha, defaults.bg_alpha, 0.05, 1.0),
+            (&mut a.border_width, defaults.border_width, 0.0, 8.0),
+            (&mut a.border_alpha, defaults.border_alpha, 0.0, 1.0),
+            (&mut a.corner_radius, defaults.corner_radius, 0.0, 40.0),
+            (&mut a.bar_height, defaults.bar_height, 24.0, 100.0),
+            (&mut a.bottom_margin, defaults.bottom_margin, 0.0, 40.0),
+            (&mut a.island_gap, defaults.island_gap, 0.0, 60.0),
+        ] {
+            if !value.is_finite() {
+                *value = fallback;
+            } else {
+                *value = value.clamp(min, max);
+            }
+        }
+        if !matches!(
+            self.behavior.hide_mode.as_str(),
+            "always" | "autohide" | "smart"
+        ) {
+            self.behavior.hide_mode = "smart".into();
+        }
+        self.behavior.trigger_height_px = self.behavior.trigger_height_px.clamp(1, 24);
+        self.modules.system_stats.refresh_interval_ms = self
+            .modules
+            .system_stats
+            .refresh_interval_ms
+            .clamp(250, 60_000);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::UNIX_EPOCH;
+
+    fn test_path() -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "khoai-bar-{}-{unique}/config.toml",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn creates_defaults_and_recovers_from_invalid_toml() {
+        let path = test_path();
+        let store = ConfigStore::at_path(path.clone(), false).unwrap();
+        assert!(path.exists());
+        assert_eq!(store.current.behavior.hide_mode, "smart");
+        fs::write(&path, "[appearance\nbroken").unwrap();
+        let recovered = ConfigStore::at_path(path.clone(), false).unwrap();
+        assert_eq!(recovered.current.appearance.bg_alpha, 0.72);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn reset_ui_preserves_layout_and_module_preferences() {
+        let path = test_path();
+        let mut custom = Config::default();
+        custom.appearance.bg_alpha = 0.01;
+        custom.behavior.hide_mode = "autohide".into();
+        custom.layout.left = vec!["clock".into()];
+        custom.modules.launcher.enabled = false;
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, toml::to_string(&custom).unwrap()).unwrap();
+        let reset = ConfigStore::at_path(path.clone(), true).unwrap();
+        assert_eq!(reset.current.appearance.bg_alpha, 0.72);
+        assert_eq!(reset.current.behavior.hide_mode, "smart");
+        assert_eq!(reset.current.layout.left, vec!["clock"]);
+        assert!(!reset.current.modules.launcher.enabled);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+}

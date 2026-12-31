@@ -1,0 +1,15 @@
+@startuml
+title Start Floating Bar
+start
+:Parse CLI arguments;
+:Open or create configuration;
+if (Reset UI requested?) then (yes)
+  :Restore appearance and behavior defaults;
+  :Save configuration;
+endif
+:Select XRandR target monitor;
+:Start background system collector;
+:Create transparent floating dock viewport;
+:Apply X11 hints, strut, and input shape;
+stop
+@enduml

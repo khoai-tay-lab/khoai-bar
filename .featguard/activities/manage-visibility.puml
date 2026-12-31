@@ -1,0 +1,21 @@
+@startuml
+title Manage Bar Visibility
+start
+if (Always mode?) then (yes)
+  :Keep islands visible;
+  :Reserve bar height and margin with a root-relative bottom strut;
+else (no)
+  :Clear bottom strut;
+  if (Smart mode?) then (yes)
+    :Check maximized and fullscreen windows on monitor;
+  endif
+  if (Hide condition persists beyond delay?) then (yes)
+    :Slide islands down;
+    :Keep bottom trigger strip active;
+  else (no)
+    :Slide islands into view;
+  endif
+endif
+:Update X11 input shape;
+stop
+@enduml
