@@ -24,6 +24,7 @@ class X11Platform {
   +attach(window, config, scale)
   +update_strut(config, scale)
   +set_input_rects(rects)
+  +pointer_zones(config, scale): PointerZones
   +has_maximized_window()
 }
 class Monitor {
@@ -31,6 +32,10 @@ class Monitor {
   +y: i16
   +width: u16
   +height: u16
+}
+class PointerZones {
+  +trigger: bool
+  +keep_open: bool
 }
 class Snapshot {
   +cpu_percent: f32
@@ -54,8 +59,11 @@ Modules *-- Clock
 Modules *-- SystemStats
 X11Platform *-- Monitor
 X11Platform ..> Config
+X11Platform ..> PointerZones
+Monitor ..> PointerZones
 Collector ..> Snapshot
 BarApp --> ConfigStore
 BarApp --> X11Platform
 BarApp --> Snapshot
+BarApp ..> PointerZones
 @enduml

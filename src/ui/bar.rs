@@ -1,6 +1,6 @@
 use crate::collectors::system::Snapshot;
 use crate::config::{Appearance, Config, ConfigStore};
-use crate::platform::x11::{Monitor, X11Platform};
+use crate::platform::x11::{Monitor, PointerZones, X11Platform};
 use chrono::Local;
 use eframe::egui::{self, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -24,7 +24,9 @@ pub struct BarApp {
     attached: bool,
     last_config_poll: Instant,
     last_window_poll: Instant,
-    last_pointer_activity: Instant,
+    left_keep_open_at: Option<Instant>,
+    last_pointer_zones: PointerZones,
+    pointer_query_failed: bool,
     occluded: bool,
     hidden: f32,
     last_frame: Instant,
@@ -48,7 +50,9 @@ impl BarApp {
             attached: false,
             last_config_poll: now,
             last_window_poll: now,
-            last_pointer_activity: now,
+            left_keep_open_at: None,
+            last_pointer_zones: PointerZones::default(),
+            pointer_query_failed: false,
             occluded: false,
             hidden: 0.0,
             last_frame: now,
@@ -199,27 +203,31 @@ impl BarApp {
         islands
     }
 
-    fn update_input_shape(&mut self, ctx: &egui::Context, islands: &[Island]) {
+    fn update_input_shape(&mut self, ctx: &egui::Context, islands: &[Island], slide_y: f32) {
         let scale = ctx.pixels_per_point();
         let height = window_height(&self.config.current);
         let width = self.platform.monitor.width as f32 / scale;
-        let mut rects: Vec<Rectangle> = islands
-            .iter()
-            .filter_map(|island| {
-                let clipped = island
-                    .rect
-                    .intersect(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height)));
-                if clipped.width() <= 0.0 || clipped.height() <= 0.0 {
-                    return None;
-                }
-                Some(Rectangle {
-                    x: (clipped.min.x * scale).round() as i16,
-                    y: (clipped.min.y * scale).round() as i16,
-                    width: (clipped.width() * scale).ceil() as u16,
-                    height: (clipped.height() * scale).ceil() as u16,
+        let mut rects: Vec<Rectangle> = if self.hidden >= 1.0 {
+            Vec::new()
+        } else {
+            islands
+                .iter()
+                .filter_map(|island| {
+                    let stationary = island.rect.translate(Vec2::new(0.0, -slide_y));
+                    let clipped = stationary
+                        .intersect(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height)));
+                    if clipped.width() <= 0.0 || clipped.height() <= 0.0 {
+                        return None;
+                    }
+                    Some(Rectangle {
+                        x: (clipped.min.x * scale).round() as i16,
+                        y: (clipped.min.y * scale).round() as i16,
+                        width: (clipped.width() * scale).ceil() as u16,
+                        height: (clipped.height() * scale).ceil() as u16,
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        };
         if self.config.current.behavior.hide_mode != "always" && self.hidden > 0.0 {
             let trigger = self.config.current.behavior.trigger_height_px as f32 / scale;
             rects.push(Rectangle {
@@ -256,25 +264,32 @@ impl eframe::App for BarApp {
         self.last_frame = now;
         let config = &self.config.current;
         let height = window_height(config);
-        let pointer = ctx.input(|input| input.pointer.hover_pos());
-        let touching = pointer.is_some_and(|pos| {
-            pos.y >= height - config.behavior.trigger_height_px as f32 / scale
-                || (self.hidden < 0.99 && pos.y >= 0.0 && pos.y < height)
-        });
-        if touching {
-            self.last_pointer_activity = now;
-        }
         let should_hide = match config.behavior.hide_mode.as_str() {
             "always" => false,
             "autohide" => true,
             _ => self.occluded,
         };
-        let delay = Duration::from_millis(config.behavior.hide_delay_ms);
-        let target = if should_hide && now.duration_since(self.last_pointer_activity) >= delay {
-            1.0
-        } else {
-            0.0
-        };
+        if should_hide {
+            match self.platform.pointer_zones(config, scale) {
+                Ok(zones) => {
+                    self.last_pointer_zones = zones;
+                    self.pointer_query_failed = false;
+                }
+                Err(error) if !self.pointer_query_failed => {
+                    eprintln!("khoai-bar: pointer query failed: {error}");
+                    self.pointer_query_failed = true;
+                }
+                Err(_) => {}
+            }
+        }
+        let target = visibility_target(
+            self.hidden,
+            should_hide,
+            self.last_pointer_zones,
+            &mut self.left_keep_open_at,
+            now,
+            Duration::from_millis(config.behavior.hide_delay_ms),
+        );
         let step = dt / 0.22;
         if self.hidden < target {
             self.hidden = (self.hidden + step).min(target);
@@ -331,13 +346,37 @@ impl eframe::App for BarApp {
                         eprintln!("khoai-bar: settings hook: {}", island.id);
                     }
                 }
-                self.update_input_shape(ctx, &islands);
+                self.update_input_shape(ctx, &islands, y);
             });
-        ctx.request_repaint_after(if self.hidden != target {
+        ctx.request_repaint_after(if should_hide || self.hidden != target {
             Duration::from_millis(16)
         } else {
             Duration::from_millis(250)
         });
+    }
+}
+
+fn visibility_target(
+    hidden: f32,
+    should_hide: bool,
+    zones: PointerZones,
+    left_keep_open_at: &mut Option<Instant>,
+    now: Instant,
+    delay: Duration,
+) -> f32 {
+    if !should_hide || (zones.keep_open && hidden < 1.0) || zones.trigger {
+        *left_keep_open_at = None;
+        return 0.0;
+    }
+    if hidden >= 1.0 {
+        *left_keep_open_at = None;
+        return 1.0;
+    }
+    let left_at = left_keep_open_at.get_or_insert(now);
+    if now.duration_since(*left_at) >= delay {
+        1.0
+    } else {
+        0.0
     }
 }
 
@@ -381,4 +420,79 @@ fn position_window(ctx: &egui::Context, monitor: Monitor, config: &Config) {
         monitor.width as f32 / scale,
         window_height(config),
     )));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visibility_waits_after_leaving_keep_open_and_cancels_on_return() {
+        let now = Instant::now();
+        let delay = Duration::from_millis(200);
+        let outside = PointerZones::default();
+        let inside = PointerZones {
+            trigger: false,
+            keep_open: true,
+        };
+        let mut left_at = None;
+
+        assert_eq!(
+            visibility_target(0.0, true, outside, &mut left_at, now, delay),
+            0.0
+        );
+        assert_eq!(left_at, Some(now));
+        assert_eq!(
+            visibility_target(0.0, true, inside, &mut left_at, now + delay, delay,),
+            0.0
+        );
+        assert_eq!(left_at, None);
+        assert_eq!(
+            visibility_target(0.0, true, outside, &mut left_at, now + delay, delay,),
+            0.0
+        );
+        assert_eq!(
+            visibility_target(0.5, true, outside, &mut left_at, now + delay * 2, delay,),
+            1.0
+        );
+        assert_eq!(
+            visibility_target(0.5, true, inside, &mut left_at, now + delay * 2, delay,),
+            0.0
+        );
+    }
+
+    #[test]
+    fn hidden_bar_opens_only_from_trigger_zone() {
+        let now = Instant::now();
+        let delay = Duration::from_millis(200);
+        let mut left_at = None;
+        assert_eq!(
+            visibility_target(
+                1.0,
+                true,
+                PointerZones {
+                    trigger: false,
+                    keep_open: true,
+                },
+                &mut left_at,
+                now,
+                delay,
+            ),
+            1.0
+        );
+        assert_eq!(
+            visibility_target(
+                1.0,
+                true,
+                PointerZones {
+                    trigger: true,
+                    keep_open: true,
+                },
+                &mut left_at,
+                now,
+                delay,
+            ),
+            0.0
+        );
+    }
 }

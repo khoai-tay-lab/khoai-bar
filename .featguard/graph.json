@@ -41,7 +41,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the launcher, clock, and telemetry islands with hover feedback and animated visibility, and exposes a Settings Panel hook.",
+      "description": "Renders the launcher, clock, and telemetry islands with hover feedback, controls animated visibility using X11 root-pointer zones and a delayed hide with cancellation, and exposes a Settings Panel hook.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -53,8 +53,9 @@
       ],
       "invariants": [
         "The root viewport clears to transparent.",
-        "Rendered island rectangles drive the X11 input shape.",
+        "Stationary island rectangles drive the X11 input shape during slide animations while transparent gaps remain click-through.",
         "Hidden autohide and smart modes retain a bottom trigger strip.",
+        "The bar opens from the trigger zone when hidden, stays visible in the keep-open zone, and starts its hide delay only after the pointer leaves that zone.",
         "Right-clicking an island logs the Settings Panel hook."
       ]
     },
@@ -75,7 +76,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative struts and input shapes, and detects maximized or fullscreen windows.",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative struts and input shapes, detects maximized or fullscreen windows, and queries the X11 root pointer for fixed monitor-space visibility zones.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -87,7 +88,8 @@
         "Monitor geometry includes its XRandR origin.",
         "Transparent gaps are excluded from the X11 input shape.",
         "Always mode reserves the target monitor's bar height and bottom margin using a root-relative bottom strut; autohide and smart modes reserve zero.",
-        "Smart visibility checks only windows intersecting the target monitor."
+        "Smart visibility checks only windows intersecting the target monitor.",
+        "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones."
       ]
     }
   }

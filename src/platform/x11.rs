@@ -26,6 +26,33 @@ impl Monitor {
             && y < i32::from(self.y) + i32::from(self.height)
             && y + i32::from(height) > i32::from(self.y)
     }
+
+    fn pointer_zones(self, x: i16, y: i16, config: &Config, scale: f32) -> PointerZones {
+        let x = i32::from(x);
+        let y = i32::from(y);
+        let left = i32::from(self.x);
+        let top = i32::from(self.y);
+        let bottom = top + i32::from(self.height);
+        if x < left || x >= left + i32::from(self.width) || y < top || y >= bottom {
+            return PointerZones::default();
+        }
+
+        let trigger_top = (bottom - i32::from(config.behavior.trigger_height_px)).max(top);
+        let keep_height = ((config.appearance.bar_height + config.appearance.bottom_margin) * scale)
+            .ceil() as i32
+            + 8;
+        let keep_top = (bottom - keep_height).max(top);
+        PointerZones {
+            trigger: y >= trigger_top,
+            keep_open: y >= keep_top,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerZones {
+    pub trigger: bool,
+    pub keep_open: bool,
 }
 
 struct Atoms {
@@ -175,6 +202,16 @@ impl X11Platform {
         Ok(())
     }
 
+    pub fn pointer_zones(&self, config: &Config, scale: f32) -> Result<PointerZones> {
+        let pointer = self.conn.query_pointer(self.root)?.reply()?;
+        if !pointer.same_screen {
+            return Ok(PointerZones::default());
+        }
+        Ok(self
+            .monitor
+            .pointer_zones(pointer.root_x, pointer.root_y, config, scale))
+    }
+
     pub fn has_maximized_window(&self) -> Result<bool> {
         let list = self
             .conn
@@ -296,5 +333,51 @@ mod tests {
         assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 1132);
         config.behavior.hide_mode = "smart".into();
         assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 0);
+    }
+
+    #[test]
+    fn pointer_zones_use_fixed_monitor_coordinates() {
+        let config = Config::default();
+        let monitor = Monitor {
+            x: 1920,
+            y: 1080,
+            width: 1920,
+            height: 1080,
+        };
+        assert_eq!(
+            monitor.pointer_zones(2000, 2159, &config, 1.0),
+            PointerZones {
+                trigger: true,
+                keep_open: true,
+            }
+        );
+        assert_eq!(
+            monitor.pointer_zones(2000, 2100, &config, 1.0),
+            PointerZones {
+                trigger: false,
+                keep_open: true,
+            }
+        );
+        assert_eq!(
+            monitor.pointer_zones(2000, 2099, &config, 1.0),
+            PointerZones::default()
+        );
+        assert_eq!(
+            monitor.pointer_zones(1919, 2159, &config, 1.0),
+            PointerZones::default()
+        );
+    }
+
+    #[test]
+    fn keep_open_zone_scales_with_bar_height() {
+        let config = Config::default();
+        let monitor = Monitor {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        assert!(monitor.pointer_zones(100, 968, &config, 2.0).keep_open);
+        assert!(!monitor.pointer_zones(100, 967, &config, 2.0).keep_open);
     }
 }

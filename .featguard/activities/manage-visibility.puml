@@ -7,15 +7,36 @@ if (Always mode?) then (yes)
 else (no)
   :Clear bottom strut;
   if (Smart mode?) then (yes)
-    :Check maximized and fullscreen windows on monitor;
+    :Check maximized and fullscreen windows on target monitor;
   endif
-  if (Hide condition persists beyond delay?) then (yes)
-    :Slide islands down;
-    :Keep bottom trigger strip active;
+  if (Hide condition active?) then (yes)
+    :Query global pointer on X11 root;
+    :Evaluate fixed trigger and keep-open zones on target monitor;
+    if (Bar fully hidden?) then (yes)
+      if (Pointer in trigger zone?) then (yes)
+        :Slide islands up immediately;
+      else (no)
+        :Remain hidden;
+      endif
+    else (no)
+      if (Pointer in keep-open zone?) then (yes)
+        :Cancel hide countdown;
+        :Keep islands visible or slide them up;
+      else (no)
+        :Start or continue hide countdown;
+        if (Hide delay elapsed?) then (yes)
+          :Slide islands down;
+        else (no)
+          :Keep islands visible;
+        endif
+      endif
+    endif
   else (no)
-    :Slide islands into view;
+    :Cancel hide countdown;
+    :Keep islands visible or slide them up;
   endif
 endif
-:Update X11 input shape;
+:Keep stationary island input rectangles during slide;
+:Keep bottom trigger strip active while hidden or sliding;
 stop
 @enduml
