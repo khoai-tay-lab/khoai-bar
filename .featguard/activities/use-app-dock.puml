@@ -1,0 +1,18 @@
+@startuml
+title Use App Dock
+start
+:Read configured pins or GNOME favorites;
+:Poll normal X11 client windows and focused window;
+:Match windows to desktop entries and merge with pins;
+:Resolve XDG PNG or SVG icons, or paint fallback badges;
+:Paint configured-size app icons with comfortable spacing and running or focused indicators in rounded island;
+if (User left-clicks app?) then (yes)
+  if (App has running window?) then (yes)
+    :Send X11 active-window message to focus it;
+  else (no)
+    :Spawn the app in a detached session;
+  endif
+endif
+:Keep dock island in the X11 input shape;
+stop
+@enduml

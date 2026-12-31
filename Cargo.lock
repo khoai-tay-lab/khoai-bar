@@ -1468,6 +1468,7 @@ dependencies = [
  "chrono",
  "eframe",
  "egui",
+ "image",
  "libc",
  "raw-window-handle",
  "serde",

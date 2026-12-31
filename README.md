@@ -25,6 +25,10 @@ Right-click any island to toggle the four-tab Settings Panel. Left-click the
 circular gear island to launch Ubuntu Settings. Appearance,
 layout, and behavior changes preview immediately. Save writes
 `config.toml`; Revert reloads it; Reset Defaults previews the defaults.
+The App Dock appears after the clock by default. It shows pinned apps and
+running X11 windows; click an app to focus or launch it. Configure pins with
+`modules.dock.pinned` using desktop IDs or executable names. An empty list
+uses GNOME favorite apps when available.
 
 The System & Presets tab can apply or remove a managed GTK theme in
 `~/.config/gtk-3.0/gtk.css` and `~/.config/gtk-4.0/gtk.css`. Enabling GTK sync

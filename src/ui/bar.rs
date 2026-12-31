@@ -1,5 +1,5 @@
 use crate::collectors::system::Snapshot;
-use crate::collectors::{fish, media, power};
+use crate::collectors::{apps, fish, media, power};
 use crate::config::{Appearance, Config, ConfigStore};
 use crate::platform::x11::{Monitor, PointerZones, X11Platform};
 use crate::theme::gtk;
@@ -10,6 +10,8 @@ use eframe::egui::{
     self, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, ViewportId,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -21,6 +23,19 @@ struct Island {
     text: String,
     rect: Rect,
 }
+
+const BODY_FONT_SIZE: f32 = 16.0;
+const CLOCK_FONT_SIZE: f32 = 17.0;
+const PILL_INSET: f32 = 20.0;
+const STATS_SPACING: f32 = 14.0;
+const SPARKLINE_GAP: f32 = 8.0;
+const SPARKLINE_WIDTH: f32 = 54.0;
+const SPARKLINE_HEIGHT: f32 = 20.0;
+const RAM_RING_RADIUS: f32 = 8.0;
+const RAM_RING_ADVANCE: f32 = 26.0;
+const BATTERY_ADVANCE: f32 = 30.0;
+const DOCK_INSET: f32 = 12.0;
+const DOCK_ICON_GAP: f32 = 12.0;
 
 pub struct BarApp {
     config: ConfigStore,
@@ -36,10 +51,14 @@ pub struct BarApp {
     fish_receiver: mpsc::Receiver<bool>,
     fish_request: mpsc::Sender<fish::Request>,
     fish_running: bool,
+    app_catalog: apps::Catalog,
+    dock_apps: Vec<apps::App>,
+    icon_cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
     dashboard: Arc<Mutex<DashboardState>>,
     attached: bool,
     last_config_poll: Instant,
     last_window_poll: Instant,
+    last_apps_poll: Instant,
     left_keep_open_at: Option<Instant>,
     last_pointer_zones: PointerZones,
     pointer_query_failed: bool,
@@ -63,6 +82,7 @@ impl BarApp {
         let battery_receiver = power::spawn();
         let (fish_receiver, fish_request) =
             fish::spawn(config.current.modules.khoai_fish.command.clone());
+        let app_catalog = apps::Catalog::load();
         Self {
             panel: Arc::new(Mutex::new(PanelState::new(config.current.clone()))),
             panel_revision: 0,
@@ -80,9 +100,13 @@ impl BarApp {
             fish_receiver,
             fish_request,
             fish_running: false,
+            app_catalog,
+            dock_apps: Vec::new(),
+            icon_cache: HashMap::new(),
             attached: false,
             last_config_poll: now,
             last_window_poll: now,
+            last_apps_poll: now - Duration::from_secs(1),
             left_keep_open_at: None,
             last_pointer_zones: PointerZones::default(),
             pointer_query_failed: false,
@@ -127,6 +151,16 @@ impl BarApp {
             match self.platform.has_maximized_window() {
                 Ok(occluded) => self.occluded = occluded,
                 Err(error) => eprintln!("khoai-bar: window state check failed: {error}"),
+            }
+        }
+        if self.config.current.modules.dock.enabled
+            && self.last_apps_poll.elapsed() >= Duration::from_millis(500)
+        {
+            self.last_apps_poll = Instant::now();
+            if let Ok(windows) = self.platform.app_windows() {
+                self.dock_apps = self
+                    .app_catalog
+                    .apps(&self.config.current.modules.dock.pinned, &windows);
             }
         }
     }
@@ -294,7 +328,7 @@ impl BarApp {
     fn stats_width(&self, ui: &egui::Ui) -> f32 {
         let (cpu, ram) = self.stats_parts();
         let options = &self.config.current.modules.system_stats;
-        let font = FontId::proportional(14.0);
+        let font = FontId::proportional(BODY_FONT_SIZE);
         let width = |text: &str| {
             ui.painter()
                 .layout_no_wrap(text.into(), font.clone(), Color32::WHITE)
@@ -305,34 +339,34 @@ impl BarApp {
         if let Some(cpu) = cpu {
             content += width(&cpu);
             if options.show_sparkline {
-                content += 6.0 + 42.0;
+                content += SPARKLINE_GAP + SPARKLINE_WIDTH;
             }
         }
         if let Some(ram) = ram {
             if content > 0.0 {
-                content += 12.0;
+                content += STATS_SPACING;
             }
             if options.show_ram_ring {
-                content += 14.0 + 6.0;
+                content += RAM_RING_ADVANCE;
             }
             content += width(&ram);
         }
         if let Some(battery) = self.battery_data() {
             if content > 0.0 {
-                content += 12.0;
+                content += STATS_SPACING;
             }
-            content += 23.0 + width(&format!("{:.0}%", battery.percentage));
+            content += BATTERY_ADVANCE + width(&format!("{:.0}%", battery.percentage));
         }
-        content + 32.0
+        content + PILL_INSET * 2.0
     }
 
     fn paint_stats(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, accent: Color32) {
         let (cpu, ram) = self.stats_parts();
         let options = &self.config.current.modules.system_stats;
         let painter = ui.painter();
-        let mut x = rect.left() + 16.0;
+        let mut x = rect.left() + PILL_INSET;
         let center_y = rect.center().y;
-        let font = FontId::proportional(14.0);
+        let font = FontId::proportional(BODY_FONT_SIZE);
         if let Some(label) = cpu {
             let width = painter
                 .layout_no_wrap(label.clone(), font.clone(), text_color)
@@ -347,9 +381,11 @@ impl BarApp {
             );
             x += width;
             if options.show_sparkline {
-                x += 6.0;
-                let graph =
-                    Rect::from_center_size(Pos2::new(x + 21.0, center_y), Vec2::new(42.0, 15.0));
+                x += SPARKLINE_GAP;
+                let graph = Rect::from_center_size(
+                    Pos2::new(x + SPARKLINE_WIDTH / 2.0, center_y),
+                    Vec2::new(SPARKLINE_WIDTH, SPARKLINE_HEIGHT),
+                );
                 let count = self.snapshot.cpu_history.len();
                 if count > 1 {
                     let points: Vec<Pos2> = self
@@ -364,21 +400,21 @@ impl BarApp {
                             )
                         })
                         .collect();
-                    painter.add(egui::Shape::line(points, Stroke::new(1.6_f32, accent)));
+                    painter.add(egui::Shape::line(points, Stroke::new(1.9_f32, accent)));
                 }
-                x += 42.0;
+                x += SPARKLINE_WIDTH;
             }
         }
         if let Some(label) = ram {
-            if x > rect.left() + 16.0 {
-                x += 12.0;
+            if x > rect.left() + PILL_INSET {
+                x += STATS_SPACING;
             }
             if options.show_ram_ring {
-                let center = Pos2::new(x + 7.0, center_y);
+                let center = Pos2::new(x + 9.0, center_y);
                 painter.circle_stroke(
                     center,
-                    6.0,
-                    Stroke::new(2.0_f32, accent.gamma_multiply(0.25)),
+                    RAM_RING_RADIUS,
+                    Stroke::new(2.3_f32, accent.gamma_multiply(0.25)),
                 );
                 let fraction = if self.snapshot.ram_total_bytes == 0 {
                     0.0
@@ -392,12 +428,15 @@ impl BarApp {
                         .map(|index| {
                             let angle = -std::f32::consts::FRAC_PI_2
                                 + std::f32::consts::TAU * fraction * index as f32 / steps as f32;
-                            Pos2::new(center.x + angle.cos() * 6.0, center.y + angle.sin() * 6.0)
+                            Pos2::new(
+                                center.x + angle.cos() * RAM_RING_RADIUS,
+                                center.y + angle.sin() * RAM_RING_RADIUS,
+                            )
                         })
                         .collect();
-                    painter.add(egui::Shape::line(points, Stroke::new(2.0_f32, accent)));
+                    painter.add(egui::Shape::line(points, Stroke::new(2.3_f32, accent)));
                 }
-                x += 20.0;
+                x += RAM_RING_ADVANCE;
             }
             painter.text(
                 Pos2::new(x, center_y),
@@ -412,30 +451,30 @@ impl BarApp {
                 .x;
         }
         if let Some(battery) = self.battery_data() {
-            if x > rect.left() + 16.0 {
-                x += 12.0;
+            if x > rect.left() + PILL_INSET {
+                x += STATS_SPACING;
             }
-            let outline = Rect::from_min_size(Pos2::new(x, center_y - 6.0), Vec2::new(16.0, 12.0));
+            let outline = Rect::from_min_size(Pos2::new(x, center_y - 7.5), Vec2::new(21.0, 15.0));
             painter.rect_stroke(
                 outline,
-                2.0,
-                Stroke::new(1.2_f32, text_color),
+                2.5,
+                Stroke::new(1.5_f32, text_color),
                 StrokeKind::Inside,
             );
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(x + 16.0, center_y - 2.0), Vec2::new(2.0, 4.0)),
+                Rect::from_min_size(Pos2::new(x + 21.0, center_y - 2.5), Vec2::new(2.5, 5.0)),
                 0.5,
                 text_color,
             );
             painter.rect_filled(
                 Rect::from_min_size(
-                    Pos2::new(x + 2.0, center_y - 4.0),
-                    Vec2::new(12.0 * (battery.percentage as f32 / 100.0), 8.0),
+                    Pos2::new(x + 2.5, center_y - 5.0),
+                    Vec2::new(16.0 * (battery.percentage as f32 / 100.0), 10.0),
                 ),
                 1.0,
                 accent,
             );
-            x += 23.0;
+            x += BATTERY_ADVANCE;
             painter.text(
                 Pos2::new(x, center_y),
                 egui::Align2::LEFT_CENTER,
@@ -444,7 +483,7 @@ impl BarApp {
                 text_color,
             );
             if battery.charging {
-                painter.circle_filled(Pos2::new(x - 18.0, center_y), 1.5, text_color);
+                painter.circle_filled(Pos2::new(x - 22.0, center_y), 1.8, text_color);
             }
         }
     }
@@ -453,24 +492,36 @@ impl BarApp {
         let config = &self.config.current;
         let gap = config.appearance.island_gap;
         let width = ui.available_width();
-        let font = FontId::proportional(14.0);
         let color = Color32::WHITE;
         let make_group = |names: &[String]| -> Vec<(String, String, f32)> {
             names
                 .iter()
                 .filter(|name| name.as_str() != "settings")
                 .filter_map(|name| {
+                    if name == "dock" && config.modules.dock.enabled && !self.dock_apps.is_empty() {
+                        let slot = config.modules.dock.icon_size + DOCK_ICON_GAP;
+                        return Some((
+                            name.clone(),
+                            String::new(),
+                            DOCK_INSET * 2.0 + slot * self.dock_apps.len() as f32,
+                        ));
+                    }
                     self.label(name).map(|text| {
+                        let font = FontId::proportional(if name == "clock" {
+                            CLOCK_FONT_SIZE
+                        } else {
+                            BODY_FONT_SIZE
+                        });
                         let text_width = ui
                             .painter()
-                            .layout_no_wrap(text.clone(), font.clone(), color)
+                            .layout_no_wrap(text.clone(), font, color)
                             .size()
                             .x;
                         let item_width = match name.as_str() {
                             "system_stats" => self.stats_width(ui),
-                            "media" => text_width + 66.0,
-                            "khoai_fish" => text_width + 46.0,
-                            _ => text_width + 32.0,
+                            "media" => text_width + 84.0,
+                            "khoai_fish" => text_width + 58.0,
+                            _ => text_width + PILL_INSET * 2.0,
                         };
                         (name.clone(), text, item_width)
                     })
@@ -478,6 +529,7 @@ impl BarApp {
                 .collect()
         };
         let mut left_names = config.layout.left.clone();
+        let mut center_names = config.layout.center.clone();
         let mut right_names = config.layout.right.clone();
         let placed = |name: &str| {
             [
@@ -491,11 +543,14 @@ impl BarApp {
         if !placed("media") {
             left_names.push("media".into());
         }
+        if !placed("dock") {
+            center_names.push("dock".into());
+        }
         if !placed("khoai_fish") {
             right_names.push("khoai_fish".into());
         }
         let left = make_group(&left_names);
-        let center = make_group(&config.layout.center);
+        let center = make_group(&center_names);
         let mut right = make_group(&right_names);
         right.push((
             "settings".into(),
@@ -509,7 +564,7 @@ impl BarApp {
         let left_width = group_width(&left);
         let center_width = group_width(&center);
         let right_width = group_width(&right);
-        let padding = 12.0;
+        let padding = 14.0;
         let center_start = ((width - center_width) / 2.0)
             .max(padding + left_width + gap)
             .min(
@@ -571,6 +626,92 @@ impl BarApp {
         }
         if let Err(error) = self.platform.set_input_rects(&rects) {
             eprintln!("khoai-bar: input shape update failed: {error}");
+        }
+    }
+
+    fn paint_dock(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &egui::Ui,
+        rect: Rect,
+        hover: Option<usize>,
+        accent: Color32,
+        text: Color32,
+    ) {
+        let size = self.config.current.modules.dock.icon_size;
+        let slot = size + DOCK_ICON_GAP;
+        for (index, app) in self.dock_apps.iter().enumerate() {
+            let center = Pos2::new(
+                rect.left() + DOCK_INSET + slot * (index as f32 + 0.5),
+                rect.center().y - 4.0,
+            );
+            let hovered = hover == Some(index);
+            let icon_size = size * if hovered { 1.12 } else { 1.0 };
+            let icon_rect = Rect::from_center_size(center, Vec2::splat(icon_size));
+            if hovered || app.active {
+                ui.painter().rect_filled(
+                    icon_rect.expand(3.5),
+                    9.0,
+                    with_alpha(accent, if app.active { 0.20 } else { 0.12 }),
+                );
+            }
+            let texture = app.icon.as_ref().and_then(|path| {
+                self.icon_cache
+                    .entry(path.clone())
+                    .or_insert_with(|| load_icon(ctx, path))
+                    .as_ref()
+            });
+            if let Some(texture) = texture {
+                ui.painter().image(
+                    texture.id(),
+                    icon_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                ui.painter()
+                    .rect_filled(icon_rect, 7.0, with_alpha(accent, 0.28));
+                ui.painter().text(
+                    icon_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    app.name
+                        .chars()
+                        .next()
+                        .unwrap_or('?')
+                        .to_uppercase()
+                        .to_string(),
+                    FontId::proportional(size * 0.60),
+                    text,
+                );
+            }
+            if !app.windows.is_empty() {
+                let dot = Rect::from_center_size(
+                    Pos2::new(center.x, rect.bottom() - 6.0),
+                    Vec2::new(if app.active { 12.0 } else { 5.0 }, 4.0),
+                );
+                ui.painter().rect_filled(
+                    dot,
+                    2.0,
+                    if app.active {
+                        accent
+                    } else {
+                        with_alpha(accent, 0.65)
+                    },
+                );
+            }
+        }
+    }
+
+    fn activate_app(&self, index: usize) {
+        let Some(app) = self.dock_apps.get(index) else {
+            return;
+        };
+        if let Some(&window) = app.windows.first() {
+            if let Err(error) = self.platform.activate_window(window) {
+                eprintln!("khoai-bar: could not focus app: {error}");
+            }
+        } else if let Err(error) = apps::launch(app) {
+            eprintln!("khoai-bar: could not launch app: {error}");
         }
     }
 }
@@ -637,7 +778,7 @@ impl eframe::App for BarApp {
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
                 let islands = self.islands(ui, y);
-                let appearance = &self.config.current.appearance;
+                let appearance = self.config.current.appearance.clone();
                 let bg = parse_color(&appearance.bg_color, Color32::from_rgb(24, 24, 37));
                 let text = parse_color(&appearance.text_color, Color32::from_rgb(205, 214, 244));
                 let accent =
@@ -657,8 +798,30 @@ impl eframe::App for BarApp {
                         response.on_hover_text(
                             "Left-click: Ubuntu Settings | Right-click: Taskbar Settings",
                         )
+                    } else if island.id == "dock" {
+                        let hover = dock_hover_index(
+                            response.hover_pos(),
+                            island.rect,
+                            self.config.current.modules.dock.icon_size,
+                            self.dock_apps.len(),
+                        );
+                        if let Some(app) = hover.and_then(|index| self.dock_apps.get(index)) {
+                            response.on_hover_text(&app.name)
+                        } else {
+                            response
+                        }
                     } else {
                         response
+                    };
+                    let dock_hover = if island.id == "dock" {
+                        dock_hover_index(
+                            response.hover_pos(),
+                            island.rect,
+                            self.config.current.modules.dock.icon_size,
+                            self.dock_apps.len(),
+                        )
+                    } else {
+                        None
                     };
                     let radius = if island.id == "settings" {
                         island.rect.height() / 2.0
@@ -683,25 +846,27 @@ impl eframe::App for BarApp {
                         },
                         StrokeKind::Inside,
                     );
-                    if island.id == "system_stats" {
+                    if island.id == "dock" {
+                        self.paint_dock(ctx, ui, island.rect, dock_hover, accent, text);
+                    } else if island.id == "system_stats" {
                         self.paint_stats(ui, island.rect, text, accent);
                     } else if island.id == "media" {
                         ui.painter().text(
-                            Pos2::new(island.rect.left() + 16.0, island.rect.center().y),
+                            Pos2::new(island.rect.left() + PILL_INSET, island.rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             &island.text,
-                            FontId::proportional(14.0),
+                            FontId::proportional(BODY_FONT_SIZE),
                             text,
                         );
                         let button = Rect::from_center_size(
-                            Pos2::new(island.rect.right() - 21.0, island.rect.center().y),
-                            Vec2::splat(28.0),
+                            Pos2::new(island.rect.right() - 27.0, island.rect.center().y),
+                            Vec2::splat(34.0),
                         );
                         let button_hovered =
                             response.hover_pos().is_some_and(|pos| button.contains(pos));
                         if button_hovered {
                             ui.painter()
-                                .rect_filled(button, 8.0, with_alpha(accent, 0.15));
+                                .rect_filled(button, 9.0, with_alpha(accent, 0.15));
                         }
                         let icon = if self
                             .media_snapshot
@@ -712,7 +877,7 @@ impl eframe::App for BarApp {
                         } else {
                             Icon::Play
                         };
-                        dashboard::paint_icon(ui.painter(), button, icon, text);
+                        paint_media_icon(ui.painter(), button, icon, text);
                         if response.clicked()
                             && response
                                 .interact_pointer_pos()
@@ -722,8 +887,8 @@ impl eframe::App for BarApp {
                         }
                     } else if island.id == "khoai_fish" {
                         ui.painter().circle_filled(
-                            Pos2::new(island.rect.left() + 17.0, island.rect.center().y),
-                            4.0,
+                            Pos2::new(island.rect.left() + 22.0, island.rect.center().y),
+                            5.0,
                             if self.fish_running {
                                 accent
                             } else {
@@ -731,10 +896,10 @@ impl eframe::App for BarApp {
                             },
                         );
                         ui.painter().text(
-                            Pos2::new(island.rect.left() + 28.0, island.rect.center().y),
+                            Pos2::new(island.rect.left() + 38.0, island.rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             &island.text,
-                            FontId::proportional(14.0),
+                            FontId::proportional(BODY_FONT_SIZE),
                             text,
                         );
                     } else if island.id == "settings" {
@@ -748,7 +913,11 @@ impl eframe::App for BarApp {
                             island.rect.center(),
                             egui::Align2::CENTER_CENTER,
                             &island.text,
-                            FontId::proportional(14.0),
+                            FontId::proportional(if island.id == "clock" {
+                                CLOCK_FONT_SIZE
+                            } else {
+                                BODY_FONT_SIZE
+                            }),
                             text,
                         );
                     }
@@ -767,6 +936,10 @@ impl eframe::App for BarApp {
                         let _ = self.fish_request.send(fish::Request::Toggle(
                             self.config.current.modules.khoai_fish.command.clone(),
                         ));
+                    } else if island.id == "dock" && response.clicked() {
+                        if let Some(index) = dock_hover {
+                            self.activate_app(index);
+                        }
                     }
                 }
                 self.update_input_shape(ctx, &islands, y);
@@ -820,6 +993,46 @@ impl eframe::App for BarApp {
     }
 }
 
+fn dock_hover_index(pos: Option<Pos2>, rect: Rect, icon_size: f32, count: usize) -> Option<usize> {
+    let pos = pos?;
+    if !rect.contains(pos) || pos.x < rect.left() + DOCK_INSET {
+        return None;
+    }
+    let slot = icon_size + DOCK_ICON_GAP;
+    let index = ((pos.x - rect.left() - DOCK_INSET) / slot).floor() as usize;
+    (index < count).then_some(index)
+}
+
+fn load_icon(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+    let bytes = if path.extension().is_some_and(|ext| ext == "svg") {
+        Command::new("rsvg-convert")
+            .args(["-w", "96", "-h", "96"])
+            .arg(path)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .or_else(|| {
+                Command::new("convert")
+                    .arg(path)
+                    .args(["-resize", "96x96", "png:-"])
+                    .output()
+                    .ok()
+                    .filter(|output| output.status.success())
+            })?
+            .stdout
+    } else {
+        std::fs::read(path).ok()?
+    };
+    let rgba = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    Some(ctx.load_texture(
+        path.display().to_string(),
+        image,
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
 fn truncate_title(title: &str, max_len: usize) -> String {
     let mut chars = title.chars();
     let mut short: String = chars.by_ref().take(max_len).collect();
@@ -831,9 +1044,9 @@ fn truncate_title(title: &str, max_len: usize) -> String {
 
 fn paint_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
     let center = rect.center();
-    let radius = (rect.height() * 0.28).clamp(7.0, 14.0);
+    let radius = (rect.height() * 0.30).clamp(8.0, 18.0);
     let base_radius = radius * 0.78;
-    let stroke = Stroke::new(1.65_f32, color);
+    let stroke = Stroke::new(1.9_f32, color);
     let step = std::f32::consts::TAU / 8.0;
     let mut outline = Vec::with_capacity(48);
     for index in 0..8 {
@@ -852,6 +1065,33 @@ fn paint_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
     }
     painter.add(egui::Shape::closed_line(outline, stroke));
     painter.circle_stroke(center, radius * 0.27, stroke);
+}
+
+fn paint_media_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    let center = rect.center();
+    match icon {
+        Icon::Play => {
+            let points = vec![
+                Pos2::new(center.x - 5.0, center.y - 7.0),
+                Pos2::new(center.x + 6.0, center.y),
+                Pos2::new(center.x - 5.0, center.y + 7.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        Icon::Pause => {
+            for offset in [-5.0, 2.0] {
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(center.x + offset, center.y - 7.0),
+                        Vec2::new(3.5, 14.0),
+                    ),
+                    1.0,
+                    color,
+                );
+            }
+        }
+        _ => {}
+    }
 }
 
 fn visibility_target(

@@ -40,10 +40,10 @@ impl Default for Appearance {
             accent_color: "#b4befe".into(),
             border_width: 1.0,
             border_alpha: 0.14,
-            corner_radius: 16.0,
-            bar_height: 44.0,
-            bottom_margin: 8.0,
-            island_gap: 12.0,
+            corner_radius: 20.0,
+            bar_height: 56.0,
+            bottom_margin: 10.0,
+            island_gap: 14.0,
         }
     }
 }
@@ -101,6 +101,25 @@ pub struct Modules {
     pub media: Media,
     pub battery: Battery,
     pub khoai_fish: KhoaiFish,
+    pub dock: Dock,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dock {
+    pub enabled: bool,
+    pub pinned: Vec<String>,
+    pub icon_size: f32,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            pinned: Vec::new(),
+            icon_size: 34.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -327,6 +346,10 @@ impl Config {
             .refresh_interval_ms
             .clamp(250, 60_000);
         self.modules.media.max_title_len = self.modules.media.max_title_len.clamp(4, 120);
+        if !self.modules.dock.icon_size.is_finite() {
+            self.modules.dock.icon_size = Dock::default().icon_size;
+        }
+        self.modules.dock.icon_size = self.modules.dock.icon_size.clamp(16.0, 40.0);
         if self.modules.khoai_fish.command.trim().is_empty() {
             self.modules.khoai_fish.command = KhoaiFish::default().command;
         }
@@ -390,6 +413,10 @@ enabled = true
         let config: Config = toml::from_str(old).unwrap();
         assert_eq!(config.appearance.theme_preset, "dark_glass");
         assert_eq!(config.appearance.bg_color, "#123456");
+        assert_eq!(config.appearance.bar_height, 56.0);
+        assert_eq!(config.appearance.corner_radius, 20.0);
+        assert_eq!(config.appearance.bottom_margin, 10.0);
+        assert_eq!(config.appearance.island_gap, 14.0);
         assert!(!config.theme.sync_gtk);
         assert!(config.modules.system_stats.show_sparkline);
         assert!(config.modules.system_stats.show_ram_ring);
@@ -398,5 +425,8 @@ enabled = true
         assert!(config.modules.battery.enabled);
         assert!(config.modules.khoai_fish.enabled);
         assert_eq!(config.modules.khoai_fish.command, "khoai-fish");
+        assert!(config.modules.dock.enabled);
+        assert!(config.modules.dock.pinned.is_empty());
+        assert_eq!(config.modules.dock.icon_size, 34.0);
     }
 }

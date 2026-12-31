@@ -1,10 +1,27 @@
 {
   "version": 1,
   "features": {
+    "app-dock": {
+      "id": "app-dock",
+      "name": "App Dock catalog and launcher",
+      "description": "Reads GNOME favorites when no pins are configured, resolves desktop entries and PNG or SVG icons from XDG data locations, merges pinned and running apps, and launches closed apps in detached sessions.",
+      "files": [
+        "src/collectors/apps.rs"
+      ],
+      "dependsOn": [
+        "configuration",
+        "x11-integration"
+      ],
+      "invariants": [
+        "Pinned and running references to the same desktop app produce one dock entry.",
+        "Closed apps launch without inheriting the bar's standard streams.",
+        "Missing desktop entries or icons use safe names and a UI fallback badge."
+      ]
+    },
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents Phase 3 media, battery, Dashboard, and Khoai Fish controls.",
+      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents media, battery, Dashboard, Khoai Fish, App Dock, and enlarged appearance defaults.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -22,7 +39,8 @@
         "media-playback",
         "battery-status",
         "fish-control",
-        "dashboard"
+        "dashboard",
+        "app-dock"
       ],
       "invariants": [
         "The application targets Rust 2021 and Ubuntu X11.",
@@ -47,7 +65,7 @@
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration, including appearance presets, GTK sync, telemetry visuals, and media, battery, and Khoai Fish module options.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration, including appearance presets, GTK sync, telemetry visuals, media, battery, Khoai Fish, and App Dock options.",
       "files": [
         "src/config.rs"
       ],
@@ -58,7 +76,9 @@
         "Reset UI restores appearance and behavior defaults while preserving layout and module preferences.",
         "Appearance dimensions and visibility settings remain within safe valid ranges.",
         "Older TOML files load new settings through serde defaults.",
-        "Media title length is clamped and an empty Khoai Fish command is replaced with its default."
+        "Media title length is clamped and an empty Khoai Fish command is replaced with its default.",
+        "Dock icon size is finite and clamped to a usable range; an empty pinned list permits GNOME favorite fallback.",
+        "Default appearance uses a 56-point bar, 20-point corners, 10-point bottom margin, and 14-point island gaps; default dock icons are 34 points."
       ]
     },
     "dashboard": {
@@ -113,7 +133,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders themed launcher, clock, telemetry, battery, media, and Khoai Fish islands with CPU sparkline, RAM ring, and a standalone circular gear; controls animated visibility and routes clock and gear clicks to their separate viewports or Ubuntu Settings.",
+      "description": "Renders proportionally spaced launcher, clock, telemetry, battery, media, Khoai Fish, and App Dock islands with readable text and a standalone circular gear, animates visibility, and routes app, clock, and gear clicks to their actions.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -127,7 +147,8 @@
         "media-playback",
         "battery-status",
         "fish-control",
-        "dashboard"
+        "dashboard",
+        "app-dock"
       ],
       "invariants": [
         "The root viewport clears to transparent.",
@@ -136,7 +157,9 @@
         "The bar opens from the trigger zone when hidden, stays visible in the keep-open zone, and starts its hide delay only after the pointer leaves that zone.",
         "The gear island has equal width and height, uses half its height as the corner radius, and remains in the X11 input shape.",
         "Left-clicking the gear spawns Ubuntu Settings; right-clicking any island toggles the Settings Panel directly.",
-        "The clock toggles the separate Dashboard viewport without changing the dock input shape."
+        "The clock toggles the separate Dashboard viewport without changing the dock input shape.",
+        "The App Dock island participates in the input shape and focuses a running window or launches a closed app on left-click.",
+        "Measured island widths account for the text, graphics, and horizontal insets that are painted."
       ]
     },
     "media-playback": {
@@ -156,12 +179,13 @@
     "settings-panel": {
       "id": "settings-panel",
       "name": "Interactive settings panel",
-      "description": "Displays a separate four-tab native viewport for live appearance, layout, behavior, GTK, media, battery, and Khoai Fish configuration changes with Save, Revert, and Reset Defaults actions.",
+      "description": "Displays a separate four-tab native viewport for live appearance, layout, behavior, GTK, media, battery, Khoai Fish, and App Dock configuration changes with Save, Revert, and Reset Defaults actions.",
       "files": [
         "src/ui/settings.rs"
       ],
       "dependsOn": [
-        "configuration"
+        "configuration",
+        "app-dock"
       ],
       "invariants": [
         "Panel changes preview on the main bar before Save.",
@@ -172,7 +196,7 @@
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry and collector registration",
-      "description": "Registers background collectors and collects CPU usage, a bounded CPU history, and RAM utilization on a background thread for the UI.",
+      "description": "Registers system, media, battery, Fish, and app catalog collector modules and collects CPU usage, a bounded CPU history, and RAM utilization on a background thread for the UI.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -180,7 +204,8 @@
       "dependsOn": [
         "media-playback",
         "battery-status",
-        "fish-control"
+        "fish-control",
+        "app-dock"
       ],
       "invariants": [
         "System polling never blocks the UI thread.",
@@ -191,7 +216,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative struts and input shapes, detects maximized or fullscreen windows, and queries the X11 root pointer for fixed monitor-space visibility zones.",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative struts and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, and discovers or activates normal X11 application windows.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -204,7 +229,8 @@
         "Transparent gaps are excluded from the X11 input shape.",
         "Always mode reserves the target monitor's bar height and bottom margin using a root-relative bottom strut; autohide and smart modes reserve zero.",
         "Smart visibility checks only windows intersecting the target monitor.",
-        "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones."
+        "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones.",
+        "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows."
       ]
     }
   }

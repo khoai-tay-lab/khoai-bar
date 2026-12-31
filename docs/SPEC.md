@@ -47,11 +47,12 @@ khoai-bar/
     ├── config.rs               # Config schema, defaults, load/save, hot-reload watcher
     ├── platform/
     │   ├── mod.rs
-    │   └── x11.rs              # XRandR geometry, dock hints, struts, Shape click-through, window state check
+    │   └── x11.rs              # XRandR geometry, dock hints, struts, Shape click-through, window tracking
     ├── collectors/
     │   ├── mod.rs
     │   ├── system.rs           # Background CPU/RAM telemetry
     │   ├── media.rs            # Session bus MPRIS polling and commands
+    │   ├── apps.rs             # Desktop entries, favorites, icon paths, detached launch
     │   ├── power.rs            # System bus UPower polling
     │   └── fish.rs             # Process status and detached toggle
     ├── theme/
@@ -76,10 +77,10 @@ text_color = "#cdd6f4"
 accent_color = "#b4befe"
 border_width = 1.0
 border_alpha = 0.14
-corner_radius = 16.0
-bar_height = 44.0
-bottom_margin = 8.0
-island_gap = 12.0
+corner_radius = 20.0
+bar_height = 56.0
+bottom_margin = 10.0
+island_gap = 14.0
 
 [theme]
 sync_gtk = false
@@ -121,6 +122,11 @@ enabled = true
 [modules.khoai_fish]
 enabled = true
 command = "khoai-fish"
+
+[modules.dock]
+enabled = true
+pinned = []                # Desktop IDs or executable names; empty uses GNOME favorites
+icon_size = 34.0
 
 ```
 
@@ -176,6 +182,7 @@ command = "khoai-fish"
 * Right-clicking any island toggles the Settings Panel. The settings button is a standalone circular island with a Painter-drawn gear. Left-clicking it launches `gnome-control-center`; right-clicking it toggles the Settings Panel. Hovering the gear shows `Left-click: Ubuntu Settings | Right-click: Taskbar Settings`.
 * The system stats island optionally paints a 30-sample CPU sparkline and a RAM usage ring using the active accent color.
 * Enabled media and `khoai-fish` pills appear when applicable. Media defaults to the left region; `khoai-fish` defaults to the right. Their region can be changed in Layout. The media pill appears only when an MPRIS player is present.
+* The App Dock defaults to the center region after the clock. It combines pins with normal X11 windows, loads desktop icons from XDG locations, and marks running and focused apps. Clicking focuses a running window or launches a closed app. Its island participates in the Shape input mask.
 * Battery appears inside system stats when the battery and system stats modules are enabled and UPower reports a present primary battery.
 * Clicking the clock toggles the Dashboard. It is a separate normal X11 viewport positioned above the bar on the selected monitor, so the dock input shape remains based only on bar islands.
 
@@ -184,7 +191,7 @@ command = "khoai-fish"
 Standalone lightweight floating window with 4 tabs:
 
 1. **Appearance:** Dark Glass, Light Glass, and Custom presets, hex inputs and color pickers for `bg_color`, `text_color`, and `accent_color`, plus live sliders for `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, and `island_gap`.
-2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`). Media title length and `khoai-fish` command are editable here.
+2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`, `dock`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`). Media title length, dock icon size, and `khoai-fish` command are editable here.
 3. **Behavior:** Mode selector (`always`, `autohide`, `smart`), `hide_delay_ms`, `trigger_height_px`, monitor selector.
 4. **System & Presets:** GTK sync on Save, Apply GTK Theme Now, Remove GTK Theme, Save, Revert, and Reset Defaults. Reset Defaults previews until saved.
 

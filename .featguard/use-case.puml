@@ -20,6 +20,7 @@ rectangle "khoai-bar" {
   usecase "Open Dashboard" as Dashboard
   usecase "Use focus timer" as Timer
   usecase "View mini calendar" as Calendar
+  usecase "Use App Dock" as AppDock
 }
 User --> Start
 User --> Reload
@@ -33,15 +34,19 @@ User --> ToggleFish
 User --> Dashboard
 User --> Timer
 User --> Calendar
+User --> AppDock
 WM --> Start
 WM --> Visibility
+WM --> AppDock
 Players --> Media
 UPower --> Battery
 Fish --> ToggleFish
 Start ..> Display : <<include>>
 Start ..> Visibility : <<include>>
+Start ..> AppDock : <<include>>
 Display ..> Battery : <<include>>
 Settings ..> Display : <<include>>
+Settings ..> AppDock : <<include>>
 Gtk ..> Settings : <<extend>>
 Dashboard ..> Media : <<include>>
 Dashboard ..> Timer : <<include>>

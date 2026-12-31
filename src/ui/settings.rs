@@ -183,6 +183,7 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
         ("system_stats", "System stats"),
         ("media", "Media"),
         ("khoai_fish", "Khoai Fish"),
+        ("dock", "App Dock"),
     ] {
         ui.horizontal(|ui| {
             let enabled = match name {
@@ -190,6 +191,7 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
                 "clock" => &mut config.modules.clock.enabled,
                 "system_stats" => &mut config.modules.system_stats.enabled,
                 "media" => &mut config.modules.media.enabled,
+                "dock" => &mut config.modules.dock.enabled,
                 _ => &mut config.modules.khoai_fish.enabled,
             };
             *changed |= ui.checkbox(enabled, label).changed();
@@ -219,6 +221,12 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
                 .text("Media title length"),
         )
         .changed();
+    *changed |= ui
+        .add(
+            egui::Slider::new(&mut config.modules.dock.icon_size, 16.0..=40.0)
+                .text("Dock icon size"),
+        )
+        .changed();
     ui.horizontal(|ui| {
         ui.label("Khoai Fish command");
         *changed |= ui
@@ -246,6 +254,8 @@ fn slot_for(layout: &Layout, name: &str) -> &'static str {
         "right"
     } else if name == "media" {
         "left"
+    } else if name == "dock" {
+        "center"
     } else {
         "right"
     }

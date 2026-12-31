@@ -2,13 +2,14 @@
 title Start Floating Bar
 start
 :Parse CLI arguments;
-:Open or create configuration with backward-compatible defaults;
+:Open or create configuration with enlarged backward-compatible defaults;
 if (Reset UI requested?) then (yes)
   :Restore appearance and behavior defaults;
   :Save configuration;
 endif
 :Select XRandR target monitor;
 :Start background system, MPRIS, UPower, and Fish workers;
+:Load desktop catalog and GNOME favorites;
 :Create transparent floating dock viewport;
 :Apply X11 hints, strut, and input shape;
 stop

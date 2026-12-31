@@ -1,0 +1,376 @@
+use crate::platform::x11::AppWindow;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use x11rb::protocol::xproto::Window;
+
+#[derive(Clone, Debug)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<PathBuf>,
+    pub windows: Vec<Window>,
+    pub active: bool,
+}
+
+#[derive(Clone)]
+struct DesktopEntry {
+    id: String,
+    name: String,
+    icon: String,
+    exec: String,
+    wm_class: String,
+}
+
+pub struct Catalog {
+    entries: Vec<DesktopEntry>,
+    icons: HashMap<String, PathBuf>,
+    favorites: Vec<String>,
+}
+
+impl Catalog {
+    pub fn load() -> Self {
+        let mut entries = Vec::new();
+        let mut icons = HashMap::new();
+        for root in data_roots() {
+            visit_files(&root.join("applications"), 2, &mut |path| {
+                if path.extension().is_some_and(|ext| ext == "desktop") {
+                    if let Some(entry) = parse_desktop(path) {
+                        if !entries
+                            .iter()
+                            .any(|existing: &DesktopEntry| existing.id == entry.id)
+                        {
+                            entries.push(entry);
+                        }
+                    }
+                }
+            });
+            visit_files(&root.join("icons"), 6, &mut |path| {
+                index_icon(&mut icons, path)
+            });
+            visit_files(&root.join("pixmaps"), 2, &mut |path| {
+                index_icon(&mut icons, path)
+            });
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            visit_files(&PathBuf::from(home).join(".icons"), 6, &mut |path| {
+                index_icon(&mut icons, path)
+            });
+        }
+        Self {
+            entries,
+            icons,
+            favorites: gnome_favorites(),
+        }
+    }
+
+    pub fn apps(&self, pinned: &[String], windows: &[AppWindow]) -> Vec<App> {
+        let pinned = if pinned.is_empty() {
+            &self.favorites
+        } else {
+            pinned
+        };
+        let mut apps = Vec::new();
+        let mut seen = HashSet::new();
+        for id in pinned {
+            let app = self.make_app(id);
+            let key = normalize(&app.id);
+            if key.is_empty() || !seen.insert(key) {
+                continue;
+            }
+            apps.push(app);
+        }
+        for window in windows {
+            let entry = self.find_entry(&window.class);
+            let id = entry.map_or(window.class.as_str(), |entry| entry.id.as_str());
+            let key = normalize(id);
+            if !seen.contains(&key) {
+                seen.insert(key);
+                apps.push(self.make_app(id));
+            }
+        }
+        for window in windows {
+            if let Some(app) = apps.iter_mut().find(|app: &&mut App| {
+                normalize(&app.id) == normalize(&window.class)
+                    || self
+                        .find_entry(&window.class)
+                        .is_some_and(|entry| entry.id == app.id)
+            }) {
+                app.windows.push(window.id);
+                app.active |= window.active;
+            }
+        }
+        apps
+    }
+
+    fn make_app(&self, id: &str) -> App {
+        let entry = self.find_entry(id);
+        let icon = entry.and_then(|entry| self.icon_path(&entry.icon));
+        App {
+            id: entry.map_or(id.to_string(), |entry| entry.id.clone()),
+            name: entry.map_or_else(|| display_name(id), |entry| entry.name.clone()),
+            icon,
+            windows: Vec::new(),
+            active: false,
+        }
+    }
+
+    fn find_entry(&self, id: &str) -> Option<&DesktopEntry> {
+        let wanted = normalize(id);
+        self.entries.iter().find(|entry| {
+            [
+                entry.id.as_str(),
+                entry.wm_class.as_str(),
+                entry.exec.as_str(),
+            ]
+            .iter()
+            .any(|candidate| normalize(candidate) == wanted)
+        })
+    }
+
+    fn icon_path(&self, icon: &str) -> Option<PathBuf> {
+        if icon.is_empty() {
+            return None;
+        }
+        let direct = Path::new(icon);
+        if direct.is_absolute() && direct.is_file() {
+            return Some(direct.to_path_buf());
+        }
+        self.icons.get(&normalize_icon(icon)).cloned()
+    }
+}
+
+pub fn launch(app: &App) -> io::Result<()> {
+    let mut command = if app.id.ends_with(".desktop") {
+        let mut command = Command::new("gtk-launch");
+        command.arg(&app.id);
+        command
+    } else {
+        Command::new(&app.id)
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    command.spawn().map(|_| ())
+}
+
+fn data_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
+        roots.push(PathBuf::from(home));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join(".local/share"));
+    }
+    let dirs =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    roots.extend(
+        dirs.split(':')
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from),
+    );
+    roots
+}
+
+fn visit_files(root: &Path, depth: usize, visit: &mut impl FnMut(&Path)) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(items) = fs::read_dir(root) else {
+        return;
+    };
+    for item in items.flatten() {
+        let path = item.path();
+        if path.is_dir() {
+            visit_files(&path, depth - 1, visit);
+        } else if path.is_file() {
+            visit(&path);
+        }
+    }
+}
+
+fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
+    let content = fs::read_to_string(path).ok()?;
+    let mut in_entry = false;
+    let mut name = String::new();
+    let mut icon = String::new();
+    let mut exec = String::new();
+    let mut wm_class = String::new();
+    let mut hidden = false;
+    for line in content.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_entry {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key {
+            "Name" => name = value.into(),
+            "Icon" => icon = value.into(),
+            "Exec" => {
+                exec = value
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_matches('"')
+                    .into()
+            }
+            "StartupWMClass" => wm_class = value.into(),
+            "Hidden" if value == "true" => hidden = true,
+            _ => {}
+        }
+    }
+    if hidden {
+        return None;
+    }
+    let id = path.file_name()?.to_string_lossy().into_owned();
+    Some(DesktopEntry {
+        name: if name.is_empty() {
+            display_name(&id)
+        } else {
+            name
+        },
+        id,
+        icon,
+        exec,
+        wm_class,
+    })
+}
+
+fn index_icon(icons: &mut HashMap<String, PathBuf>, path: &Path) {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return;
+    };
+    if !matches!(ext, "png" | "svg") {
+        return;
+    }
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return;
+    };
+    let key = normalize_icon(stem);
+    let replace = icons
+        .get(&key)
+        .is_none_or(|previous| icon_score(path) > icon_score(previous));
+    if replace {
+        icons.insert(key, path.to_path_buf());
+    }
+}
+
+fn icon_score(path: &Path) -> u16 {
+    if path.extension().is_some_and(|ext| ext == "svg") {
+        return 475;
+    }
+    let name = path.to_string_lossy();
+    for (directory, score) in [
+        ("256x256", 550),
+        ("128x128", 525),
+        ("96x96", 500),
+        ("64x64", 450),
+        ("48x48", 400),
+        ("32x32", 300),
+        ("24x24", 250),
+    ] {
+        if name.contains(directory) {
+            return score;
+        }
+    }
+    200
+}
+
+fn normalize(id: &str) -> String {
+    let id = id.trim_end_matches(".desktop");
+    Path::new(id)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn normalize_icon(icon: &str) -> String {
+    icon.trim_end_matches(".png")
+        .trim_end_matches(".svg")
+        .to_ascii_lowercase()
+}
+
+fn display_name(id: &str) -> String {
+    id.trim_end_matches(".desktop")
+        .rsplit('.')
+        .next()
+        .unwrap_or(id)
+        .replace('-', " ")
+}
+
+fn gnome_favorites() -> Vec<String> {
+    let Ok(output) = Command::new("gsettings")
+        .args(["get", "org.gnome.shell", "favorite-apps"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let value = String::from_utf8_lossy(&output.stdout);
+    let mut favorites = Vec::new();
+    let mut quote = None;
+    let mut start = 0;
+    for (index, ch) in value.char_indices() {
+        if let Some(open) = quote {
+            if ch == open {
+                favorites.push(value[start..index].to_string());
+                quote = None;
+            }
+        } else if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            start = index + ch.len_utf8();
+        }
+    }
+    favorites
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_and_running_windows_share_one_app() {
+        let catalog = Catalog {
+            entries: vec![DesktopEntry {
+                id: "org.example.Editor.desktop".into(),
+                name: "Editor".into(),
+                icon: String::new(),
+                exec: "editor".into(),
+                wm_class: "ExampleEditor".into(),
+            }],
+            icons: HashMap::new(),
+            favorites: Vec::new(),
+        };
+        let windows = vec![AppWindow {
+            id: 42,
+            class: "ExampleEditor".into(),
+            title: "Document".into(),
+            active: true,
+        }];
+        let apps = catalog.apps(&["editor".into()], &windows);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].windows, vec![42]);
+        assert!(apps[0].active);
+    }
+}

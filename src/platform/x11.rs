@@ -4,7 +4,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as RandrExt;
 use x11rb::protocol::shape::{ConnectionExt as ShapeExt, SK, SO};
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClipOrdering, ConnectionExt as XProtoExt, PropMode, Rectangle, Window,
+    Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ClipOrdering,
+    ConnectionExt as XProtoExt, EventMask, PropMode, Rectangle, Window,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as WrapperExt;
@@ -67,6 +68,12 @@ struct Atoms {
     strut: Atom,
     strut_partial: Atom,
     client_list: Atom,
+    active_window: Atom,
+    normal: Atom,
+    wm_class: Atom,
+    net_wm_name: Atom,
+    utf8_string: Atom,
+    wm_pid: Atom,
 }
 
 impl Atoms {
@@ -86,8 +93,22 @@ impl Atoms {
             strut: atom("_NET_WM_STRUT")?,
             strut_partial: atom("_NET_WM_STRUT_PARTIAL")?,
             client_list: atom("_NET_CLIENT_LIST")?,
+            active_window: atom("_NET_ACTIVE_WINDOW")?,
+            normal: atom("_NET_WM_WINDOW_TYPE_NORMAL")?,
+            wm_class: atom("WM_CLASS")?,
+            net_wm_name: atom("_NET_WM_NAME")?,
+            utf8_string: atom("UTF8_STRING")?,
+            wm_pid: atom("_NET_WM_PID")?,
         })
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppWindow {
+    pub id: Window,
+    pub class: String,
+    pub title: String,
+    pub active: bool,
 }
 
 pub struct X11Platform {
@@ -263,6 +284,148 @@ impl X11Platform {
         }
         Ok(false)
     }
+
+    pub fn app_windows(&self) -> Result<Vec<AppWindow>> {
+        let list = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atoms.client_list,
+                AtomEnum::WINDOW,
+                0,
+                u32::MAX,
+            )?
+            .reply()?;
+        let active = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atoms.active_window,
+                AtomEnum::WINDOW,
+                0,
+                1,
+            )?
+            .reply()?
+            .value32()
+            .and_then(|mut values| values.next());
+        let mut windows = Vec::new();
+        for id in list.value32().into_iter().flatten() {
+            if Some(id) == self.window {
+                continue;
+            }
+            let own_pid = self
+                .conn
+                .get_property(false, id, self.atoms.wm_pid, AtomEnum::CARDINAL, 0, 1)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .and_then(|reply| reply.value32().and_then(|mut values| values.next()))
+                == Some(std::process::id());
+            if own_pid {
+                continue;
+            }
+            let Ok(types) = self
+                .conn
+                .get_property(false, id, self.atoms.window_type, AtomEnum::ATOM, 0, 32)?
+                .reply()
+            else {
+                continue;
+            };
+            if types.value32().is_some_and(|values| {
+                let values: Vec<_> = values.collect();
+                !values.is_empty() && !values.contains(&self.atoms.normal)
+            }) {
+                continue;
+            }
+            let skip_taskbar = self
+                .conn
+                .get_property(false, id, self.atoms.state, AtomEnum::ATOM, 0, 32)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .and_then(|reply| {
+                    reply.value32().map(|values| {
+                        values
+                            .into_iter()
+                            .any(|atom| atom == self.atoms.skip_taskbar)
+                    })
+                })
+                .unwrap_or(false);
+            if skip_taskbar {
+                continue;
+            }
+            let Ok(class) = self
+                .conn
+                .get_property(false, id, self.atoms.wm_class, AtomEnum::STRING, 0, 128)?
+                .reply()
+            else {
+                continue;
+            };
+            let names: Vec<_> = class
+                .value
+                .split(|byte| *byte == 0)
+                .filter(|part| !part.is_empty())
+                .collect();
+            let class = names
+                .last()
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .unwrap_or_default();
+            let title = self
+                .conn
+                .get_property(
+                    false,
+                    id,
+                    self.atoms.net_wm_name,
+                    self.atoms.utf8_string,
+                    0,
+                    256,
+                )
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .filter(|reply| !reply.value.is_empty())
+                .map(|reply| String::from_utf8_lossy(&reply.value).into_owned())
+                .or_else(|| {
+                    self.conn
+                        .get_property(false, id, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 256)
+                        .ok()
+                        .and_then(|cookie| cookie.reply().ok())
+                        .map(|reply| String::from_utf8_lossy(&reply.value).into_owned())
+                })
+                .unwrap_or_else(|| class.clone());
+            let class = if class.is_empty() {
+                title.clone()
+            } else {
+                class
+            };
+            if class.is_empty() {
+                continue;
+            }
+            windows.push(AppWindow {
+                id,
+                class,
+                title,
+                active: Some(id) == active,
+            });
+        }
+        Ok(windows)
+    }
+
+    pub fn activate_window(&self, window: Window) -> Result<()> {
+        let event = ClientMessageEvent::new(
+            32,
+            window,
+            self.atoms.active_window,
+            ClientMessageData::from([1, 0, 0, 0, 0]),
+        );
+        self.conn.send_event(
+            false,
+            self.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        )?;
+        self.conn.flush()?;
+        Ok(())
+    }
 }
 
 fn bottom_strut(root_height: u16, monitor: Monitor, config: &Config, scale: f32) -> u32 {
@@ -330,7 +493,7 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 1132);
+        assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 1146);
         config.behavior.hide_mode = "smart".into();
         assert_eq!(bottom_strut(2160, monitor, &config, 1.0), 0);
     }
@@ -352,14 +515,14 @@ mod tests {
             }
         );
         assert_eq!(
-            monitor.pointer_zones(2000, 2100, &config, 1.0),
+            monitor.pointer_zones(2000, 2086, &config, 1.0),
             PointerZones {
                 trigger: false,
                 keep_open: true,
             }
         );
         assert_eq!(
-            monitor.pointer_zones(2000, 2099, &config, 1.0),
+            monitor.pointer_zones(2000, 2085, &config, 1.0),
             PointerZones::default()
         );
         assert_eq!(
@@ -377,7 +540,7 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        assert!(monitor.pointer_zones(100, 968, &config, 2.0).keep_open);
-        assert!(!monitor.pointer_zones(100, 967, &config, 2.0).keep_open);
+        assert!(monitor.pointer_zones(100, 940, &config, 2.0).keep_open);
+        assert!(!monitor.pointer_zones(100, 939, &config, 2.0).keep_open);
     }
 }

@@ -20,6 +20,10 @@ class Appearance {
   +bg_color: String
   +text_color: String
   +accent_color: String
+  +bar_height: f32
+  +corner_radius: f32
+  +bottom_margin: f32
+  +island_gap: f32
 }
 class Theme {
   +sync_gtk: bool
@@ -40,6 +44,11 @@ class MediaConfig {
 class BatteryConfig {
   +enabled: bool
 }
+class DockConfig {
+  +enabled: bool
+  +pinned: Vec<String>
+  +icon_size: f32
+}
 class KhoaiFishConfig {
   +enabled: bool
   +command: String
@@ -52,6 +61,8 @@ class X11Platform {
   +set_input_rects(rects)
   +pointer_zones(config, scale): PointerZones
   +has_maximized_window()
+  +app_windows(): Vec<AppWindow>
+  +activate_window(window)
 }
 class Monitor {
   +x: i16
@@ -83,6 +94,23 @@ enum PlaybackStatus {
 class BatterySnapshot {
   +percentage: f64
   +charging: bool
+}
+class AppWindow {
+  +id: Window
+  +class: String
+  +title: String
+  +active: bool
+}
+class App {
+  +id: String
+  +name: String
+  +icon: PathBuf
+  +windows: Vec<Window>
+  +active: bool
+}
+class Catalog {
+  +load()
+  +apps(pinned, windows): Vec<App>
 }
 class BarApp {
   +new(config, platform, receiver, interval)
@@ -134,15 +162,21 @@ Modules *-- SystemStats
 Modules *-- MediaConfig
 Modules *-- BatteryConfig
 Modules *-- KhoaiFishConfig
+Modules *-- DockConfig
 X11Platform *-- Monitor
 X11Platform ..> Config
 X11Platform ..> PointerZones
+X11Platform ..> AppWindow
 Monitor ..> PointerZones
 Collector ..> Snapshot
 Mpris ..> MediaSnapshot
 MediaSnapshot --> PlaybackStatus
 Power ..> BatterySnapshot
 Fish ..> KhoaiFishConfig
+Catalog ..> AppWindow
+Catalog ..> App
+BarApp --> Catalog
+BarApp --> App
 BarApp --> ConfigStore
 BarApp --> X11Platform
 BarApp --> Snapshot
