@@ -4,20 +4,35 @@ class ConfigStore {
   +current: Config
   +open(reset_ui)
   +poll()
+  +save()
+  +reload()
 }
 class Config {
   +appearance: Appearance
+  +theme: Theme
   +behavior: Behavior
   +layout: Layout
   +modules: Modules
+  +sanitize()
 }
-class Appearance
+class Appearance {
+  +theme_preset: String
+  +bg_color: String
+  +text_color: String
+  +accent_color: String
+}
+class Theme {
+  +sync_gtk: bool
+}
 class Behavior
 class Layout
 class Modules
 class Launcher
 class Clock
-class SystemStats
+class SystemStats {
+  +show_sparkline: bool
+  +show_ram_ring: bool
+}
 class X11Platform {
   +monitor: Monitor
   +connect(monitor_name)
@@ -39,18 +54,31 @@ class PointerZones {
 }
 class Snapshot {
   +cpu_percent: f32
+  +cpu_history: VecDeque<f32>
   +ram_used_bytes: u64
   +ram_total_bytes: u64
 }
 class BarApp {
   +new(config, platform, receiver, interval)
   +update(context, frame)
+  +process_panel(context)
+}
+class PanelState {
+  +config: Config
+  +revision: u64
+  +open: bool
+  +actions: Vec<Action>
+}
+class "GTK theme sync" as GtkTheme {
+  +apply(appearance)
+  +remove()
 }
 class "System collector" as Collector {
   +spawn(refresh_interval)
 }
 ConfigStore --> Config
 Config *-- Appearance
+Config *-- Theme
 Config *-- Behavior
 Config *-- Layout
 Config *-- Modules
@@ -65,5 +93,9 @@ Collector ..> Snapshot
 BarApp --> ConfigStore
 BarApp --> X11Platform
 BarApp --> Snapshot
+BarApp --> PanelState
 BarApp ..> PointerZones
+BarApp ..> GtkTheme
+PanelState --> Config
+GtkTheme ..> Appearance
 @enduml

@@ -1,0 +1,11 @@
+@startuml
+title Launch Ubuntu Settings
+start
+:Hover circular gear to see direct click actions;
+:Left-click gear island;
+:Spawn gnome-control-center without waiting;
+if (Spawn failed?) then (yes)
+  :Log a concise error;
+endif
+stop
+@enduml

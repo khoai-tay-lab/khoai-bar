@@ -4,18 +4,21 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and starts the X11 dock, configuration, telemetry worker, and eframe application; documents how to run and recover the UI.",
+      "description": "Defines Rust dependencies, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents setup and direct settings button actions.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
         "src/main.rs",
-        "README.md"
+        "README.md",
+        "docs/SPEC.md"
       ],
       "dependsOn": [
         "configuration",
         "system-telemetry",
         "x11-integration",
-        "island-ui"
+        "island-ui",
+        "gtk-theme-sync",
+        "settings-panel"
       ],
       "invariants": [
         "The application targets Rust 2021 and Ubuntu X11.",
@@ -26,7 +29,7 @@
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, and resets the TOML configuration stored in the user's config directory.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration, including appearance presets, GTK sync, and telemetry visual toggles.",
       "files": [
         "src/config.rs"
       ],
@@ -35,13 +38,32 @@
         "Missing configuration creates safe defaults.",
         "Malformed configuration falls back to safe defaults without panicking.",
         "Reset UI restores appearance and behavior defaults while preserving layout and module preferences.",
-        "Appearance dimensions and visibility settings remain within safe valid ranges."
+        "Appearance dimensions and visibility settings remain within safe valid ranges.",
+        "Older TOML files load new settings through serde defaults."
+      ]
+    },
+    "gtk-theme-sync": {
+      "id": "gtk-theme-sync",
+      "name": "GTK theme synchronization",
+      "description": "Applies and removes marked khoai-bar CSS blocks in GTK3 and GTK4 stylesheets while preserving other rules and backing up existing unmarked files.",
+      "files": [
+        "src/theme/mod.rs",
+        "src/theme/gtk.rs"
+      ],
+      "dependsOn": [
+        "configuration"
+      ],
+      "invariants": [
+        "Only CSS inside the khoai-bar marker block is replaced or removed.",
+        "An existing unmarked GTK stylesheet is backed up before the first managed write.",
+        "Incomplete or duplicated marker blocks are rejected instead of overwritten.",
+        "GTK theme writes occur only on an explicit Apply action or Save with sync enabled."
       ]
     },
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the launcher, clock, and telemetry islands with hover feedback, controls animated visibility using X11 root-pointer zones and a delayed hide with cancellation, and exposes a Settings Panel hook.",
+      "description": "Renders themed launcher, clock, telemetry, CPU sparkline, RAM ring, and a standalone circular gear island; controls animated visibility and routes gear clicks directly to Ubuntu or taskbar settings.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -49,20 +71,39 @@
       "dependsOn": [
         "configuration",
         "system-telemetry",
-        "x11-integration"
+        "x11-integration",
+        "settings-panel",
+        "gtk-theme-sync"
       ],
       "invariants": [
         "The root viewport clears to transparent.",
         "Stationary island rectangles drive the X11 input shape during slide animations while transparent gaps remain click-through.",
         "Hidden autohide and smart modes retain a bottom trigger strip.",
         "The bar opens from the trigger zone when hidden, stays visible in the keep-open zone, and starts its hide delay only after the pointer leaves that zone.",
-        "Right-clicking an island logs the Settings Panel hook."
+        "The gear island has equal width and height, uses half its height as the corner radius, and remains in the X11 input shape.",
+        "Left-clicking the gear spawns Ubuntu Settings; right-clicking any island toggles the Settings Panel directly."
+      ]
+    },
+    "settings-panel": {
+      "id": "settings-panel",
+      "name": "Interactive settings panel",
+      "description": "Displays a separate four-tab native viewport for live appearance, layout, behavior, and GTK configuration changes with Save, Revert, and Reset Defaults actions.",
+      "files": [
+        "src/ui/settings.rs"
+      ],
+      "dependsOn": [
+        "configuration"
+      ],
+      "invariants": [
+        "Panel changes preview on the main bar before Save.",
+        "Save persists current settings, Revert reloads the disk configuration, and Reset Defaults previews defaults until saved.",
+        "The settings viewport remains separate from the dock input shape."
       ]
     },
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry",
-      "description": "Collects CPU usage and RAM utilization on a background thread and sends snapshots to the UI.",
+      "description": "Collects CPU usage, a bounded CPU history, and RAM utilization on a background thread and sends snapshots to the UI.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -70,7 +111,8 @@
       "dependsOn": null,
       "invariants": [
         "System polling never blocks the UI thread.",
-        "Polling interval is configurable and clamped to a safe range."
+        "Polling interval is configurable and clamped to a safe range.",
+        "CPU history contains at most 30 recent percentage samples."
       ]
     },
     "x11-integration": {

@@ -1,9 +1,9 @@
 # khoai-bar
 
-A lightweight floating islands bar for Ubuntu on X11. Phase 1 shows a launcher
-label, clock, and CPU/RAM telemetry. It supports transparent click-through gaps,
-monitor selection, configuration hot reload, and `always`, `autohide`, and `smart`
-visibility modes.
+A lightweight floating islands bar for Ubuntu on X11. It shows a launcher label,
+clock, and CPU/RAM telemetry with optional CPU sparkline and RAM ring. It supports
+transparent click-through gaps, monitor selection, configuration hot reload,
+and `always`, `autohide`, and `smart` visibility modes.
 
 ## Run
 
@@ -21,5 +21,12 @@ monitor, and hide behavior. To restore visible appearance and behavior defaults:
 cargo run -- --reset-ui
 ```
 
-Right-click an island to exercise the Settings Panel hook. The panel itself is
-planned for a later phase.
+Right-click any island to toggle the four-tab Settings Panel. Left-click the
+circular gear island to launch Ubuntu Settings. Appearance,
+layout, and behavior changes preview immediately. Save writes
+`config.toml`; Revert reloads it; Reset Defaults previews the defaults.
+
+The System & Presets tab can apply or remove a managed GTK theme in
+`~/.config/gtk-3.0/gtk.css` and `~/.config/gtk-4.0/gtk.css`. Enabling GTK sync
+also applies the theme on Save. Existing CSS outside the marked block remains
+in place, and the first write backs up an existing file to `gtk.css.bak`.

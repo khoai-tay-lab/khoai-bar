@@ -1,0 +1,24 @@
+@startuml
+title Manage Settings with Live Preview
+start
+:Right-click any island, including the circular gear;
+:Toggle separate settings viewport directly;
+if (Panel open?) then (yes)
+  :Select Appearance, Layout, Behavior, or System tab;
+  :Edit settings controls;
+  :Apply changes to the bar immediately;
+  if (Save?) then (yes)
+    :Write config.toml;
+    if (GTK sync enabled?) then (yes)
+      :Apply GTK theme;
+    endif
+  endif
+  if (Revert?) then (yes)
+    :Reload config.toml and update preview;
+  endif
+  if (Reset Defaults?) then (yes)
+    :Preview default configuration;
+  endif
+endif
+stop
+@enduml

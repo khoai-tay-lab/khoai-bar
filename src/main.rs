@@ -1,6 +1,7 @@
 mod collectors;
 mod config;
 mod platform;
+mod theme;
 mod ui;
 
 use crate::config::ConfigStore;

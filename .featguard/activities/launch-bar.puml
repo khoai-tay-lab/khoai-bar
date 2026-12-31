@@ -2,7 +2,7 @@
 title Start Floating Bar
 start
 :Parse CLI arguments;
-:Open or create configuration;
+:Open or create configuration with Phase 2 defaults;
 if (Reset UI requested?) then (yes)
   :Restore appearance and behavior defaults;
   :Save configuration;

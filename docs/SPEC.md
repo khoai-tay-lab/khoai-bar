@@ -16,7 +16,8 @@ Primary design goals:
 - X11 integration: dock hints, dynamic bottom struts, XRandR primary monitor detection, and Shape extension click-through for empty gaps.
 - Hot-reloaded `~/.config/khoai-bar/config.toml` and `--reset-ui` CLI recovery flag.
 - Background `sysinfo` collector (CPU, RAM) and live clock/date island.
-- Basic interactive Settings Panel (Appearance, Layout, Behavior, Presets).
+- Interactive Settings Panel (Appearance, Layout, Behavior, System & Presets).
+- CPU sparkline, RAM ring, and optional GTK3/GTK4 theme sync.
 - Smart Auto-hide (`always`, `autohide`, `smart` modes).
 
 ### v0.2 (Media, System & Personal Ecosystem)
@@ -53,6 +54,9 @@ khoai-bar/
     ├── collectors/
     │   ├── mod.rs
     │   └── system.rs           # Background thread polling CPU/RAM every 1s via channel
+    ├── theme/
+    │   ├── mod.rs
+    │   └── gtk.rs             # Managed GTK3/GTK4 CSS blocks and backups
     └── ui/
         ├── mod.rs
         ├── bar.rs              # Main islands rendering, hover feedback, hide/show slide animation
@@ -64,6 +68,7 @@ khoai-bar/
 
 ```toml
 [appearance]
+theme_preset = "dark_glass" # "dark_glass" | "light_glass" | "custom"
 bg_color = "#181825"
 bg_alpha = 0.72
 text_color = "#cdd6f4"
@@ -74,6 +79,9 @@ corner_radius = 16.0
 bar_height = 44.0
 bottom_margin = 8.0
 island_gap = 12.0
+
+[theme]
+sync_gtk = false
 
 [behavior]
 hide_mode = "smart"         # "always" | "autohide" | "smart"
@@ -98,6 +106,8 @@ format = "%a %d %b  %H:%M"
 enabled = true
 show_cpu = true
 show_ram = true
+show_sparkline = true
+show_ram_ring = true
 refresh_interval_ms = 1000
 
 ```
@@ -107,6 +117,7 @@ refresh_interval_ms = 1000
 * If `config.toml` does not exist on startup, generate it with safe defaults.
 * If `config.toml` fails to parse, log a concise warning to stderr and fall back to defaults without crashing.
 * Running `khoai-bar --reset-ui` overwrites `appearance` and `behavior` with safe visible defaults (`bg_alpha = 0.72`, `hide_mode = "always"` or `"smart"`, valid dimensions).
+* Newly added fields use serde defaults so older configuration files continue to load.
 
 ## 6. X11 Platform Specification
 
@@ -150,16 +161,19 @@ refresh_interval_ms = 1000
 * Smooth hover highlight and click responsiveness.
 
 
-* Right-clicking any island or clicking the settings button opens the Settings Panel.
+* Right-clicking any island toggles the Settings Panel. The settings button is a standalone circular island with a Painter-drawn gear. Left-clicking it launches `gnome-control-center`; right-clicking it toggles the Settings Panel. Hovering the gear shows `Left-click: Ubuntu Settings | Right-click: Taskbar Settings`.
+* The system stats island optionally paints a 30-sample CPU sparkline and a RAM usage ring using the active accent color.
 
 ### Settings Panel (`src/ui/settings.rs`)
 
 Standalone lightweight floating window with 4 tabs:
 
-1. **Appearance:** Sliders and pickers for `bg_color`, `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, `island_gap`. Changes preview live.
-2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`) and slot selectors (`left`, `center`, `right`).
+1. **Appearance:** Dark Glass, Light Glass, and Custom presets, hex inputs and color pickers for `bg_color`, `text_color`, and `accent_color`, plus live sliders for `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, and `island_gap`.
+2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`), the CPU sparkline and RAM ring, plus slot selectors (`left`, `center`, `right`).
 3. **Behavior:** Mode selector (`always`, `autohide`, `smart`), `hide_delay_ms`, `trigger_height_px`, monitor selector.
-4. **Presets:** `Save` (writes immediately to `config.toml`), `Revert` (reloads saved file), `Reset Defaults`.
+4. **System & Presets:** GTK sync on Save, Apply GTK Theme Now, Remove GTK Theme, Save, Revert, and Reset Defaults. Reset Defaults previews until saved.
+
+The panel runs in a separate native viewport. Its input does not change the dock's X11 Shape mask. GTK rules are placed between `/* BEGIN KHOAI-BAR THEME */` and `/* END KHOAI-BAR THEME */` in GTK3 and GTK4 `gtk.css`; applying replaces only that block, removing strips it, and the first write creates `gtk.css.bak` when an unmarked file already exists.
 
 ## 8. Non-Functional Requirements
 

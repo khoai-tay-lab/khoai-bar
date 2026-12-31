@@ -1,0 +1,20 @@
+@startuml
+title Apply or Remove GTK Theme
+start
+:Select GTK3 and GTK4 CSS files;
+if (Remove requested?) then (yes)
+  :Strip only managed marker blocks;
+else (apply)
+  :Read existing CSS;
+  if (Markers incomplete or duplicated?) then (yes)
+    :Report error without overwriting CSS;
+    stop
+  endif
+  if (Existing unmarked file?) then (yes)
+    :Create gtk.css.bak if missing;
+  endif
+  :Replace managed block with active palette rules;
+endif
+:Write changed CSS files;
+stop
+@enduml

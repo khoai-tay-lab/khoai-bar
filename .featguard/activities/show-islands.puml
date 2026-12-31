@@ -1,11 +1,19 @@
 @startuml
 title Show Clock and Telemetry
 start
-:Receive latest CPU and RAM snapshot;
+:Receive latest CPU history and RAM snapshot;
 :Format local clock;
 :Build enabled module labels from layout;
-:Position left, center, and right islands;
-:Paint translucent pills, text, borders, and hover;
-:Apply stationary island input rectangles for click-through gaps;
+:Position left, center, and right pill islands;
+:Place a square gear island after the right pills with island gap;
+:Paint themed translucent pills and telemetry;
+:Paint circular gear, hover tint, border, and tooltip;
+if (CPU sparkline enabled?) then (yes)
+  :Paint recent CPU samples with accent color;
+endif
+if (RAM ring enabled?) then (yes)
+  :Paint RAM fraction with accent color;
+endif
+:Apply stationary pill and gear input rectangles for click-through gaps;
 stop
 @enduml

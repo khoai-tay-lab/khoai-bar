@@ -8,6 +8,7 @@ use std::time::SystemTime;
 #[serde(default)]
 pub struct Config {
     pub appearance: Appearance,
+    pub theme: Theme,
     pub behavior: Behavior,
     pub layout: Layout,
     pub modules: Modules,
@@ -16,6 +17,7 @@ pub struct Config {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
+    pub theme_preset: String,
     pub bg_color: String,
     pub bg_alpha: f32,
     pub text_color: String,
@@ -31,6 +33,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            theme_preset: "dark_glass".into(),
             bg_color: "#181825".into(),
             bg_alpha: 0.72,
             text_color: "#cdd6f4".into(),
@@ -43,6 +46,12 @@ impl Default for Appearance {
             island_gap: 12.0,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Theme {
+    pub sync_gtk: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -129,6 +138,8 @@ pub struct SystemStats {
     pub enabled: bool,
     pub show_cpu: bool,
     pub show_ram: bool,
+    pub show_sparkline: bool,
+    pub show_ram_ring: bool,
     pub refresh_interval_ms: u64,
 }
 
@@ -138,6 +149,8 @@ impl Default for SystemStats {
             enabled: true,
             show_cpu: true,
             show_ram: true,
+            show_sparkline: true,
+            show_ram_ring: true,
             refresh_interval_ms: 1000,
         }
     }
@@ -189,13 +202,21 @@ impl ConfigStore {
         true
     }
 
-    fn save(&mut self) -> io::Result<()> {
+    pub fn save(&mut self) -> io::Result<()> {
+        self.current.sanitize();
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
         let serialized = toml::to_string_pretty(&self.current)
             .map_err(|error| io::Error::other(error.to_string()))?;
-        fs::write(&self.path, serialized)
+        fs::write(&self.path, serialized)?;
+        self.modified = modified(&self.path);
+        Ok(())
+    }
+
+    pub fn reload(&mut self) {
+        self.current = read_config(&self.path);
+        self.modified = modified(&self.path);
     }
 }
 
@@ -222,7 +243,13 @@ fn read_config(path: &PathBuf) -> Config {
 }
 
 impl Config {
-    fn sanitize(&mut self) {
+    pub fn sanitize(&mut self) {
+        if !matches!(
+            self.appearance.theme_preset.as_str(),
+            "dark_glass" | "light_glass" | "custom"
+        ) {
+            self.appearance.theme_preset = "custom".into();
+        }
         let defaults = Appearance::default();
         let a = &mut self.appearance;
         for (value, fallback, min, max) in [
@@ -299,5 +326,21 @@ mod tests {
         assert_eq!(reset.current.layout.left, vec!["clock"]);
         assert!(!reset.current.modules.launcher.enabled);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn older_config_uses_phase_two_defaults() {
+        let old = r##"
+[appearance]
+bg_color = "#123456"
+[modules.system_stats]
+enabled = true
+"##;
+        let config: Config = toml::from_str(old).unwrap();
+        assert_eq!(config.appearance.theme_preset, "dark_glass");
+        assert_eq!(config.appearance.bg_color, "#123456");
+        assert!(!config.theme.sync_gtk);
+        assert!(config.modules.system_stats.show_sparkline);
+        assert!(config.modules.system_stats.show_ram_ring);
     }
 }

@@ -1,11 +1,16 @@
 use crate::collectors::system::Snapshot;
 use crate::config::{Appearance, Config, ConfigStore};
 use crate::platform::x11::{Monitor, PointerZones, X11Platform};
+use crate::theme::gtk;
+use crate::ui::settings::{self, Action, PanelState};
 use chrono::Local;
-use eframe::egui::{self, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::{
+    self, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, ViewportId,
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use x11rb::protocol::xproto::Rectangle;
 
@@ -31,6 +36,8 @@ pub struct BarApp {
     hidden: f32,
     last_frame: Instant,
     last_scale: f32,
+    panel: Arc<Mutex<PanelState>>,
+    panel_revision: u64,
 }
 
 impl BarApp {
@@ -42,6 +49,8 @@ impl BarApp {
     ) -> Self {
         let now = Instant::now();
         Self {
+            panel: Arc::new(Mutex::new(PanelState::new(config.current.clone()))),
+            panel_revision: 0,
             config,
             platform,
             stats_receiver,
@@ -67,22 +76,11 @@ impl BarApp {
         if self.last_config_poll.elapsed() >= Duration::from_millis(500) {
             self.last_config_poll = Instant::now();
             if self.config.poll() {
-                let config = &self.config.current;
-                self.refresh_interval.store(
-                    config.modules.system_stats.refresh_interval_ms,
-                    Ordering::Relaxed,
-                );
-                match self.platform.select_monitor(&config.behavior.monitor) {
-                    Ok(_) => {
-                        position_window(ctx, self.platform.monitor, config);
-                        if let Err(error) =
-                            self.platform.update_strut(config, ctx.pixels_per_point())
-                        {
-                            eprintln!("khoai-bar: strut update failed: {error}");
-                        }
-                    }
-                    Err(error) => eprintln!("khoai-bar: monitor update failed: {error}"),
-                }
+                self.apply_runtime_config(ctx);
+                let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+                panel.config = self.config.current.clone();
+                panel.revision = panel.revision.wrapping_add(1);
+                self.panel_revision = panel.revision;
             }
         }
         if self.config.current.behavior.hide_mode == "smart"
@@ -93,6 +91,78 @@ impl BarApp {
                 Ok(occluded) => self.occluded = occluded,
                 Err(error) => eprintln!("khoai-bar: window state check failed: {error}"),
             }
+        }
+    }
+
+    fn apply_runtime_config(&mut self, ctx: &egui::Context) {
+        let config = &self.config.current;
+        self.refresh_interval.store(
+            config.modules.system_stats.refresh_interval_ms,
+            Ordering::Relaxed,
+        );
+        match self.platform.select_monitor(&config.behavior.monitor) {
+            Ok(_) => {
+                position_window(ctx, self.platform.monitor, config);
+                if let Err(error) = self.platform.update_strut(config, ctx.pixels_per_point()) {
+                    eprintln!("khoai-bar: strut update failed: {error}");
+                }
+            }
+            Err(error) => eprintln!("khoai-bar: monitor update failed: {error}"),
+        }
+    }
+
+    fn process_panel(&mut self, ctx: &egui::Context) {
+        let (next, actions) = {
+            let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+            let next = if panel.revision != self.panel_revision {
+                self.panel_revision = panel.revision;
+                Some(panel.config.clone())
+            } else {
+                None
+            };
+            (next, std::mem::take(&mut panel.actions))
+        };
+        if let Some(mut config) = next {
+            config.sanitize();
+            self.config.current = config;
+            self.apply_runtime_config(ctx);
+        }
+        for action in actions {
+            let result = match action {
+                Action::Save => {
+                    let saved = self.config.save();
+                    saved.and_then(|_| {
+                        if self.config.current.theme.sync_gtk {
+                            gtk::apply(&self.config.current.appearance)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                }
+                Action::Revert => {
+                    self.config.reload();
+                    self.apply_runtime_config(ctx);
+                    let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+                    panel.config = self.config.current.clone();
+                    panel.revision = panel.revision.wrapping_add(1);
+                    self.panel_revision = panel.revision;
+                    Ok(())
+                }
+                Action::Reset => Ok(()),
+                Action::ApplyGtk => gtk::apply(&self.config.current.appearance),
+                Action::RemoveGtk => gtk::remove(),
+            };
+            let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+            panel.status = Some(match result {
+                Ok(()) => match action {
+                    Action::Save => "Configuration saved".into(),
+                    Action::Revert => "Configuration reloaded".into(),
+                    Action::Reset => "Defaults previewed".into(),
+                    Action::ApplyGtk => "GTK theme applied".into(),
+                    Action::RemoveGtk => "GTK theme removed".into(),
+                },
+                Err(error) => format!("Operation failed: {error}"),
+            });
         }
     }
 
@@ -146,6 +216,134 @@ impl BarApp {
         }
     }
 
+    fn stats_parts(&self) -> (Option<String>, Option<String>) {
+        let options = &self.config.current.modules.system_stats;
+        let cpu = options
+            .show_cpu
+            .then(|| format!("CPU {:.0}%", self.snapshot.cpu_percent));
+        let ram = options.show_ram.then(|| {
+            let gb = 1024.0 * 1024.0 * 1024.0;
+            format!(
+                "RAM {:.1}/{:.1} GB",
+                self.snapshot.ram_used_bytes as f64 / gb,
+                self.snapshot.ram_total_bytes as f64 / gb
+            )
+        });
+        (cpu, ram)
+    }
+
+    fn stats_width(&self, ui: &egui::Ui) -> f32 {
+        let (cpu, ram) = self.stats_parts();
+        let options = &self.config.current.modules.system_stats;
+        let font = FontId::proportional(14.0);
+        let width = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.into(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let mut content = 0.0;
+        if let Some(cpu) = cpu {
+            content += width(&cpu);
+            if options.show_sparkline {
+                content += 6.0 + 42.0;
+            }
+        }
+        if let Some(ram) = ram {
+            if content > 0.0 {
+                content += 12.0;
+            }
+            if options.show_ram_ring {
+                content += 14.0 + 6.0;
+            }
+            content += width(&ram);
+        }
+        content + 32.0
+    }
+
+    fn paint_stats(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, accent: Color32) {
+        let (cpu, ram) = self.stats_parts();
+        let options = &self.config.current.modules.system_stats;
+        let painter = ui.painter();
+        let mut x = rect.left() + 16.0;
+        let center_y = rect.center().y;
+        let font = FontId::proportional(14.0);
+        if let Some(label) = cpu {
+            let width = painter
+                .layout_no_wrap(label.clone(), font.clone(), text_color)
+                .size()
+                .x;
+            painter.text(
+                Pos2::new(x, center_y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                font.clone(),
+                text_color,
+            );
+            x += width;
+            if options.show_sparkline {
+                x += 6.0;
+                let graph =
+                    Rect::from_center_size(Pos2::new(x + 21.0, center_y), Vec2::new(42.0, 15.0));
+                let count = self.snapshot.cpu_history.len();
+                if count > 1 {
+                    let points: Vec<Pos2> = self
+                        .snapshot
+                        .cpu_history
+                        .iter()
+                        .enumerate()
+                        .map(|(index, value)| {
+                            Pos2::new(
+                                graph.left() + index as f32 * graph.width() / (count - 1) as f32,
+                                graph.bottom() - value.clamp(0.0, 100.0) / 100.0 * graph.height(),
+                            )
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(points, Stroke::new(1.6_f32, accent)));
+                }
+                x += 42.0;
+            }
+        }
+        if let Some(label) = ram {
+            if x > rect.left() + 16.0 {
+                x += 12.0;
+            }
+            if options.show_ram_ring {
+                let center = Pos2::new(x + 7.0, center_y);
+                painter.circle_stroke(
+                    center,
+                    6.0,
+                    Stroke::new(2.0_f32, accent.gamma_multiply(0.25)),
+                );
+                let fraction = if self.snapshot.ram_total_bytes == 0 {
+                    0.0
+                } else {
+                    self.snapshot.ram_used_bytes as f32 / self.snapshot.ram_total_bytes as f32
+                }
+                .clamp(0.0, 1.0);
+                if fraction > 0.0 {
+                    let steps = ((fraction * 32.0).ceil() as usize).max(2);
+                    let points: Vec<Pos2> = (0..=steps)
+                        .map(|index| {
+                            let angle = -std::f32::consts::FRAC_PI_2
+                                + std::f32::consts::TAU * fraction * index as f32 / steps as f32;
+                            Pos2::new(center.x + angle.cos() * 6.0, center.y + angle.sin() * 6.0)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(points, Stroke::new(2.0_f32, accent)));
+                }
+                x += 20.0;
+            }
+            painter.text(
+                Pos2::new(x, center_y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                font,
+                text_color,
+            );
+        }
+    }
+
     fn islands(&self, ui: &egui::Ui, y: f32) -> Vec<Island> {
         let config = &self.config.current;
         let gap = config.appearance.island_gap;
@@ -155,6 +353,7 @@ impl BarApp {
         let make_group = |names: &[String]| -> Vec<(String, String, f32)> {
             names
                 .iter()
+                .filter(|name| name.as_str() != "settings")
                 .filter_map(|name| {
                     self.label(name).map(|text| {
                         let text_width = ui
@@ -162,14 +361,24 @@ impl BarApp {
                             .layout_no_wrap(text.clone(), font.clone(), color)
                             .size()
                             .x;
-                        (name.clone(), text, text_width + 32.0)
+                        let item_width = if name == "system_stats" {
+                            self.stats_width(ui)
+                        } else {
+                            text_width + 32.0
+                        };
+                        (name.clone(), text, item_width)
                     })
                 })
                 .collect()
         };
         let left = make_group(&config.layout.left);
         let center = make_group(&config.layout.center);
-        let right = make_group(&config.layout.right);
+        let mut right = make_group(&config.layout.right);
+        right.push((
+            "settings".into(),
+            String::new(),
+            config.appearance.bar_height,
+        ));
         let group_width = |group: &[(String, String, f32)]| -> f32 {
             group.iter().map(|(_, _, width)| *width).sum::<f32>()
                 + gap * group.len().saturating_sub(1) as f32
@@ -251,6 +460,7 @@ impl eframe::App for BarApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.attach(ctx, frame);
         self.poll(ctx);
+        self.process_panel(ctx);
         let scale = ctx.pixels_per_point();
         if (scale - self.last_scale).abs() > f32::EPSILON {
             self.last_scale = scale;
@@ -320,40 +530,111 @@ impl eframe::App for BarApp {
                         Id::new((&island.id, island.rect.min.x as i32)),
                         Sense::click(),
                     );
-                    ui.painter()
-                        .rect_filled(island.rect, appearance.corner_radius, fill);
+                    let response = if island.id == "settings" {
+                        response.on_hover_text(
+                            "Left-click: Ubuntu Settings | Right-click: Taskbar Settings",
+                        )
+                    } else {
+                        response
+                    };
+                    let radius = if island.id == "settings" {
+                        island.rect.height() / 2.0
+                    } else {
+                        appearance.corner_radius
+                    };
+                    ui.painter().rect_filled(island.rect, radius, fill);
                     if response.hovered() {
-                        ui.painter().rect_filled(
-                            island.rect,
-                            appearance.corner_radius,
-                            with_alpha(accent, 0.12),
-                        );
+                        ui.painter()
+                            .rect_filled(island.rect, radius, with_alpha(accent, 0.12));
                     }
                     ui.painter().rect_stroke(
                         island.rect,
-                        appearance.corner_radius,
-                        stroke,
+                        radius,
+                        if island.id == "settings" && response.hovered() {
+                            Stroke::new(
+                                appearance.border_width.max(1.0),
+                                with_alpha(accent, (appearance.border_alpha + 0.25).min(1.0)),
+                            )
+                        } else {
+                            stroke
+                        },
                         StrokeKind::Inside,
                     );
-                    ui.painter().text(
-                        island.rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        &island.text,
-                        FontId::proportional(14.0),
-                        text,
-                    );
+                    if island.id == "system_stats" {
+                        self.paint_stats(ui, island.rect, text, accent);
+                    } else if island.id == "settings" {
+                        paint_gear(
+                            ui.painter(),
+                            island.rect,
+                            if response.hovered() { accent } else { text },
+                        );
+                    } else {
+                        ui.painter().text(
+                            island.rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            &island.text,
+                            FontId::proportional(14.0),
+                            text,
+                        );
+                    }
                     if response.secondary_clicked() {
-                        eprintln!("khoai-bar: settings hook: {}", island.id);
+                        let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+                        panel.open = !panel.open;
+                    } else if island.id == "settings" && response.clicked() {
+                        if let Err(error) = Command::new("gnome-control-center").spawn() {
+                            eprintln!("khoai-bar: could not open Ubuntu Settings: {error}");
+                        }
                     }
                 }
                 self.update_input_shape(ctx, &islands, y);
             });
+        let panel = Arc::clone(&self.panel);
+        let open = panel.lock().unwrap_or_else(|p| p.into_inner()).open;
+        if open {
+            ctx.show_viewport_deferred(
+                ViewportId::from_hash_of("khoai-bar-settings"),
+                egui::ViewportBuilder::default()
+                    .with_title("khoai-bar Settings")
+                    .with_inner_size([540.0, 420.0])
+                    .with_min_inner_size([450.0, 320.0])
+                    .with_window_type(egui::X11WindowType::Normal)
+                    .with_decorations(true)
+                    .with_transparent(false)
+                    .with_always_on_top(),
+                move |ctx, class| settings::show(ctx, &panel, class),
+            );
+        }
         ctx.request_repaint_after(if should_hide || self.hidden != target {
             Duration::from_millis(16)
         } else {
             Duration::from_millis(250)
         });
     }
+}
+
+fn paint_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let center = rect.center();
+    let radius = (rect.height() * 0.28).clamp(7.0, 14.0);
+    let base_radius = radius * 0.78;
+    let stroke = Stroke::new(1.65_f32, color);
+    let step = std::f32::consts::TAU / 8.0;
+    let mut outline = Vec::with_capacity(48);
+    for index in 0..8 {
+        let middle = index as f32 * step;
+        for (offset, distance) in [
+            (-0.38, base_radius),
+            (-0.22, base_radius),
+            (-0.16, radius),
+            (0.16, radius),
+            (0.22, base_radius),
+            (0.38, base_radius),
+        ] {
+            let angle = middle + offset * step;
+            outline.push(center + Vec2::new(angle.cos(), angle.sin()) * distance);
+        }
+    }
+    painter.add(egui::Shape::closed_line(outline, stroke));
+    painter.circle_stroke(center, radius * 0.27, stroke);
 }
 
 fn visibility_target(

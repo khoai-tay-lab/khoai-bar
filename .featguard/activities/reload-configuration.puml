@@ -3,13 +3,13 @@ title Reload Configuration
 start
 :Poll configuration modification time;
 if (File changed?) then (yes)
-  :Read and parse TOML;
+  :Read and parse TOML with serde defaults;
   if (Valid?) then (yes)
     :Sanitize numeric and visibility values;
   else (no)
     :Warn and use safe defaults;
   endif
-  :Update collector interval;
+  :Update panel state and collector interval;
   :Select configured monitor;
   :Update viewport position and strut;
 endif

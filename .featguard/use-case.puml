@@ -1,20 +1,28 @@
 @startuml
 left to right direction
-title khoai-bar Core Use Cases
+title khoai-bar Use Cases
 actor User
 actor "X11 Window Manager" as WM
-rectangle "khoai-bar v0.1" {
+rectangle "khoai-bar" {
   usecase "Start floating bar" as Start
   usecase "Reload configuration" as Reload
   usecase "Show clock and telemetry" as Display
   usecase "Manage bar visibility" as Visibility
+  usecase "Manage settings with live preview" as Settings
+  usecase "Launch Ubuntu Settings" as Ubuntu
+  usecase "Apply or remove GTK theme" as Gtk
 }
 User --> Start
 User --> Reload
 User --> Display
 User --> Visibility
+User --> Settings
+User --> Ubuntu
+User --> Gtk
 WM --> Start
 WM --> Visibility
 Start ..> Display : <<include>>
 Start ..> Visibility : <<include>>
+Settings ..> Display : <<include>>
+Gtk ..> Settings : <<extend>>
 @enduml
