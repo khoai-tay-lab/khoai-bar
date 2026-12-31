@@ -33,6 +33,17 @@ class SystemStats {
   +show_sparkline: bool
   +show_ram_ring: bool
 }
+class MediaConfig {
+  +enabled: bool
+  +max_title_len: usize
+}
+class BatteryConfig {
+  +enabled: bool
+}
+class KhoaiFishConfig {
+  +enabled: bool
+  +command: String
+}
 class X11Platform {
   +monitor: Monitor
   +connect(monitor_name)
@@ -58,6 +69,21 @@ class Snapshot {
   +ram_used_bytes: u64
   +ram_total_bytes: u64
 }
+class MediaSnapshot {
+  +player: String
+  +title: String
+  +artist: String
+  +status: PlaybackStatus
+}
+enum PlaybackStatus {
+  Playing
+  Paused
+  Stopped
+}
+class BatterySnapshot {
+  +percentage: f64
+  +charging: bool
+}
 class BarApp {
   +new(config, platform, receiver, interval)
   +update(context, frame)
@@ -69,12 +95,32 @@ class PanelState {
   +open: bool
   +actions: Vec<Action>
 }
+class DashboardState {
+  +open: bool
+  +media: MediaSnapshot
+  +remaining(): Duration
+  +set_preset(minutes)
+  +pause()
+}
 class "GTK theme sync" as GtkTheme {
   +apply(appearance)
   +remove()
 }
 class "System collector" as Collector {
   +spawn(refresh_interval)
+}
+class "MPRIS collector" as Mpris {
+  +spawn()
+  +play_pause()
+  +next()
+  +previous()
+}
+class "UPower collector" as Power {
+  +spawn()
+}
+class "Khoai Fish worker" as Fish {
+  +spawn(command)
+  +toggle(command)
 }
 ConfigStore --> Config
 Config *-- Appearance
@@ -85,17 +131,30 @@ Config *-- Modules
 Modules *-- Launcher
 Modules *-- Clock
 Modules *-- SystemStats
+Modules *-- MediaConfig
+Modules *-- BatteryConfig
+Modules *-- KhoaiFishConfig
 X11Platform *-- Monitor
 X11Platform ..> Config
 X11Platform ..> PointerZones
 Monitor ..> PointerZones
 Collector ..> Snapshot
+Mpris ..> MediaSnapshot
+MediaSnapshot --> PlaybackStatus
+Power ..> BatterySnapshot
+Fish ..> KhoaiFishConfig
 BarApp --> ConfigStore
 BarApp --> X11Platform
 BarApp --> Snapshot
+BarApp --> MediaSnapshot
+BarApp --> BatterySnapshot
+BarApp --> Fish
 BarApp --> PanelState
+BarApp --> DashboardState
 BarApp ..> PointerZones
 BarApp ..> GtkTheme
 PanelState --> Config
+DashboardState --> MediaSnapshot
+DashboardState ..> Mpris
 GtkTheme ..> Appearance
 @enduml

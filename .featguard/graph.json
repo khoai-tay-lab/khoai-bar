@@ -4,7 +4,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents setup and direct settings button actions.",
+      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, and documents Phase 3 media, battery, Dashboard, and Khoai Fish controls.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -18,7 +18,11 @@
         "x11-integration",
         "island-ui",
         "gtk-theme-sync",
-        "settings-panel"
+        "settings-panel",
+        "media-playback",
+        "battery-status",
+        "fish-control",
+        "dashboard"
       ],
       "invariants": [
         "The application targets Rust 2021 and Ubuntu X11.",
@@ -26,10 +30,24 @@
         "Unknown CLI arguments produce an error."
       ]
     },
+    "battery-status": {
+      "id": "battery-status",
+      "name": "UPower battery status",
+      "description": "Polls the primary display battery on the system D-Bus every five seconds and reports percentage and charging state.",
+      "files": [
+        "src/collectors/power.rs"
+      ],
+      "dependsOn": null,
+      "invariants": [
+        "UPower polling never blocks the UI thread.",
+        "A missing, absent, or non-battery display device produces no battery snapshot without panicking or repeated stderr output.",
+        "Displayed percentage remains within zero to one hundred."
+      ]
+    },
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration, including appearance presets, GTK sync, and telemetry visual toggles.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration, including appearance presets, GTK sync, telemetry visuals, and media, battery, and Khoai Fish module options.",
       "files": [
         "src/config.rs"
       ],
@@ -39,7 +57,39 @@
         "Malformed configuration falls back to safe defaults without panicking.",
         "Reset UI restores appearance and behavior defaults while preserving layout and module preferences.",
         "Appearance dimensions and visibility settings remain within safe valid ranges.",
-        "Older TOML files load new settings through serde defaults."
+        "Older TOML files load new settings through serde defaults.",
+        "Media title length is clamped and an empty Khoai Fish command is replaced with its default."
+      ]
+    },
+    "dashboard": {
+      "id": "dashboard",
+      "name": "Dashboard popup",
+      "description": "Shows a separate themed viewport with MPRIS playback controls, a focus countdown timer, and a current-month calendar.",
+      "files": [
+        "src/ui/dashboard.rs"
+      ],
+      "dependsOn": [
+        "configuration",
+        "media-playback"
+      ],
+      "invariants": [
+        "The dashboard is a separate viewport and does not alter the dock input shape.",
+        "Escape and a second clock click close the dashboard.",
+        "Timer presets, pause, and reset keep countdown state consistent."
+      ]
+    },
+    "fish-control": {
+      "id": "fish-control",
+      "name": "Khoai Fish process toggle",
+      "description": "Polls the current user's configured Khoai Fish process name and toggles it with SIGTERM or a detached spawn on a worker thread.",
+      "files": [
+        "src/collectors/fish.rs"
+      ],
+      "dependsOn": null,
+      "invariants": [
+        "Process scans and toggles never block the UI thread.",
+        "Only matching processes owned by the current user receive SIGTERM.",
+        "Spawned processes have detached sessions and null standard streams."
       ]
     },
     "gtk-theme-sync": {
@@ -63,7 +113,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders themed launcher, clock, telemetry, CPU sparkline, RAM ring, and a standalone circular gear island; controls animated visibility and routes gear clicks directly to Ubuntu or taskbar settings.",
+      "description": "Renders themed launcher, clock, telemetry, battery, media, and Khoai Fish islands with CPU sparkline, RAM ring, and a standalone circular gear; controls animated visibility and routes clock and gear clicks to their separate viewports or Ubuntu Settings.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -73,7 +123,11 @@
         "system-telemetry",
         "x11-integration",
         "settings-panel",
-        "gtk-theme-sync"
+        "gtk-theme-sync",
+        "media-playback",
+        "battery-status",
+        "fish-control",
+        "dashboard"
       ],
       "invariants": [
         "The root viewport clears to transparent.",
@@ -81,13 +135,28 @@
         "Hidden autohide and smart modes retain a bottom trigger strip.",
         "The bar opens from the trigger zone when hidden, stays visible in the keep-open zone, and starts its hide delay only after the pointer leaves that zone.",
         "The gear island has equal width and height, uses half its height as the corner radius, and remains in the X11 input shape.",
-        "Left-clicking the gear spawns Ubuntu Settings; right-clicking any island toggles the Settings Panel directly."
+        "Left-clicking the gear spawns Ubuntu Settings; right-clicking any island toggles the Settings Panel directly.",
+        "The clock toggles the separate Dashboard viewport without changing the dock input shape."
+      ]
+    },
+    "media-playback": {
+      "id": "media-playback",
+      "name": "MPRIS media playback",
+      "description": "Polls MPRIS players on the session D-Bus every second, reports track title, artist, and playback status, and sends playback commands from a background thread.",
+      "files": [
+        "src/collectors/media.rs"
+      ],
+      "dependsOn": null,
+      "invariants": [
+        "D-Bus polling and playback commands never block the UI thread.",
+        "Missing players or bus errors produce no media snapshot without panicking or repeated stderr output.",
+        "The selected playing player receives PlayPause, Next, and Previous commands."
       ]
     },
     "settings-panel": {
       "id": "settings-panel",
       "name": "Interactive settings panel",
-      "description": "Displays a separate four-tab native viewport for live appearance, layout, behavior, and GTK configuration changes with Save, Revert, and Reset Defaults actions.",
+      "description": "Displays a separate four-tab native viewport for live appearance, layout, behavior, GTK, media, battery, and Khoai Fish configuration changes with Save, Revert, and Reset Defaults actions.",
       "files": [
         "src/ui/settings.rs"
       ],
@@ -102,13 +171,17 @@
     },
     "system-telemetry": {
       "id": "system-telemetry",
-      "name": "System telemetry",
-      "description": "Collects CPU usage, a bounded CPU history, and RAM utilization on a background thread and sends snapshots to the UI.",
+      "name": "System telemetry and collector registration",
+      "description": "Registers background collectors and collects CPU usage, a bounded CPU history, and RAM utilization on a background thread for the UI.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
       ],
-      "dependsOn": null,
+      "dependsOn": [
+        "media-playback",
+        "battery-status",
+        "fish-control"
+      ],
       "invariants": [
         "System polling never blocks the UI thread.",
         "Polling interval is configurable and clamped to a safe range.",

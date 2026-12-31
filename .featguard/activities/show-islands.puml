@@ -1,12 +1,14 @@
 @startuml
 title Show Clock and Telemetry
 start
-:Receive latest CPU history and RAM snapshot;
+:Receive latest CPU, RAM, MPRIS, UPower, and Fish snapshots;
 :Format local clock;
 :Build enabled module labels from layout;
+:Include media and Fish pills in default regions if not assigned;
 :Position left, center, and right pill islands;
 :Place a square gear island after the right pills with island gap;
-:Paint themed translucent pills and telemetry;
+:Paint themed translucent pills, telemetry, and battery if present;
+:Paint media control and Fish state indicator when enabled;
 :Paint circular gear, hover tint, border, and tooltip;
 if (CPU sparkline enabled?) then (yes)
   :Paint recent CPU samples with accent color;

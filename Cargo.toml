@@ -1,14 +1,16 @@
 [package]
 name = "khoai-bar"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [dependencies]
 chrono = "0.4"
 eframe = { version = "0.31", default-features = false, features = ["glow", "x11"] }
 egui = "0.31"
+libc = "0.2"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 sysinfo = "0.33"
 toml = "0.8"
 x11rb = { version = "0.13", features = ["randr", "shape"] }
+zbus = "4.4"

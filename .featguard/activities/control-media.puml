@@ -1,0 +1,16 @@
+@startuml
+title Show and Control Media
+start
+:Poll session D-Bus for MPRIS players every second on worker;
+if (Player available?) then (yes)
+  :Read title, artist, and playback status;
+  :Show truncated title and play/pause control on bar;
+  :Show track details and painted controls in Dashboard;
+  if (Control clicked?) then (yes)
+    :Queue PlayPause, Next, or Previous on worker;
+  endif
+else (no)
+  :Hide media pill and show Dashboard idle message;
+endif
+stop
+@enduml

@@ -181,12 +181,16 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
         ("launcher", "Launcher"),
         ("clock", "Clock"),
         ("system_stats", "System stats"),
+        ("media", "Media"),
+        ("khoai_fish", "Khoai Fish"),
     ] {
         ui.horizontal(|ui| {
             let enabled = match name {
                 "launcher" => &mut config.modules.launcher.enabled,
                 "clock" => &mut config.modules.clock.enabled,
-                _ => &mut config.modules.system_stats.enabled,
+                "system_stats" => &mut config.modules.system_stats.enabled,
+                "media" => &mut config.modules.media.enabled,
+                _ => &mut config.modules.khoai_fish.enabled,
             };
             *changed |= ui.checkbox(enabled, label).changed();
             let slot = slot_for(&config.layout, name);
@@ -205,6 +209,25 @@ fn layout(ui: &mut egui::Ui, config: &mut Config, changed: &mut bool) {
     ui.separator();
     *changed |= ui
         .checkbox(
+            &mut config.modules.battery.enabled,
+            "Battery in system stats",
+        )
+        .changed();
+    *changed |= ui
+        .add(
+            egui::Slider::new(&mut config.modules.media.max_title_len, 4..=120)
+                .text("Media title length"),
+        )
+        .changed();
+    ui.horizontal(|ui| {
+        ui.label("Khoai Fish command");
+        *changed |= ui
+            .text_edit_singleline(&mut config.modules.khoai_fish.command)
+            .changed();
+    });
+    ui.separator();
+    *changed |= ui
+        .checkbox(
             &mut config.modules.system_stats.show_sparkline,
             "CPU sparkline",
         )
@@ -219,6 +242,10 @@ fn slot_for(layout: &Layout, name: &str) -> &'static str {
         "left"
     } else if layout.center.iter().any(|item| item == name) {
         "center"
+    } else if layout.right.iter().any(|item| item == name) {
+        "right"
+    } else if name == "media" {
+        "left"
     } else {
         "right"
     }

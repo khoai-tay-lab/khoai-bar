@@ -9,7 +9,7 @@ if (File changed?) then (yes)
   else (no)
     :Warn and use safe defaults;
   endif
-  :Update panel state and collector interval;
+  :Update panel state, collector interval, and Fish command;
   :Select configured monitor;
   :Update viewport position and strut;
 endif

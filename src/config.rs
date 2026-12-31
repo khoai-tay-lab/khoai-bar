@@ -98,6 +98,53 @@ pub struct Modules {
     pub launcher: Launcher,
     pub clock: Clock,
     pub system_stats: SystemStats,
+    pub media: Media,
+    pub battery: Battery,
+    pub khoai_fish: KhoaiFish,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Media {
+    pub enabled: bool,
+    pub max_title_len: usize,
+}
+
+impl Default for Media {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_title_len: 28,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Battery {
+    pub enabled: bool,
+}
+
+impl Default for Battery {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KhoaiFish {
+    pub enabled: bool,
+    pub command: String,
+}
+
+impl Default for KhoaiFish {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            command: "khoai-fish".into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -279,6 +326,10 @@ impl Config {
             .system_stats
             .refresh_interval_ms
             .clamp(250, 60_000);
+        self.modules.media.max_title_len = self.modules.media.max_title_len.clamp(4, 120);
+        if self.modules.khoai_fish.command.trim().is_empty() {
+            self.modules.khoai_fish.command = KhoaiFish::default().command;
+        }
     }
 }
 
@@ -342,5 +393,10 @@ enabled = true
         assert!(!config.theme.sync_gtk);
         assert!(config.modules.system_stats.show_sparkline);
         assert!(config.modules.system_stats.show_ram_ring);
+        assert!(config.modules.media.enabled);
+        assert_eq!(config.modules.media.max_title_len, 28);
+        assert!(config.modules.battery.enabled);
+        assert!(config.modules.khoai_fish.enabled);
+        assert_eq!(config.modules.khoai_fish.command, "khoai-fish");
     }
 }

@@ -5,7 +5,7 @@ start
 :Toggle separate settings viewport directly;
 if (Panel open?) then (yes)
   :Select Appearance, Layout, Behavior, or System tab;
-  :Edit settings controls;
+  :Edit module toggles, slots, media title length, Fish command, or existing controls;
   :Apply changes to the bar immediately;
   if (Save?) then (yes)
     :Write config.toml;

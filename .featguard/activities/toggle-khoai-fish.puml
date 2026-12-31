@@ -1,0 +1,16 @@
+@startuml
+title Toggle Khoai Fish
+start
+:Poll exact configured process name for current user on worker;
+:Paint running or stopped indicator;
+if (User clicks Fish pill?) then (yes)
+  :Refresh matching processes;
+  if (Running?) then (yes)
+    :Send SIGTERM to matching current-user processes;
+  else (no)
+    :Spawn configured command in detached session with null streams;
+  endif
+  :Refresh indicator;
+endif
+stop
+@enduml

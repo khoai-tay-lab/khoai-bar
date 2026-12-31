@@ -2,13 +2,13 @@
 title Start Floating Bar
 start
 :Parse CLI arguments;
-:Open or create configuration with Phase 2 defaults;
+:Open or create configuration with backward-compatible defaults;
 if (Reset UI requested?) then (yes)
   :Restore appearance and behavior defaults;
   :Save configuration;
 endif
 :Select XRandR target monitor;
-:Start background system collector;
+:Start background system, MPRIS, UPower, and Fish workers;
 :Create transparent floating dock viewport;
 :Apply X11 hints, strut, and input shape;
 stop

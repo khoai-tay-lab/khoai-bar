@@ -21,14 +21,10 @@ Primary design goals:
 - Smart Auto-hide (`always`, `autohide`, `smart` modes).
 
 ### v0.2 (Media, System & Personal Ecosystem)
-- D-Bus collectors via `zbus`:
-  - `MPRIS` media pill (track title, play/pause/next/prev).
-  - `UPower` battery status and percentage.
-  - Volume/network indicators.
-- Dashboard popup triggered by clicking the center island (calendar, quick notes, optional study/focus timer).
-- Ecosystem integrations:
-  - Toggle button to show/hide `khoai-fish`.
-  - Optional mini Docker/port status indicator for local development services.
+- `zbus` background collectors poll MPRIS players on the session bus every second and the UPower display battery on the system bus every five seconds. Missing services and devices leave the corresponding UI empty.
+- A compact media pill shows a truncated title and painted play/pause control. The system stats island shows battery percentage and charge state when a battery is present.
+- Clicking the clock toggles a separate themed Dashboard viewport with MPRIS controls, a focus timer, and a current-month calendar. Escape closes it.
+- An optional `khoai-fish` pill checks the exact process name and toggles it with SIGTERM or a detached spawn.
 
 ## 3. Tech Stack
 - **Language:** Rust (2021 edition)
@@ -36,6 +32,7 @@ Primary design goals:
 - **X11 Integration:** `x11rb` (core protocol, XRandR, Shape extension)
 - **Telemetry:** `sysinfo` (CPU, RAM)
 - **Time:** `chrono`
+- **D-Bus:** `zbus` (blocking calls on worker threads)
 - **Config & Persistence:** `serde`, `toml` (with lightweight mtime polling for hot-reload)
 
 ## 4. Architecture & Module Layout
@@ -53,14 +50,18 @@ khoai-bar/
     │   └── x11.rs              # XRandR geometry, dock hints, struts, Shape click-through, window state check
     ├── collectors/
     │   ├── mod.rs
-    │   └── system.rs           # Background thread polling CPU/RAM every 1s via channel
+    │   ├── system.rs           # Background CPU/RAM telemetry
+    │   ├── media.rs            # Session bus MPRIS polling and commands
+    │   ├── power.rs            # System bus UPower polling
+    │   └── fish.rs             # Process status and detached toggle
     ├── theme/
     │   ├── mod.rs
     │   └── gtk.rs             # Managed GTK3/GTK4 CSS blocks and backups
     └── ui/
         ├── mod.rs
         ├── bar.rs              # Main islands rendering, hover feedback, hide/show slide animation
-        └── settings.rs         # Floating Settings Panel (tabs, live preview, save/reset)
+        ├── settings.rs         # Floating Settings Panel (tabs, live preview, save/reset)
+        └── dashboard.rs        # Floating media, timer, and calendar popup
 
 ```
 
@@ -109,6 +110,17 @@ show_ram = true
 show_sparkline = true
 show_ram_ring = true
 refresh_interval_ms = 1000
+
+[modules.media]
+enabled = true
+max_title_len = 28
+
+[modules.battery]
+enabled = true
+
+[modules.khoai_fish]
+enabled = true
+command = "khoai-fish"
 
 ```
 
@@ -163,17 +175,24 @@ refresh_interval_ms = 1000
 
 * Right-clicking any island toggles the Settings Panel. The settings button is a standalone circular island with a Painter-drawn gear. Left-clicking it launches `gnome-control-center`; right-clicking it toggles the Settings Panel. Hovering the gear shows `Left-click: Ubuntu Settings | Right-click: Taskbar Settings`.
 * The system stats island optionally paints a 30-sample CPU sparkline and a RAM usage ring using the active accent color.
+* Enabled media and `khoai-fish` pills appear when applicable. Media defaults to the left region; `khoai-fish` defaults to the right. Their region can be changed in Layout. The media pill appears only when an MPRIS player is present.
+* Battery appears inside system stats when the battery and system stats modules are enabled and UPower reports a present primary battery.
+* Clicking the clock toggles the Dashboard. It is a separate normal X11 viewport positioned above the bar on the selected monitor, so the dock input shape remains based only on bar islands.
 
 ### Settings Panel (`src/ui/settings.rs`)
 
 Standalone lightweight floating window with 4 tabs:
 
 1. **Appearance:** Dark Glass, Light Glass, and Custom presets, hex inputs and color pickers for `bg_color`, `text_color`, and `accent_color`, plus live sliders for `bg_alpha`, `border_width`, `border_alpha`, `corner_radius`, `bar_height`, `bottom_margin`, and `island_gap`.
-2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`), the CPU sparkline and RAM ring, plus slot selectors (`left`, `center`, `right`).
+2. **Layout:** Checkboxes to toggle modules (`launcher`, `clock`, `system_stats`, `media`, `battery`, `khoai_fish`), the CPU sparkline and RAM ring, plus slot selectors for pill modules (`left`, `center`, `right`). Media title length and `khoai-fish` command are editable here.
 3. **Behavior:** Mode selector (`always`, `autohide`, `smart`), `hide_delay_ms`, `trigger_height_px`, monitor selector.
 4. **System & Presets:** GTK sync on Save, Apply GTK Theme Now, Remove GTK Theme, Save, Revert, and Reset Defaults. Reset Defaults previews until saved.
 
 The panel runs in a separate native viewport. Its input does not change the dock's X11 Shape mask. GTK rules are placed between `/* BEGIN KHOAI-BAR THEME */` and `/* END KHOAI-BAR THEME */` in GTK3 and GTK4 `gtk.css`; applying replaces only that block, removing strips it, and the first write creates `gtk.css.bak` when an unmarked file already exists.
+
+### Dashboard (`src/ui/dashboard.rs`)
+
+The Dashboard is a lightweight floating viewport styled from the active appearance colors with rounded corners and a one-pixel border. Now Playing shows title, artist, and painted previous, play/pause, and next controls, or an idle message. The Focus Timer offers 5, 15, and 25 minute presets with Start/Pause and Reset. The mini calendar shows the current month and highlights today. Clicking the clock again or pressing Escape closes it.
 
 ## 8. Non-Functional Requirements
 

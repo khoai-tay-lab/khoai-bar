@@ -3,6 +3,9 @@ left to right direction
 title khoai-bar Use Cases
 actor User
 actor "X11 Window Manager" as WM
+actor "MPRIS players" as Players
+actor "UPower service" as UPower
+actor "Khoai Fish process" as Fish
 rectangle "khoai-bar" {
   usecase "Start floating bar" as Start
   usecase "Reload configuration" as Reload
@@ -11,6 +14,12 @@ rectangle "khoai-bar" {
   usecase "Manage settings with live preview" as Settings
   usecase "Launch Ubuntu Settings" as Ubuntu
   usecase "Apply or remove GTK theme" as Gtk
+  usecase "Show and control media" as Media
+  usecase "Show battery status" as Battery
+  usecase "Toggle Khoai Fish" as ToggleFish
+  usecase "Open Dashboard" as Dashboard
+  usecase "Use focus timer" as Timer
+  usecase "View mini calendar" as Calendar
 }
 User --> Start
 User --> Reload
@@ -19,10 +28,22 @@ User --> Visibility
 User --> Settings
 User --> Ubuntu
 User --> Gtk
+User --> Media
+User --> ToggleFish
+User --> Dashboard
+User --> Timer
+User --> Calendar
 WM --> Start
 WM --> Visibility
+Players --> Media
+UPower --> Battery
+Fish --> ToggleFish
 Start ..> Display : <<include>>
 Start ..> Visibility : <<include>>
+Display ..> Battery : <<include>>
 Settings ..> Display : <<include>>
 Gtk ..> Settings : <<extend>>
+Dashboard ..> Media : <<include>>
+Dashboard ..> Timer : <<include>>
+Dashboard ..> Calendar : <<include>>
 @enduml

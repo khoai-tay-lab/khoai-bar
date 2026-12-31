@@ -1,0 +1,17 @@
+@startuml
+title Open Dashboard
+start
+:Left-click the clock island;
+if (Dashboard already open?) then (yes)
+  :Close Dashboard viewport;
+else (no)
+  :Position separate floating viewport above target monitor bar;
+  :Paint themed rounded panel with one-pixel border;
+  :Show Now Playing, Focus Timer, and current-month calendar;
+  if (Escape pressed or viewport close requested?) then (yes)
+    :Close Dashboard viewport;
+  endif
+endif
+:Leave dock X11 input shape unchanged;
+stop
+@enduml

@@ -1,0 +1,14 @@
+@startuml
+title Show Battery Status
+start
+:Poll UPower display device on system D-Bus every five seconds;
+if (Present battery found?) then (yes)
+  :Read percentage and charging state;
+  if (Battery and system stats enabled?) then (yes)
+    :Paint percentage and battery indicator in system stats island;
+  endif
+else (no)
+  :Hide battery readout;
+endif
+stop
+@enduml

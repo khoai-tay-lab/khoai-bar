@@ -1,7 +1,9 @@
 use crate::collectors::system::Snapshot;
+use crate::collectors::{fish, media, power};
 use crate::config::{Appearance, Config, ConfigStore};
 use crate::platform::x11::{Monitor, PointerZones, X11Platform};
 use crate::theme::gtk;
+use crate::ui::dashboard::{self, DashboardState, Icon};
 use crate::ui::settings::{self, Action, PanelState};
 use chrono::Local;
 use eframe::egui::{
@@ -26,6 +28,15 @@ pub struct BarApp {
     stats_receiver: mpsc::Receiver<Snapshot>,
     refresh_interval: Arc<AtomicU64>,
     snapshot: Snapshot,
+    media_receiver: mpsc::Receiver<Option<media::Snapshot>>,
+    media_commands: mpsc::Sender<media::Command>,
+    media_snapshot: Option<media::Snapshot>,
+    battery_receiver: mpsc::Receiver<Option<power::Snapshot>>,
+    battery_snapshot: Option<power::Snapshot>,
+    fish_receiver: mpsc::Receiver<bool>,
+    fish_request: mpsc::Sender<fish::Request>,
+    fish_running: bool,
+    dashboard: Arc<Mutex<DashboardState>>,
     attached: bool,
     last_config_poll: Instant,
     last_window_poll: Instant,
@@ -48,6 +59,10 @@ impl BarApp {
         refresh_interval: Arc<AtomicU64>,
     ) -> Self {
         let now = Instant::now();
+        let (media_receiver, media_commands) = media::spawn();
+        let battery_receiver = power::spawn();
+        let (fish_receiver, fish_request) =
+            fish::spawn(config.current.modules.khoai_fish.command.clone());
         Self {
             panel: Arc::new(Mutex::new(PanelState::new(config.current.clone()))),
             panel_revision: 0,
@@ -56,6 +71,15 @@ impl BarApp {
             stats_receiver,
             refresh_interval,
             snapshot: Snapshot::default(),
+            media_receiver,
+            dashboard: Arc::new(Mutex::new(DashboardState::new(media_commands.clone()))),
+            media_commands,
+            media_snapshot: None,
+            battery_receiver,
+            battery_snapshot: None,
+            fish_receiver,
+            fish_request,
+            fish_running: false,
             attached: false,
             last_config_poll: now,
             last_window_poll: now,
@@ -72,6 +96,19 @@ impl BarApp {
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(snapshot) = self.stats_receiver.try_recv() {
             self.snapshot = snapshot;
+        }
+        while let Ok(snapshot) = self.media_receiver.try_recv() {
+            self.media_snapshot = snapshot.clone();
+            self.dashboard
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .media = snapshot;
+        }
+        while let Ok(snapshot) = self.battery_receiver.try_recv() {
+            self.battery_snapshot = snapshot;
+        }
+        while let Ok(running) = self.fish_receiver.try_recv() {
+            self.fish_running = running;
         }
         if self.last_config_poll.elapsed() >= Duration::from_millis(500) {
             self.last_config_poll = Instant::now();
@@ -96,6 +133,9 @@ impl BarApp {
 
     fn apply_runtime_config(&mut self, ctx: &egui::Context) {
         let config = &self.config.current;
+        let _ = self.fish_request.send(fish::Request::SetCommand(
+            config.modules.khoai_fish.command.clone(),
+        ));
         self.refresh_interval.store(
             config.modules.system_stats.refresh_interval_ms,
             Ordering::Relaxed,
@@ -210,10 +250,29 @@ impl BarApp {
                         self.snapshot.ram_total_bytes as f64 / gb
                     ));
                 }
-                (!parts.is_empty()).then(|| parts.join("  "))
+                (self.battery_data().is_some() || !parts.is_empty()).then(|| parts.join("  "))
             }
+            "media" if modules.media.enabled => self.media_snapshot.as_ref().map(|track| {
+                let title = if track.title.is_empty() {
+                    "Untitled track"
+                } else {
+                    &track.title
+                };
+                truncate_title(title, modules.media.max_title_len)
+            }),
+            "khoai_fish" if modules.khoai_fish.enabled => Some("Fish".into()),
             _ => None,
         }
+    }
+
+    fn battery_data(&self) -> Option<power::Snapshot> {
+        self.config
+            .current
+            .modules
+            .battery
+            .enabled
+            .then_some(self.battery_snapshot)
+            .flatten()
     }
 
     fn stats_parts(&self) -> (Option<String>, Option<String>) {
@@ -257,6 +316,12 @@ impl BarApp {
                 content += 14.0 + 6.0;
             }
             content += width(&ram);
+        }
+        if let Some(battery) = self.battery_data() {
+            if content > 0.0 {
+                content += 12.0;
+            }
+            content += 23.0 + width(&format!("{:.0}%", battery.percentage));
         }
         content + 32.0
     }
@@ -337,10 +402,50 @@ impl BarApp {
             painter.text(
                 Pos2::new(x, center_y),
                 egui::Align2::LEFT_CENTER,
-                label,
+                label.clone(),
+                font.clone(),
+                text_color,
+            );
+            x += painter
+                .layout_no_wrap(label, font.clone(), text_color)
+                .size()
+                .x;
+        }
+        if let Some(battery) = self.battery_data() {
+            if x > rect.left() + 16.0 {
+                x += 12.0;
+            }
+            let outline = Rect::from_min_size(Pos2::new(x, center_y - 6.0), Vec2::new(16.0, 12.0));
+            painter.rect_stroke(
+                outline,
+                2.0,
+                Stroke::new(1.2_f32, text_color),
+                StrokeKind::Inside,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(x + 16.0, center_y - 2.0), Vec2::new(2.0, 4.0)),
+                0.5,
+                text_color,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(x + 2.0, center_y - 4.0),
+                    Vec2::new(12.0 * (battery.percentage as f32 / 100.0), 8.0),
+                ),
+                1.0,
+                accent,
+            );
+            x += 23.0;
+            painter.text(
+                Pos2::new(x, center_y),
+                egui::Align2::LEFT_CENTER,
+                format!("{:.0}%", battery.percentage),
                 font,
                 text_color,
             );
+            if battery.charging {
+                painter.circle_filled(Pos2::new(x - 18.0, center_y), 1.5, text_color);
+            }
         }
     }
 
@@ -361,19 +466,37 @@ impl BarApp {
                             .layout_no_wrap(text.clone(), font.clone(), color)
                             .size()
                             .x;
-                        let item_width = if name == "system_stats" {
-                            self.stats_width(ui)
-                        } else {
-                            text_width + 32.0
+                        let item_width = match name.as_str() {
+                            "system_stats" => self.stats_width(ui),
+                            "media" => text_width + 66.0,
+                            "khoai_fish" => text_width + 46.0,
+                            _ => text_width + 32.0,
                         };
                         (name.clone(), text, item_width)
                     })
                 })
                 .collect()
         };
-        let left = make_group(&config.layout.left);
+        let mut left_names = config.layout.left.clone();
+        let mut right_names = config.layout.right.clone();
+        let placed = |name: &str| {
+            [
+                &config.layout.left,
+                &config.layout.center,
+                &config.layout.right,
+            ]
+            .iter()
+            .any(|group| group.iter().any(|item| item == name))
+        };
+        if !placed("media") {
+            left_names.push("media".into());
+        }
+        if !placed("khoai_fish") {
+            right_names.push("khoai_fish".into());
+        }
+        let left = make_group(&left_names);
         let center = make_group(&config.layout.center);
-        let mut right = make_group(&config.layout.right);
+        let mut right = make_group(&right_names);
         right.push((
             "settings".into(),
             String::new(),
@@ -562,6 +685,58 @@ impl eframe::App for BarApp {
                     );
                     if island.id == "system_stats" {
                         self.paint_stats(ui, island.rect, text, accent);
+                    } else if island.id == "media" {
+                        ui.painter().text(
+                            Pos2::new(island.rect.left() + 16.0, island.rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            &island.text,
+                            FontId::proportional(14.0),
+                            text,
+                        );
+                        let button = Rect::from_center_size(
+                            Pos2::new(island.rect.right() - 21.0, island.rect.center().y),
+                            Vec2::splat(28.0),
+                        );
+                        let button_hovered =
+                            response.hover_pos().is_some_and(|pos| button.contains(pos));
+                        if button_hovered {
+                            ui.painter()
+                                .rect_filled(button, 8.0, with_alpha(accent, 0.15));
+                        }
+                        let icon = if self
+                            .media_snapshot
+                            .as_ref()
+                            .is_some_and(|track| track.status == media::PlaybackStatus::Playing)
+                        {
+                            Icon::Pause
+                        } else {
+                            Icon::Play
+                        };
+                        dashboard::paint_icon(ui.painter(), button, icon, text);
+                        if response.clicked()
+                            && response
+                                .interact_pointer_pos()
+                                .is_some_and(|pos| button.contains(pos))
+                        {
+                            media::play_pause(&self.media_commands);
+                        }
+                    } else if island.id == "khoai_fish" {
+                        ui.painter().circle_filled(
+                            Pos2::new(island.rect.left() + 17.0, island.rect.center().y),
+                            4.0,
+                            if self.fish_running {
+                                accent
+                            } else {
+                                text.gamma_multiply(0.35)
+                            },
+                        );
+                        ui.painter().text(
+                            Pos2::new(island.rect.left() + 28.0, island.rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            &island.text,
+                            FontId::proportional(14.0),
+                            text,
+                        );
                     } else if island.id == "settings" {
                         paint_gear(
                             ui.painter(),
@@ -584,6 +759,14 @@ impl eframe::App for BarApp {
                         if let Err(error) = Command::new("gnome-control-center").spawn() {
                             eprintln!("khoai-bar: could not open Ubuntu Settings: {error}");
                         }
+                    } else if island.id == "clock" && response.clicked() {
+                        let mut dashboard =
+                            self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
+                        dashboard.open = !dashboard.open;
+                    } else if island.id == "khoai_fish" && response.clicked() {
+                        let _ = self.fish_request.send(fish::Request::Toggle(
+                            self.config.current.modules.khoai_fish.command.clone(),
+                        ));
                     }
                 }
                 self.update_input_shape(ctx, &islands, y);
@@ -604,12 +787,46 @@ impl eframe::App for BarApp {
                 move |ctx, class| settings::show(ctx, &panel, class),
             );
         }
+        let dashboard = Arc::clone(&self.dashboard);
+        if dashboard.lock().unwrap_or_else(|p| p.into_inner()).open {
+            let appearance = self.config.current.appearance.clone();
+            let monitor = self.platform.monitor;
+            let x = monitor.x as f32 / scale
+                + (monitor.width as f32 / scale - dashboard::WIDTH).max(0.0) / 2.0;
+            let y = (monitor.y as f32 + monitor.height as f32) / scale
+                - window_height(&self.config.current)
+                - dashboard::HEIGHT
+                - 12.0;
+            let y = y.max(monitor.y as f32 / scale + 8.0);
+            ctx.show_viewport_deferred(
+                ViewportId::from_hash_of("khoai-bar-dashboard"),
+                egui::ViewportBuilder::default()
+                    .with_title("khoai-bar Dashboard")
+                    .with_inner_size([dashboard::WIDTH, dashboard::HEIGHT])
+                    .with_position([x, y])
+                    .with_window_type(egui::X11WindowType::Normal)
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_taskbar(false)
+                    .with_always_on_top(),
+                move |ctx, class| dashboard::show(ctx, &dashboard, class, &appearance),
+            );
+        }
         ctx.request_repaint_after(if should_hide || self.hidden != target {
             Duration::from_millis(16)
         } else {
             Duration::from_millis(250)
         });
     }
+}
+
+fn truncate_title(title: &str, max_len: usize) -> String {
+    let mut chars = title.chars();
+    let mut short: String = chars.by_ref().take(max_len).collect();
+    if chars.next().is_some() {
+        short.push('…');
+    }
+    short
 }
 
 fn paint_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
