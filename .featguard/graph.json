@@ -23,7 +23,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, starts the X11 dock, configuration, telemetry worker, theme module, and eframe application, initializes Vietnamese-capable fonts, and documents a centered App Dock with vertically aligned content, separate CPU/RAM telemetry, compact desktop status, manual visibility, media, battery, Dashboard, and optional Fish behavior.",
+      "description": "Defines Rust dependencies and version, including XInput support; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place Dashboard morph, centered App Dock, date and time, manual visibility, and existing system modules.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -90,7 +90,7 @@
     "dashboard": {
       "id": "dashboard",
       "name": "Dashboard popup",
-      "description": "Shows a separate themed viewport with MPRIS playback controls, a focus countdown timer, and a current-month calendar.",
+      "description": "Renders a bounded-width Dashboard card inside the main bar viewport, replacing the clock's collapsed content while expanded, with truncated MPRIS text, a focus timer, and a full-month calendar that scrolls when monitor height is limited.",
       "files": [
         "src/ui/dashboard.rs"
       ],
@@ -99,9 +99,11 @@
         "media-playback"
       ],
       "invariants": [
-        "The dashboard is a separate viewport and does not alter the dock input shape.",
-        "Escape and a second clock click close the dashboard.",
-        "Timer presets, pause, and reset keep countdown state consistent."
+        "Escape, a second clock click, and left or right clicks outside the card and anchor pill close the dashboard.",
+        "Timer presets, pause, and reset keep countdown state consistent.",
+        "The card has a bounded width, truncates long media text, and provides access to every calendar row without horizontal runaway or vertical clipping.",
+        "Dashboard content stays inside the expanded card in the main bar viewport.",
+        "The collapsed clock content is absent while the Dashboard card is expanded and returns only after the card has collapsed."
       ]
     },
     "desktop-status": {
@@ -153,7 +155,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders a monitor-centered App Dock with alpha-masked rounded icons, distinct running and focused backgrounds, left media and CPU/RAM telemetry, and right battery and desktop status, clock, and manual Hide/Pin islands; centers pills in the reserved vertical band, loads Vietnamese-capable system fonts, and retains optional modules, Dashboard, and visibility animation.",
+      "description": "Renders a bottom-anchored App Dock and fixed-height island row with media and telemetry on the left and status, clock, and circular manual control on the right; the clock morphs upward into an in-place Dashboard card that expands toward the left while neighboring islands move away.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -180,10 +182,10 @@
         "The manual Hide/Pin control remains the far-right island and remains in the X11 input shape while visible or sliding.",
         "The optional gear island has equal width and height, uses half its height as the corner radius, and left-clicking it spawns Ubuntu Settings.",
         "Right-clicking any island does not open the Settings Panel.",
-        "The clock toggles the separate Dashboard viewport without changing the dock input shape.",
-        "The App Dock island remains centered at half the selected monitor width independently of side group widths and stays in the input shape.",
+        "The clock morphs into a Dashboard card within the bar viewport, and the Shape input mask covers the card while transparent empty space remains click-through.",
+        "The App Dock is centered at half the selected monitor width when collapsed and returns there after a card closes; it remains in the input shape during expansion.",
         "The App Dock grid button opens GNOME Applications; clicking an app focuses a running window or launches a closed app.",
-        "Dock icons and the grid button are vertically centered, with balanced outer padding, transparent rounded icon corners, and no marks below running apps.",
+        "Dock icons and the grid button are vertically centered, with balanced outer padding and transparent rounded icon corners; running indicators are painted near the pill bottom without changing icon positions or layout space.",
         "Unfocused running apps have a subtle translucent background and the focused running app has a stronger background.",
         "Media controls, status icons and text, clock, and Hide/Pin graphics align to each island midpoint.",
         "Pills are centered inside a vertical band with equal configured margins above and below.",
@@ -191,7 +193,17 @@
         "CPU percentage reserves the width of 100% to keep its sparkline fixed when the value changes.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
         "Hover feedback retains the configured translucent base fill and adds only a very low-alpha tint.",
-        "A readable installed system font with Vietnamese coverage precedes egui default fonts when available."
+        "A readable installed system font with Vietnamese coverage precedes egui default fonts when available.",
+        "The separator line is centered between the last pinned app box and first temporary running app box.",
+        "Only running apps have underlines; the focused app underline is wider and brighter than unfocused running app underlines.",
+        "The manual Hide/Pin island is square with width and height equal to bar height, a half-height corner radius, and centered graphics.",
+        "The clock displays a compact date beside the configured time format.",
+        "The card expands upward from its clock pill over about 180 milliseconds with its bottom edge aligned to the bar row.",
+        "Right-half cards keep their right edge fixed and push left neighbors outward; left-half cards keep their left edge fixed and push right neighbors outward, then restore positions on collapse.",
+        "Manual hide and global-pointer hysteresis continue to work with the expanded card.",
+        "Viewport growth never changes the collapsed island row height or its bottom baseline on the target monitor.",
+        "Only the clicked island grows upward; every other island remains at its normal bar height and vertical baseline.",
+        "The expanded island replaces its collapsed text and graphics with card content until the morph closes."
       ]
     },
     "media-playback": {
@@ -252,7 +264,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, manages root-relative dynamic struts with symmetric pill margins and input shapes, detects maximized or fullscreen windows, queries fixed monitor-space pointer zones, discovers or activates normal X11 application windows, and sends the GNOME Applications shortcut through XTest.",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, maintains root-relative collapsed-height struts and X11 Shape input rectangles for pills and expanded cards, observes global XInput button presses without grabbing them, checks fixed pointer zones, and tracks or activates normal X11 application windows.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -268,7 +280,9 @@
         "Smart visibility checks only windows intersecting the target monitor.",
         "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones.",
         "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows.",
-        "The Applications shortcut uses XTest key events and reports errors for fallback handling."
+        "The Applications shortcut uses XTest key events and reports errors for fallback handling.",
+        "Expanding a card changes viewport size and input shape but never increases the collapsed bar strut reservation.",
+        "Global left and right button observation does not grab or consume clicks destined for other windows."
       ]
     }
   }

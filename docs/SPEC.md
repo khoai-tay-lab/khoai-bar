@@ -23,7 +23,7 @@ Primary design goals:
 ### v0.2 (Media, System & Personal Ecosystem)
 - `zbus` background collectors poll MPRIS players on the session bus every second and the UPower display battery on the system bus every five seconds. Missing services and devices leave the corresponding UI empty.
 - A compact media pill shows a truncated title and painted play/pause control. The system stats island shows battery percentage and charge state when a battery is present.
-- Clicking the clock toggles a separate themed Dashboard viewport with MPRIS controls, a focus timer, and a current-month calendar. Escape closes it.
+- Clicking the clock morphs its island into an in-place Dashboard card with MPRIS controls, a focus timer, and a current-month calendar. Escape, a second clock click, or a click outside closes it.
 - An optional `khoai-fish` pill checks the exact process name and toggles it with SIGTERM or a detached spawn.
 
 ## 3. Tech Stack
@@ -63,7 +63,7 @@ khoai-bar/
         ├── mod.rs
         ├── bar.rs              # Main islands rendering, hover feedback, hide/show slide animation
         ├── settings.rs         # Floating Settings Panel (tabs, live preview, save/reset)
-        └── dashboard.rs        # Floating media, timer, and calendar popup
+        └── dashboard.rs        # In-place media, timer, and calendar card
 
 ```
 
@@ -180,7 +180,7 @@ enabled = false
 
 * Full-width transparent container aligned to the bottom edge of the target monitor. Islands sit at `bottom_margin` from both the top and bottom edges of the reserved band.
 * The App Dock is centered at half the monitor width. Other center-slot modules sit to its left. Left and right groups use the same `edge_margin`, with the manual Hide/Pin control last on the right.
-* Dock icons, the grid button, media controls, status graphics and text, the clock, and the Hide/Pin icon are aligned to each island midpoint.
+* Dock icons, the grid button, media controls, status graphics and text, the clock, and the Hide/Pin icon are aligned to each island midpoint. The clock shows a compact weekday and date beside the configured time format.
 * Each island uses:
 * Equal-height filled pills (`bg_color` with `bg_alpha`, `corner_radius` capped at half the bar height).
 * Subtle outer stroke (`border_width`, white/tint with `border_alpha`).
@@ -188,14 +188,14 @@ enabled = false
 
 
 * Right-clicking an island has no Settings action. The optional circular gear button launches `gnome-control-center` when `modules.settings_button.enabled` is true.
-* In manual mode, a Hide/Pin button is the far-right island. It participates in the Shape input mask and shows `Hide taskbar` or `Pin taskbar` on hover.
+* In manual mode, a circular Hide/Pin button is the far-right island. Its width and height equal `bar_height`, its corner radius is half that height, and its painted icon is centered. It participates in the Shape input mask and shows `Hide taskbar` or `Pin taskbar` on hover.
 * The separate telemetry island paints CPU percentage and optional sparkline, plus RAM percentage and optional ring. It defaults to the left beside media. The CPU label reserves enough width for `100%` so the sparkline stays fixed as the value changes.
 * The right system status island paints the battery icon and percentage when present, Wi-Fi signal, Bluetooth state, and speaker with volume percentage. Wi-Fi hover shows SSID; Bluetooth click toggles power; volume click mutes and scroll adjusts it. Status commands run on a worker thread.
 * Enabled media and `khoai-fish` pills appear when applicable. Media defaults to the left region; `khoai-fish` is disabled by default. Their region can be changed in Layout. The media pill appears only when an MPRIS player is present.
-* The App Dock combines pins with normal X11 windows, prefers high-resolution PNG icons and scalable SVG fallback, and scales them into larger, vertically centered square boxes with balanced padding and linear filtering. Icon pixels outside rounded corners are alpha masked. A separator divides pinned and temporary running apps; open unfocused apps have a subtle translucent background and the focused app has a stronger one, without marks under running icons. Clicking an app focuses or launches it. Its 2x2 grid button sends the GNOME Applications shortcut through XTest, with command fallbacks. Its island participates in the Shape input mask.
+* The App Dock combines pins with normal X11 windows, prefers high-resolution PNG icons and scalable SVG fallback, and scales them into larger, vertically centered square boxes with balanced padding and linear filtering. Icon pixels outside rounded corners are alpha masked. A separator sits at the exact midpoint between the last pinned app box and the first temporary running app box. Open unfocused apps have a subtle translucent background and a short muted underline; the focused running app has a stronger background and a wider brighter underline. Underlines are painted near the pill bottom without moving icon centers or adding layout space. Clicking an app focuses or launches it. Its 2x2 grid button sends the GNOME Applications shortcut through XTest, with command fallbacks. Its island participates in the Shape input mask.
 * The UI loads an installed system TTF with Vietnamese glyph coverage before painting text.
 * Battery appears inside system stats when the battery and system stats modules are enabled and UPower reports a present primary battery.
-* Clicking the clock toggles the Dashboard. It is a separate normal X11 viewport positioned above the bar on the selected monitor, so the dock input shape remains based only on bar islands.
+* Clicking the clock morphs its pill into a Dashboard card in the bar viewport. Every collapsed row island keeps its configured `bar_height` and stays at `viewport_height - bottom_margin - bar_height` while the viewport grows upward. The expanded clock card keeps its right edge anchored and grows left and upward; a future left-half card keeps its left edge anchored and grows right. Only islands in the expansion direction slide outward, returning when it closes. The clock's collapsed date and time disappear during expansion, replaced by Dashboard content and a Close footer. Card width stays within 300 to 360 points when monitor space permits, and long media text truncates with an ellipsis. The morph takes about 180 ms. The X11 Shape input mask includes only the pills, card, and existing trigger strip; empty space remains click-through. The bottom strut still reserves only the collapsed bar height. Global X11 button observation closes the card on left or right clicks outside the card and clock pill without consuming the external click.
 
 ### Settings Panel (`src/ui/settings.rs`)
 
@@ -210,7 +210,7 @@ The panel code remains available for a future entry point; no island opens it by
 
 ### Dashboard (`src/ui/dashboard.rs`)
 
-The Dashboard is a lightweight floating viewport styled from the active appearance colors with rounded corners and a one-pixel border. Now Playing shows title, artist, and painted previous, play/pause, and next controls, or an idle message. The Focus Timer offers 5, 15, and 25 minute presets with Start/Pause and Reset. The mini calendar shows the current month and highlights today. Clicking the clock again or pressing Escape closes it.
+The Dashboard is a rounded card drawn inside the main bar viewport with the active appearance colors and a one-pixel border. Its width stays within 300 to 360 points when the monitor permits, and its height expands to fit the full calendar; content scrolls on monitors too short for the full card. The collapsed clock text is hidden while expanded. Now Playing shows a truncated title and artist plus painted previous, play/pause, and next controls, or an idle message. The Focus Timer offers 5, 15, and 25 minute presets with Start/Pause and Reset. The mini calendar shows the current month and highlights today. Clicking the Close footer, pressing Escape, or clicking outside closes it.
 
 ## 8. Non-Functional Requirements
 

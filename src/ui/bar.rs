@@ -38,7 +38,6 @@ const RAM_RING_ADVANCE: f32 = 22.0;
 const BATTERY_ADVANCE: f32 = 25.0;
 const DOCK_INSET: f32 = 10.0;
 const DOCK_ICON_GAP: f32 = 8.0;
-const MANUAL_BUTTON_WIDTH: f32 = 42.0;
 const STATUS_SPACING: f32 = 7.0;
 const STATUS_ICON_WIDTH: f32 = 19.0;
 const GRID_WIDTH: f32 = 40.0;
@@ -78,10 +77,17 @@ pub struct BarApp {
     left_keep_open_at: Option<Instant>,
     last_pointer_zones: PointerZones,
     pointer_query_failed: bool,
+    button_query_failed: bool,
     occluded: bool,
     manual_hidden: bool,
     manual_hide_pending: bool,
     hidden: f32,
+    card_progress: f32,
+    card_from: f32,
+    card_target_open: bool,
+    card_started: Instant,
+    card_wait_started: Instant,
+    last_viewport_extra: f32,
     last_frame: Instant,
     last_scale: f32,
     panel: Arc<Mutex<PanelState>>,
@@ -132,10 +138,17 @@ impl BarApp {
             left_keep_open_at: None,
             last_pointer_zones: PointerZones::default(),
             pointer_query_failed: false,
+            button_query_failed: false,
             occluded: false,
             manual_hidden: false,
             manual_hide_pending: false,
             hidden: 0.0,
+            card_progress: 0.0,
+            card_from: 0.0,
+            card_target_open: false,
+            card_started: now,
+            card_wait_started: now,
+            last_viewport_extra: f32::NAN,
             last_frame: now,
             last_scale: 0.0,
         }
@@ -207,7 +220,7 @@ impl BarApp {
         );
         match self.platform.select_monitor(&config.behavior.monitor) {
             Ok(_) => {
-                position_window(ctx, self.platform.monitor, config);
+                self.last_viewport_extra = f32::NAN;
                 if let Err(error) =
                     self.platform
                         .update_strut(config, ctx.pixels_per_point(), self.manual_hidden)
@@ -303,7 +316,12 @@ impl BarApp {
         match module {
             "launcher" if modules.launcher.enabled => Some(modules.launcher.label.clone()),
             "clock" if modules.clock.enabled => {
-                Some(Local::now().format(&modules.clock.format).to_string())
+                let now = Local::now();
+                Some(format!(
+                    "{}  {}",
+                    now.format("%a %d %b"),
+                    now.format(&modules.clock.format)
+                ))
             }
             "system_stats" if modules.system_stats.enabled => Some(String::new()),
             "telemetry"
@@ -678,7 +696,11 @@ impl BarApp {
             ));
         }
         if config.behavior.hide_mode == "manual" {
-            right.push(("manual_toggle".into(), String::new(), MANUAL_BUTTON_WIDTH));
+            right.push((
+                "manual_toggle".into(),
+                String::new(),
+                config.appearance.bar_height,
+            ));
         }
         let group_width = |group: &[(String, String, f32)]| -> f32 {
             group.iter().map(|(_, _, width)| *width).sum::<f32>()
@@ -739,19 +761,28 @@ impl BarApp {
         )
     }
 
-    fn update_input_shape(&mut self, ctx: &egui::Context, islands: &[Island], slide_y: f32) {
+    fn update_input_shape(
+        &mut self,
+        ctx: &egui::Context,
+        islands: &[Island],
+        card: Option<Rect>,
+        slide_y: f32,
+        viewport_height: f32,
+    ) {
         let scale = ctx.pixels_per_point();
-        let height = window_height(&self.config.current);
+        let height = viewport_height;
         let width = self.platform.monitor.width as f32 / scale;
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
         let mut rects: Vec<Rectangle> = if self.hidden >= 1.0 {
             Vec::new()
         } else {
             islands
                 .iter()
-                .filter_map(|island| {
-                    let stationary = island.rect.translate(Vec2::new(0.0, -slide_y));
-                    let clipped = stationary
-                        .intersect(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height)));
+                .map(|island| island.rect)
+                .chain(card)
+                .filter_map(|rect| {
+                    let stationary = rect.translate(Vec2::new(0.0, -slide_y));
+                    let clipped = stationary.intersect(viewport);
                     if clipped.width() <= 0.0 || clipped.height() <= 0.0 {
                         return None;
                     }
@@ -801,7 +832,7 @@ impl BarApp {
         }
         paint_app_grid(ui.painter(), grid, if grid_hover { accent } else { text });
         if separator > 0.0 {
-            let x = dock_icon_left(rect, pinned, size, pinned, separator) - separator / 2.0;
+            let x = dock_separator_x(rect, pinned, size, separator);
             ui.painter().line_segment(
                 [
                     Pos2::new(x, rect.center().y - 13.0),
@@ -817,6 +848,7 @@ impl BarApp {
             );
             let hovered = hover == Some(index);
             let running = !app.windows.is_empty();
+            let slot_rect = Rect::from_center_size(center, Vec2::splat(size));
             let icon_rect = Rect::from_center_size(center, Vec2::splat(size - 2.0));
             let highlight = Rect::from_center_size(center, Vec2::splat(size + 2.0));
             if running {
@@ -865,6 +897,19 @@ impl BarApp {
                     text,
                 );
             }
+            if running {
+                let (width, height, alpha) = if app.active {
+                    (16.0, 2.5, 0.85)
+                } else {
+                    (8.0, 2.0, 0.38)
+                };
+                let underline = Rect::from_center_size(
+                    Pos2::new(slot_rect.center().x, rect.bottom() - 4.0),
+                    Vec2::new(width, height),
+                );
+                ui.painter()
+                    .rect_filled(underline, height / 2.0, with_alpha(accent, alpha));
+            }
         }
     }
 
@@ -894,7 +939,7 @@ impl eframe::App for BarApp {
         let scale = ctx.pixels_per_point();
         if (scale - self.last_scale).abs() > f32::EPSILON {
             self.last_scale = scale;
-            position_window(ctx, self.platform.monitor, &self.config.current);
+            self.last_viewport_extra = f32::NAN;
             if let Err(error) =
                 self.platform
                     .update_strut(&self.config.current, scale, self.manual_hidden)
@@ -905,14 +950,82 @@ impl eframe::App for BarApp {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
+        let raw_presses = match self.platform.poll_button_presses() {
+            Ok(presses) => {
+                self.button_query_failed = false;
+                presses
+            }
+            Err(error) => {
+                if !self.button_query_failed {
+                    eprintln!("khoai-bar: button query failed: {error}");
+                    self.button_query_failed = true;
+                }
+                Vec::new()
+            }
+        };
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        let card_open = {
+            let mut dashboard = self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
+            if escape {
+                dashboard.open = false;
+            }
+            dashboard.open
+        };
+        if card_open != self.card_target_open {
+            self.card_from = self.card_progress;
+            self.card_started = now;
+            if card_open {
+                self.card_wait_started = now;
+            }
+            self.card_target_open = card_open;
+        }
+        let phase = (now.duration_since(self.card_started).as_secs_f32() / 0.18).min(1.0);
+        let eased_card = 1.0 - (1.0 - phase).powi(3);
+        self.card_progress = self.card_from
+            + (if self.card_target_open { 1.0 } else { 0.0 } - self.card_from) * eased_card;
         let config = &self.config.current;
         let height = window_height(config);
+        let monitor_height = self.platform.monitor.height as f32 / scale;
+        let content_height = self
+            .dashboard
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .content_height;
+        let card_height = content_height
+            .max(dashboard::HEIGHT)
+            .max(config.appearance.bar_height)
+            .min(
+                (monitor_height - 2.0 * config.appearance.bottom_margin - 8.0)
+                    .max(config.appearance.bar_height),
+            );
+        let viewport_extra = if card_open || self.card_progress > 0.0 {
+            card_height - config.appearance.bar_height
+        } else {
+            0.0
+        };
+        if (viewport_extra - self.last_viewport_extra).abs() > 0.1
+            || (phase >= 1.0 && viewport_extra != self.last_viewport_extra)
+        {
+            position_window(ctx, self.platform.monitor, config, viewport_extra);
+            self.last_viewport_extra = viewport_extra;
+        }
+        let viewport_height = ctx.screen_rect().height();
+        if card_open
+            && viewport_height + 2.0 < height + viewport_extra
+            && now.duration_since(self.card_wait_started) < Duration::from_millis(120)
+        {
+            self.card_progress = 0.0;
+            self.card_from = 0.0;
+            self.card_started = now;
+        }
+        let card_extra = (card_height - config.appearance.bar_height) * self.card_progress;
         let should_hide = match config.behavior.hide_mode.as_str() {
             "always" => false,
             "autohide" => true,
             "manual" => self.manual_hidden,
             _ => self.occluded,
-        };
+        } && !card_open
+            && self.card_progress <= 0.0;
         if should_hide {
             match self.platform.pointer_zones(config, scale) {
                 Ok(zones) => {
@@ -950,12 +1063,49 @@ impl eframe::App for BarApp {
             self.manual_hide_pending = false;
         }
         let eased = self.hidden * self.hidden * (3.0 - 2.0 * self.hidden);
-        let y = config.appearance.bottom_margin + eased * height;
+        let y = row_top(
+            viewport_height,
+            config.appearance.bar_height,
+            config.appearance.bottom_margin,
+            eased * height,
+        );
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
-                let islands = self.islands(ui, y);
+                let mut islands = self.islands(ui, y);
+                let card = morph_islands(
+                    &mut islands,
+                    "clock",
+                    dashboard::card_width(self.platform.monitor.width as f32 / scale),
+                    card_extra,
+                    self.card_progress,
+                    self.platform.monitor.width as f32 / scale,
+                    self.config.current.appearance.edge_margin,
+                    self.config.current.appearance.island_gap,
+                );
+                if let (Some(card), Some(clock)) =
+                    (card, islands.iter().find(|island| island.id == "clock"))
+                {
+                    let mut dashboard = self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
+                    if dashboard.open {
+                        let root_left = self.platform.monitor.x as f32 / scale;
+                        let root_top = (self.platform.monitor.y as f32
+                            + self.platform.monitor.height as f32)
+                            / scale
+                            - viewport_height;
+                        if raw_presses.iter().any(|(x, y)| {
+                            let point = Pos2::new(
+                                *x as f32 / scale - root_left,
+                                *y as f32 / scale - root_top,
+                            );
+                            outside_card(point, card, clock.rect)
+                        }) {
+                            dashboard.open = false;
+                            ctx.request_repaint();
+                        }
+                    }
+                }
                 let appearance = self.config.current.appearance.clone();
                 let bg = parse_color(&appearance.bg_color, Color32::from_rgb(20, 20, 29));
                 let text = parse_color(&appearance.text_color, Color32::from_rgb(205, 214, 244));
@@ -1046,20 +1196,26 @@ impl eframe::App for BarApp {
                         && response
                             .hover_pos()
                             .is_some_and(|pos| dock_grid_rect(island.rect).contains(pos));
-                    let radius = if island.id == "settings" {
-                        island.rect.height() / 2.0
-                    } else if island.id == "manual_toggle" {
-                        island.rect.width() / 2.0
+                    let paint_rect = if island.id == "clock" {
+                        card.unwrap_or(island.rect)
+                    } else {
+                        island.rect
+                    };
+                    let radius = if island.id == "settings" || island.id == "manual_toggle" {
+                        appearance.bar_height / 2.0
+                    } else if island.id == "clock" {
+                        let collapsed = appearance.corner_radius.min(island.rect.height() / 2.0);
+                        collapsed + (18.0 - collapsed) * self.card_progress
                     } else {
                         appearance.corner_radius.min(island.rect.height() / 2.0)
                     };
-                    ui.painter().rect_filled(island.rect, radius, fill);
+                    ui.painter().rect_filled(paint_rect, radius, fill);
                     if response.hovered() {
                         ui.painter()
-                            .rect_filled(island.rect, radius, with_alpha(accent, 0.025));
+                            .rect_filled(paint_rect, radius, with_alpha(accent, 0.025));
                     }
                     ui.painter().rect_stroke(
-                        island.rect,
+                        paint_rect,
                         radius,
                         if (island.id == "settings" || island.id == "manual_toggle")
                             && response.hovered()
@@ -1144,7 +1300,15 @@ impl eframe::App for BarApp {
                             self.manual_hidden,
                             if response.hovered() { accent } else { text },
                         );
-                    } else {
+                    } else if island.id == "clock" && self.card_progress >= 0.99 {
+                        ui.painter().text(
+                            island.rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Close",
+                            FontId::proportional(BODY_FONT_SIZE),
+                            text,
+                        );
+                    } else if island.id != "clock" || self.card_progress <= 0.0 {
                         ui.painter().text(
                             island.rect.center(),
                             egui::Align2::CENTER_CENTER,
@@ -1164,6 +1328,12 @@ impl eframe::App for BarApp {
                     } else if island.id == "manual_toggle" && response.clicked() {
                         self.manual_hidden = !self.manual_hidden;
                         self.manual_hide_pending = self.manual_hidden;
+                        if self.manual_hidden {
+                            self.dashboard
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .open = false;
+                        }
                         self.left_keep_open_at = None;
                         if let Err(error) = self.platform.update_strut(
                             &self.config.current,
@@ -1177,6 +1347,7 @@ impl eframe::App for BarApp {
                         let mut dashboard =
                             self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
                         dashboard.open = !dashboard.open;
+                        ctx.request_repaint();
                     } else if island.id == "khoai_fish" && response.clicked() {
                         let _ = self.fish_request.send(fish::Request::Toggle(
                             self.config.current.modules.khoai_fish.command.clone(),
@@ -1234,7 +1405,30 @@ impl eframe::App for BarApp {
                         }
                     }
                 }
-                self.update_input_shape(ctx, &islands, eased * height);
+                if self.card_progress >= 0.99
+                    && self
+                        .dashboard
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .open
+                {
+                    if let Some(card) = card {
+                        dashboard::show(
+                            ctx,
+                            &self.dashboard,
+                            &appearance,
+                            card,
+                            appearance.bar_height,
+                        );
+                    }
+                }
+                self.update_input_shape(
+                    ctx,
+                    &islands,
+                    card.filter(|_| self.card_progress > 0.0),
+                    eased * height,
+                    viewport_height,
+                );
             });
         let panel = Arc::clone(&self.panel);
         let open = panel.lock().unwrap_or_else(|p| p.into_inner()).open;
@@ -1252,36 +1446,18 @@ impl eframe::App for BarApp {
                 move |ctx, class| settings::show(ctx, &panel, class),
             );
         }
-        let dashboard = Arc::clone(&self.dashboard);
-        if dashboard.lock().unwrap_or_else(|p| p.into_inner()).open {
-            let appearance = self.config.current.appearance.clone();
-            let monitor = self.platform.monitor;
-            let x = monitor.x as f32 / scale
-                + (monitor.width as f32 / scale - dashboard::WIDTH).max(0.0) / 2.0;
-            let y = (monitor.y as f32 + monitor.height as f32) / scale
-                - window_height(&self.config.current)
-                - dashboard::HEIGHT
-                - 12.0;
-            let y = y.max(monitor.y as f32 / scale + 8.0);
-            ctx.show_viewport_deferred(
-                ViewportId::from_hash_of("khoai-bar-dashboard"),
-                egui::ViewportBuilder::default()
-                    .with_title("khoai-bar Dashboard")
-                    .with_inner_size([dashboard::WIDTH, dashboard::HEIGHT])
-                    .with_position([x, y])
-                    .with_window_type(egui::X11WindowType::Normal)
-                    .with_decorations(false)
-                    .with_transparent(true)
-                    .with_taskbar(false)
-                    .with_always_on_top(),
-                move |ctx, class| dashboard::show(ctx, &dashboard, class, &appearance),
-            );
-        }
-        ctx.request_repaint_after(if should_hide || self.hidden != target {
-            Duration::from_millis(16)
-        } else {
-            Duration::from_millis(250)
-        });
+        ctx.request_repaint_after(
+            if should_hide
+                || card_open
+                || self.hidden != target
+                || (self.card_progress - if self.card_target_open { 1.0 } else { 0.0 }).abs()
+                    > 0.001
+            {
+                Duration::from_millis(16)
+            } else {
+                Duration::from_millis(250)
+            },
+        );
     }
 }
 
@@ -1294,6 +1470,95 @@ fn dock_grid_rect(rect: Rect) -> Rect {
 
 fn centered_dock_left(screen_left: f32, screen_width: f32, dock_width: f32) -> f32 {
     screen_left + screen_width / 2.0 - dock_width / 2.0
+}
+
+fn morph_islands(
+    islands: &mut [Island],
+    expanded_id: &str,
+    card_width: f32,
+    extra_height: f32,
+    progress: f32,
+    screen_width: f32,
+    edge: f32,
+    gap: f32,
+) -> Option<Rect> {
+    let anchor_index = islands.iter().position(|island| island.id == expanded_id)?;
+    let anchor = islands[anchor_index].rect;
+    let mut order: Vec<usize> = (0..islands.len()).collect();
+    order.sort_by(|a, b| {
+        islands[*a]
+            .rect
+            .center()
+            .x
+            .total_cmp(&islands[*b].rect.center().x)
+    });
+    let anchor_order = order.iter().position(|index| *index == anchor_index)?;
+    let left_count = anchor_order;
+    let right_count = order.len() - anchor_order - 1;
+    let left_need = order[..anchor_order]
+        .iter()
+        .map(|index| islands[*index].rect.width())
+        .sum::<f32>()
+        + gap * left_count as f32;
+    let right_need = order[anchor_order + 1..]
+        .iter()
+        .map(|index| islands[*index].rect.width())
+        .sum::<f32>()
+        + gap * right_count as f32;
+    let card_width = card_width.min((screen_width - 2.0 * edge).max(1.0));
+    let min_width = dashboard::MIN_WIDTH.min(card_width);
+    let expands_left = anchor.center().x >= screen_width / 2.0;
+    let (target_left, target_width) = if expands_left {
+        let capacity = anchor.right() - edge - left_need;
+        let width = if capacity >= min_width {
+            card_width.min(capacity)
+        } else {
+            card_width
+        };
+        let left = (anchor.right() - width).clamp(edge, (screen_width - edge - width).max(edge));
+        (left, width)
+    } else {
+        let capacity = screen_width - edge - right_need - anchor.left();
+        let width = if capacity >= min_width {
+            card_width.min(capacity)
+        } else {
+            card_width
+        };
+        let left = anchor
+            .left()
+            .clamp(edge, (screen_width - edge - width).max(edge));
+        (left, width)
+    };
+    if expands_left {
+        let mut boundary = target_left - gap;
+        for index in order[..anchor_order].iter().rev() {
+            let original = islands[*index].rect;
+            let left = original.left().min(boundary - original.width());
+            islands[*index].rect =
+                original.translate(Vec2::new((left - original.left()) * progress, 0.0));
+            boundary = left - gap;
+        }
+    } else {
+        let mut boundary = target_left + target_width + gap;
+        for index in &order[anchor_order + 1..] {
+            let original = islands[*index].rect;
+            let left = original.left().max(boundary);
+            islands[*index].rect =
+                original.translate(Vec2::new((left - original.left()) * progress, 0.0));
+            boundary = left + original.width() + gap;
+        }
+    }
+    let left = anchor.left() + (target_left - anchor.left()) * progress;
+    let width = anchor.width() + (target_width - anchor.width()) * progress;
+    let height = anchor.height() + extra_height;
+    Some(Rect::from_min_size(
+        Pos2::new(left, anchor.bottom() - height),
+        Vec2::new(width, height),
+    ))
+}
+
+fn outside_card(point: Pos2, card: Rect, anchor: Rect) -> bool {
+    !card.contains(point) && !anchor.contains(point)
 }
 
 fn dock_width_for(icon_size: f32, count: usize, separator: f32) -> f32 {
@@ -1312,6 +1577,13 @@ fn dock_icon_left(rect: Rect, index: usize, icon_size: f32, pinned: usize, separ
         + DOCK_ICON_GAP
         + (icon_size + DOCK_ICON_GAP) * index as f32
         + if index >= pinned { separator } else { 0.0 }
+}
+
+fn dock_separator_x(rect: Rect, pinned: usize, icon_size: f32, separator: f32) -> f32 {
+    let last_pinned_right =
+        dock_icon_left(rect, pinned - 1, icon_size, pinned, separator) + icon_size;
+    let first_unpinned_left = dock_icon_left(rect, pinned, icon_size, pinned, separator);
+    (last_pinned_right + first_unpinned_left) / 2.0
 }
 
 fn dock_hover_index(
@@ -1696,15 +1968,20 @@ pub fn window_height(config: &Config) -> f32 {
     bar_height + 2.0 * bottom_margin
 }
 
-fn position_window(ctx: &egui::Context, monitor: Monitor, config: &Config) {
+fn row_top(viewport_height: f32, bar_height: f32, bottom_margin: f32, slide: f32) -> f32 {
+    viewport_height - bottom_margin - bar_height + slide
+}
+
+fn position_window(ctx: &egui::Context, monitor: Monitor, config: &Config, extra_height: f32) {
     let scale = ctx.pixels_per_point();
+    let height = window_height(config) + extra_height;
     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(
         monitor.x as f32 / scale,
-        (monitor.y as f32 + monitor.height as f32) / scale - window_height(config),
+        (monitor.y as f32 + monitor.height as f32) / scale - height,
     )));
     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
         monitor.width as f32 / scale,
-        window_height(config),
+        height,
     )));
 }
 
@@ -1732,6 +2009,14 @@ mod tests {
     }
 
     #[test]
+    fn row_keeps_its_height_and_bottom_margin_as_viewport_grows() {
+        for viewport_height in [76.0, 320.0, 620.0] {
+            let top = row_top(viewport_height, 56.0, 10.0, 0.0);
+            assert_eq!(top + 56.0, viewport_height - 10.0);
+        }
+    }
+
+    #[test]
     fn dock_stays_centered_with_balanced_outer_padding() {
         let screen_left = 17.0;
         let screen_width = 1366.0;
@@ -1753,6 +2038,96 @@ mod tests {
                 assert_eq!(rect.right() - dock_grid_rect(rect).right(), DOCK_INSET);
             }
         }
+    }
+
+    #[test]
+    fn dock_separator_has_equal_spacing_from_adjacent_app_boxes() {
+        let separator = DOCK_ICON_GAP + 1.0;
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 56.0));
+        let last_pinned_right = dock_icon_left(rect, 1, 40.0, 2, separator) + 40.0;
+        let first_unpinned_left = dock_icon_left(rect, 2, 40.0, 2, separator);
+        let divider = dock_separator_x(rect, 2, 40.0, separator);
+        assert_eq!(divider - last_pinned_right, first_unpinned_left - divider);
+    }
+
+    #[test]
+    fn card_morph_moves_neighbors_without_overlap() {
+        let make_islands = || {
+            [
+                ("media", 20.0, 80.0),
+                ("dock", 400.0, 300.0),
+                ("status", 800.0, 160.0),
+                ("clock", 1040.0, 180.0),
+                ("manual_toggle", 1290.0, 56.0),
+            ]
+            .into_iter()
+            .map(|(id, x, width)| Island {
+                id: id.into(),
+                text: String::new(),
+                rect: Rect::from_min_size(Pos2::new(x, 10.0), Vec2::new(width, 56.0)),
+            })
+            .collect::<Vec<_>>()
+        };
+        for progress in [0.5, 1.0] {
+            let mut islands = make_islands();
+            let card = morph_islands(
+                &mut islands,
+                "clock",
+                340.0,
+                544.0 * progress,
+                progress,
+                1400.0,
+                20.0,
+                14.0,
+            )
+            .unwrap();
+            for island in islands.iter().filter(|island| island.id != "clock") {
+                assert!(island.rect.right() <= card.left() || island.rect.left() >= card.right());
+                assert!(island.rect.left() >= 20.0);
+                assert!(island.rect.right() <= 1380.0);
+            }
+            assert_eq!(card.bottom(), 66.0);
+            assert_eq!(card.right(), 1220.0);
+            assert_eq!(islands[4].rect.left(), 1290.0);
+        }
+    }
+
+    #[test]
+    fn left_half_card_keeps_left_edge_and_pushes_right_neighbors() {
+        let mut islands = [
+            Island {
+                id: "media".into(),
+                text: String::new(),
+                rect: Rect::from_min_size(Pos2::new(40.0, 10.0), Vec2::new(140.0, 56.0)),
+            },
+            Island {
+                id: "telemetry".into(),
+                text: String::new(),
+                rect: Rect::from_min_size(Pos2::new(200.0, 10.0), Vec2::new(130.0, 56.0)),
+            },
+            Island {
+                id: "dock".into(),
+                text: String::new(),
+                rect: Rect::from_min_size(Pos2::new(400.0, 10.0), Vec2::new(300.0, 56.0)),
+            },
+        ];
+        let card =
+            morph_islands(&mut islands, "media", 340.0, 544.0, 1.0, 1400.0, 20.0, 14.0).unwrap();
+        assert_eq!(card.left(), 40.0);
+        assert_eq!(card.width(), 340.0);
+        assert!(islands[1].rect.left() >= card.right() + 14.0);
+        assert_eq!(islands[0].rect.height(), 56.0);
+        assert_eq!(islands[1].rect.top(), 10.0);
+        assert_eq!(islands[2].rect.top(), 10.0);
+    }
+
+    #[test]
+    fn outside_click_excludes_card_and_anchor() {
+        let card = Rect::from_min_size(Pos2::new(900.0, 10.0), Vec2::new(340.0, 600.0));
+        let anchor = Rect::from_min_size(Pos2::new(1040.0, 554.0), Vec2::new(180.0, 56.0));
+        assert!(!outside_card(Pos2::new(1000.0, 100.0), card, anchor));
+        assert!(!outside_card(Pos2::new(1100.0, 580.0), card, anchor));
+        assert!(outside_card(Pos2::new(500.0, 100.0), card, anchor));
     }
 
     #[test]

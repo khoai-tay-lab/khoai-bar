@@ -74,6 +74,8 @@ class X11Platform {
   +update_strut(config, scale, manual_hidden)
   +set_input_rects(rects)
   +pointer_zones(config, scale): PointerZones
+  +pointer_position(): (x, y)
+  +poll_button_presses(): Vec<(x, y)>
   +has_maximized_window()
   +app_windows(): Vec<AppWindow>
   +activate_window(window)
@@ -156,6 +158,9 @@ class "Desktop status worker" as DesktopStatus {
 class BarApp {
   +manual_hidden: bool
   +manual_hide_pending: bool
+  +card_progress: f32
+  +card_target_open: bool
+  +card_wait_started: Instant
   +status_snapshot: DesktopStatusSnapshot
   +new(config, platform, receiver, interval)
   +update(context, frame)
@@ -169,6 +174,7 @@ class PanelState {
 }
 class DashboardState {
   +open: bool
+  +content_height: f32
   +media: MediaSnapshot
   +remaining(): Duration
   +set_preset(minutes)

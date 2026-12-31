@@ -1,17 +1,27 @@
 @startuml
-title Open Dashboard
+title Expand and Close Dashboard Card
 start
 :Left-click the clock island;
-if (Dashboard already open?) then (yes)
-  :Close Dashboard viewport;
-else (no)
-  :Position separate floating viewport above target monitor bar;
-  :Paint themed rounded panel with one-pixel border;
-  :Show Now Playing, Focus Timer, and current-month calendar;
-  if (Escape pressed or viewport close requested?) then (yes)
-    :Close Dashboard viewport;
+if (Card opening?) then (yes)
+  :Choose a bounded width and enough height for the full calendar;
+  :Grow the main bar viewport upward before the morph, without increasing its strut;
+  :Keep every row island at the viewport bottom baseline and bar height;
+  :Morph the clock pill upward over about 180 milliseconds;
+  :For right-half anchors, hold the right edge and push left neighbors;
+  :For left-half anchors, hold the left edge and push right neighbors;
+  :Replace collapsed island content with card content and a Close footer;
+  :Include the card in X11 Shape Input and leave empty space click-through;
+  :Truncate long media text and show playback, timer, and calendar content;
+  if (Monitor is too short?) then (yes)
+    :Scroll card content to reach every calendar row;
   endif
+  :Observe global left and right button presses without grabbing clicks;
+  if (Escape, clock click, or outside click?) then (yes)
+    :Morph card back to its pill, return neighbors, and restore collapsed content;
+  endif
+else (closing)
+  :Morph card back to its pill, return neighbors, and restore collapsed content;
 endif
-:Leave dock X11 input shape unchanged;
+:Let outside clicks reach their original windows;
 stop
 @enduml

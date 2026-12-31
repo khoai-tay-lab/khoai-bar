@@ -49,7 +49,9 @@ if (Pointer-driven visibility active?) then (yes)
     endif
   endif
 endif
-:Keep stationary pill input rectangles during slide;
+:Keep stationary pill and expanded card input rectangles during slide;
+:Keep the bottom strut at collapsed bar height while a card expands;
+:Anchor the unchanged bar row to the resized viewport bottom;
 :Keep top and bottom transparent margins click-through;
 :Keep bottom trigger strip active while hidden or sliding;
 stop

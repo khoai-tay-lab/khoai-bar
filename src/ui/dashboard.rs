@@ -1,16 +1,26 @@
 use crate::collectors::media::{self, Command, PlaybackStatus, Snapshot};
 use crate::config::Appearance;
 use chrono::{Datelike, Local, NaiveDate};
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2, ViewportClass, ViewportId};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const WIDTH: f32 = 340.0;
-pub const HEIGHT: f32 = 490.0;
+pub const MIN_WIDTH: f32 = 300.0;
+pub const MAX_WIDTH: f32 = 360.0;
+pub const HEIGHT: f32 = 600.0;
+const PANEL_INSET: f32 = 16.0;
+
+pub fn card_width(monitor_width: f32) -> f32 {
+    WIDTH
+        .clamp(MIN_WIDTH, MAX_WIDTH)
+        .min((monitor_width - 16.0).max(1.0))
+}
 
 pub struct DashboardState {
     pub open: bool,
+    pub content_height: f32,
     pub media: Option<Snapshot>,
     pub commands: Sender<Command>,
     preset: Duration,
@@ -23,6 +33,7 @@ impl DashboardState {
         let preset = Duration::from_secs(25 * 60);
         Self {
             open: false,
+            content_height: HEIGHT,
             media: None,
             commands,
             preset,
@@ -52,26 +63,15 @@ impl DashboardState {
 pub fn show(
     ctx: &egui::Context,
     state: &Arc<Mutex<DashboardState>>,
-    class: ViewportClass,
     appearance: &Appearance,
+    card_rect: Rect,
+    bar_height: f32,
 ) {
     let mut state = state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if ctx.input(|input| input.viewport().close_requested() || input.key_pressed(egui::Key::Escape))
-    {
-        state.open = false;
-        ctx.request_repaint_of(ViewportId::ROOT);
-        return;
-    }
-    let bg = color(&appearance.bg_color, Color32::from_rgb(24, 24, 37));
     let text = color(&appearance.text_color, Color32::from_rgb(205, 214, 244));
     let accent = color(&appearance.accent_color, Color32::from_rgb(180, 190, 254));
-    let frame = egui::Frame::new()
-        .fill(bg.gamma_multiply(appearance.bg_alpha.max(0.9)))
-        .stroke(Stroke::new(1.0_f32, accent.gamma_multiply(0.35)))
-        .corner_radius(18.0)
-        .inner_margin(16.0);
     let content = |ui: &mut egui::Ui, state: &mut DashboardState| {
         ui.visuals_mut().override_text_color = Some(text);
         ui.heading("Dashboard");
@@ -82,19 +82,25 @@ pub fn show(
             if track.title.is_empty() && track.status == PlaybackStatus::Stopped {
                 ui.label("No media playing");
             } else {
-                ui.label(
-                    egui::RichText::new(if track.title.is_empty() {
-                        "Untitled track"
-                    } else {
-                        &track.title
-                    })
-                    .strong(),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(if track.title.is_empty() {
+                            "Untitled track"
+                        } else {
+                            &track.title
+                        })
+                        .strong(),
+                    )
+                    .truncate(),
                 );
-                ui.label(if track.artist.is_empty() {
-                    "Unknown artist"
-                } else {
-                    &track.artist
-                });
+                ui.add(
+                    egui::Label::new(if track.artist.is_empty() {
+                        "Unknown artist"
+                    } else {
+                        &track.artist
+                    })
+                    .truncate(),
+                );
                 ui.horizontal(|ui| {
                     if icon_button(ui, Icon::Previous, text) {
                         media::previous(&state.commands);
@@ -165,14 +171,22 @@ pub fn show(
         ui.separator();
         calendar(ui, accent, text);
     };
-    if class == ViewportClass::Embedded {
-        egui::Window::new("Dashboard")
-            .frame(frame)
-            .show(ctx, |ui| content(ui, &mut state));
-    } else {
-        egui::CentralPanel::default()
-            .frame(frame)
-            .show(ctx, |ui| content(ui, &mut state));
+    let scroll = egui::Area::new(egui::Id::new("dashboard-card-content"))
+        .fixed_pos(card_rect.min + Vec2::splat(PANEL_INSET))
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            ui.set_width((card_rect.width() - 2.0 * PANEL_INSET).max(1.0));
+            egui::ScrollArea::vertical()
+                .max_height((card_rect.height() - bar_height - 2.0 * PANEL_INSET).max(1.0))
+                .min_scrolled_height(1.0)
+                .show(ui, |ui| content(ui, &mut state))
+        })
+        .inner;
+    let needed_height = (scroll.content_size.y + bar_height + 2.0 * PANEL_INSET).max(HEIGHT);
+    if (state.content_height - needed_height).abs() > 1.0 {
+        state.content_height = needed_height;
+        ctx.request_repaint();
     }
     if state.started_at.is_some() {
         ctx.request_repaint_after(Duration::from_millis(250));
@@ -308,4 +322,16 @@ fn color(hex: &str, fallback: Color32) -> Color32 {
     u32::from_str_radix(hex, 16)
         .map(|rgb| Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
         .unwrap_or(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_width_remains_bounded_by_monitor() {
+        assert_eq!(card_width(1920.0), WIDTH);
+        assert!(card_width(310.0) <= 310.0);
+        assert!(card_width(1920.0) <= MAX_WIDTH);
+    }
 }

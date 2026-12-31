@@ -12,7 +12,7 @@ actor "Khoai Fish process" as Fish
 rectangle "khoai-bar" {
   usecase "Start floating bar" as Start
   usecase "Reload configuration" as Reload
-  usecase "Show clock, telemetry, and status" as Display
+  usecase "Show date, time, telemetry, and status" as Display
   usecase "View CPU and RAM" as Telemetry
   usecase "Manage bar visibility" as Visibility
   usecase "Pin or temporarily hide bar" as ManualVisibility
@@ -25,7 +25,7 @@ rectangle "khoai-bar" {
   usecase "Control Bluetooth" as Bluetooth
   usecase "Control audio volume" as Volume
   usecase "Toggle Khoai Fish" as ToggleFish
-  usecase "Open Dashboard" as Dashboard
+  usecase "Expand Dashboard card" as Dashboard
   usecase "Use focus timer" as Timer
   usecase "View mini calendar" as Calendar
   usecase "Use App Dock" as AppDock

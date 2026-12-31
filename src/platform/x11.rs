@@ -3,11 +3,15 @@ use std::error::Error;
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as RandrExt;
 use x11rb::protocol::shape::{ConnectionExt as ShapeExt, SK, SO};
+use x11rb::protocol::xinput::{
+    ConnectionExt as XInputExt, EventMask as XIEventMaskEntry, XIEventMask,
+};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ClipOrdering,
     ConnectionExt as XProtoExt, EventMask, PropMode, Rectangle, Window,
 };
 use x11rb::protocol::xtest::ConnectionExt as XTestExt;
+use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as WrapperExt;
 
@@ -122,6 +126,8 @@ pub struct X11Platform {
     window: Option<Window>,
     input_rects: Vec<Rectangle>,
     input_initialized: bool,
+    raw_buttons_enabled: bool,
+    last_buttons_down: bool,
 }
 
 impl X11Platform {
@@ -132,6 +138,23 @@ impl X11Platform {
         let root_height = conn.setup().roots[screen_num].height_in_pixels;
         let atoms = Atoms::new(&conn)?;
         let monitor = select_monitor(&conn, root, monitor_name)?;
+        let raw_buttons_enabled = conn
+            .xinput_xi_query_version(2, 0)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|version| version.major_version >= 2)
+            && conn
+                .xinput_xi_select_events(
+                    root,
+                    &[XIEventMaskEntry {
+                        deviceid: 1,
+                        mask: vec![XIEventMask::RAW_BUTTON_PRESS],
+                    }],
+                )
+                .is_ok_and(|cookie| cookie.check().is_ok());
+        if raw_buttons_enabled {
+            conn.flush()?;
+        }
         Ok(Self {
             conn,
             root,
@@ -141,6 +164,8 @@ impl X11Platform {
             window: None,
             input_rects: Vec::new(),
             input_initialized: false,
+            raw_buttons_enabled,
+            last_buttons_down: false,
         })
     }
 
@@ -271,6 +296,34 @@ impl X11Platform {
         Ok(self
             .monitor
             .pointer_zones(pointer.root_x, pointer.root_y, config, scale))
+    }
+
+    pub fn pointer_position(&self) -> Result<(i16, i16)> {
+        let pointer = self.conn.query_pointer(self.root)?.reply()?;
+        Ok((pointer.root_x, pointer.root_y))
+    }
+
+    pub fn poll_button_presses(&mut self) -> Result<Vec<(i16, i16)>> {
+        let mut presses = Vec::new();
+        while let Some(event) = self.conn.poll_for_event()? {
+            if let Event::XinputRawButtonPress(event) = event {
+                if event.detail == 1 || event.detail == 3 {
+                    presses.push(self.pointer_position()?);
+                }
+            }
+        }
+        if !self.raw_buttons_enabled {
+            let pointer = self.conn.query_pointer(self.root)?.reply()?;
+            let mask: u16 = pointer.mask.into();
+            let buttons = u16::from(x11rb::protocol::xproto::KeyButMask::BUTTON1)
+                | u16::from(x11rb::protocol::xproto::KeyButMask::BUTTON3);
+            let down = mask & buttons != 0;
+            if down && !self.last_buttons_down {
+                presses.push((pointer.root_x, pointer.root_y));
+            }
+            self.last_buttons_down = down;
+        }
+        Ok(presses)
     }
 
     pub fn has_maximized_window(&self) -> Result<bool> {

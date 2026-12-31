@@ -2,19 +2,25 @@
 title Show Clock, Telemetry, and Status
 start
 :Receive CPU, RAM, MPRIS, UPower, Fish, and desktop status snapshots;
-:Format compact clock and truncate media title;
+:Format compact date beside configured time and truncate media title;
 :Load Vietnamese-capable system font when available;
 :Measure telemetry and system status separately with text, graphics, and insets;
 :Reserve width for a three-digit CPU percentage;
 :Place media and telemetry on the left by default;
-:Place battery, Wi-Fi, Bluetooth, volume, clock, and Hide or Pin on the right;
-:Place App Dock at the selected monitor midpoint using monitor width;
+:Place battery, Wi-Fi, Bluetooth, volume, clock, and circular Hide or Pin on the right;
+:Place App Dock at the selected monitor midpoint when card is collapsed;
+:Keep every collapsed island at fixed bar height and viewport bottom baseline;
+:Expand right-half cards toward the left and left-half cards toward the right;
+:Shift only neighbors in the expansion direction;
 :Center all pills vertically between equal transparent margins;
 :Paint all islands with configured translucent fill and one-pixel default border;
 :Apply only very subtle hover tint and soft border feedback;
 :Center media controls, telemetry, status icons and text, clock, and Hide or Pin graphics vertically;
+:Hide expanded island collapsed content until its card closes;
 :Paint optional media, Fish, launcher, and Settings modules when enabled;
 :Paint vertically centered dock icons with rounded alpha corners and distinct running highlights;
-:Apply stationary island and control rectangles to X11 Shape Input;
+:Overlay running indicators at the dock pill bottom without moving icon centers;
+:Apply stationary island, expanded card, and control rectangles to X11 Shape Input;
+:Keep transparent empty space click-through;
 stop
 @enduml
