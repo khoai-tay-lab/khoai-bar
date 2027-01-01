@@ -2,6 +2,8 @@
 title Use App Dock
 start
 :Read configured pins or GNOME favorites;
+:Select the first six unique pinned apps;
+:Retain additional running apps as temporary entries;
 :Poll normal X11 client windows and focused window;
 :Merge pinned and running apps while retaining pin state;
 :Select high-resolution PNG icons or scalable SVG fallback;

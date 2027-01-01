@@ -160,7 +160,10 @@ class BarApp {
   +manual_hidden: bool
   +manual_hide_pending: bool
   +card_progress: f32
-  +card_target_open: bool
+  +card_morph: Option<Morph>
+  +outside_dismiss_armed: bool
+  +clock_release_suppressed: bool
+  +feedback: HashMap<String, Animated>
   +last_viewport_extra: f32
   +status_snapshot: DesktopStatusSnapshot
   +new(config, platform, receiver, interval)
@@ -180,6 +183,10 @@ class DashboardState {
   +remaining(): Duration
   +set_preset(minutes)
   +pause()
+}
+class "Dashboard renderer" as DashboardRenderer {
+  +measure_height(ui, state, appearance, card_width): f32
+  +show(ui, state, appearance, card_rect, allow_scroll)
 }
 class "GTK theme sync" as GtkTheme {
   +apply(appearance)
@@ -243,8 +250,46 @@ BarApp ..> DesktopStatus
 BarApp --> Fish
 BarApp --> PanelState
 BarApp --> DashboardState
+BarApp ..> DashboardRenderer
+DashboardRenderer --> DashboardState
 BarApp ..> PointerZones
 BarApp ..> GtkTheme
 PanelState --> Config
 GtkTheme ..> Appearance
+class Palette {
+  +text: Color32
+  +dim: Color32
+  +faint: Color32
+  +tint: Color32[2]
+  +rim: Color32[2]
+  +for_appearance(appearance, expansion)
+}
+class Spring {
+  +omega: f32
+  +zeta: f32
+  +sample(position, velocity, target, time)
+}
+class Animated {
+  +go(now, target, spring)
+  +at(now): (position, velocity)
+}
+class Morph {
+  -values: Animated[5]
+  +go(now, geometry, spring)
+  +sample(now): geometry
+  +settled(now): bool
+}
+class "egui glass painter" as GlassPainter {
+  +shadow(rect, radius)
+  +fill(rect, radius, palette)
+  +rim(rect, radius, width, palette)
+}
+BarApp *-- Morph
+BarApp --> Palette
+BarApp ..> GlassPainter
+DashboardState ..> Palette
+Morph *-- Animated
+Animated --> Spring
+GlassPainter --> Palette
+Palette ..> Appearance
 @enduml

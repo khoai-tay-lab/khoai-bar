@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Reads GNOME favorites when no pins are configured, resolves desktop entries with high-resolution PNG and scalable icon fallback, merges pinned and running apps while retaining pin state, and launches closed apps in detached sessions.",
+      "description": "Reads configured pins or GNOME favorites, limits the pinned set to six unique apps, resolves high-resolution PNG and scalable icon fallback, merges all running apps, and launches closed apps in detached sessions.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -14,7 +14,7 @@
       ],
       "invariants": [
         "Pinned and running references to the same desktop app produce one dock entry.",
-        "Pinned entries precede temporary running entries and retain their pin state.",
+        "The first six unique pinned entries precede temporary running entries and retain their pin state; additional running apps remain visible.",
         "Closed apps launch without inheriting the bar's standard streams.",
         "Missing desktop entries or icons use safe names and a UI fallback badge.",
         "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons."
@@ -23,7 +23,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, including XInput support; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place Date and Time card morph, centered App Dock, manual visibility, and existing system modules.",
+      "description": "Defines Rust dependencies and version, including XInput support; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place Date and Time card morph, centered App Dock, manual visibility, and existing system modules. Documents exact Smooth tokens and Linux rendering adaptations. The design documentation specifies a six-row calendar and excludes whole-surface hover tint from the expanded Clock card.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -91,12 +91,13 @@
     "dashboard": {
       "id": "dashboard",
       "name": "Date and time card",
-      "description": "Renders a measured, bounded clock card in the main bar viewport with a live time and full date, navigable monthly calendar, rounded today highlight, and compact focus timer. The card scrolls on short monitors and keeps a narrow empty bottom click strip.",
+      "description": "Renders a measured, bounded clock card in the main bar viewport with a live time and full date, navigable monthly calendar, rounded today highlight, and compact focus timer. The card scrolls on short monitors and keeps a narrow empty bottom click strip. Uses Smooth typography, secondary text hierarchy, 16-point padding, and rounded 28-point controls. The bottom click strip geometry spans the animated card width and stays outside its content clip. The calendar reserves six week rows so month changes keep card height steady, and scrolling is used only when the monitor cannot fit the full card.",
       "files": [
         "src/ui/dashboard.rs"
       ],
       "dependsOn": [
-        "configuration"
+        "configuration",
+        "smooth-design"
       ],
       "invariants": [
         "Escape, a second clock click, and left or right clicks outside the card and anchor pill close the card.",
@@ -107,7 +108,10 @@
         "The collapsed clock content is absent while the card is expanded and returns only after the card has collapsed.",
         "The empty bottom strip closes the card on click and has no visible Close control.",
         "Clock, timer, and calendar paint after the card fill on the same layer with full opacity and an inner clip rect contained by the animated card.",
-        "Media information and playback controls remain outside the clock card."
+        "Media information and playback controls remain outside the clock card.",
+        "The bottom click strip spans the animated card width and remains outside the content clip.",
+        "Every month reserves six calendar rows, keeping card height steady and Focus Timer controls visible.",
+        "The card uses a ScrollArea only when the measured six-row content exceeds available monitor height."
       ]
     },
     "desktop-status": {
@@ -141,13 +145,14 @@
     "gtk-theme-sync": {
       "id": "gtk-theme-sync",
       "name": "GTK theme synchronization",
-      "description": "Applies and removes marked khoai-bar CSS blocks in GTK3 and GTK4 stylesheets while preserving other rules and backing up existing unmarked files.",
+      "description": "Applies and removes marked khoai-bar CSS blocks in GTK3 and GTK4 stylesheets while preserving other rules and backing up existing unmarked files. Registers the shared egui palette, geometry painter, motion, and typography modules alongside GTK synchronization.",
       "files": [
         "src/theme/mod.rs",
         "src/theme/gtk.rs"
       ],
       "dependsOn": [
-        "configuration"
+        "configuration",
+        "smooth-design"
       ],
       "invariants": [
         "Only CSS inside the khoai-bar marker block is replaced or removed.",
@@ -159,7 +164,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders a bottom-anchored App Dock and fixed-height island row; the clock morphs into a content-measured Date and Time card inside a stable X11 viewport while neighboring islands move away, the input shape follows the animated card, and the card uses a more opaque background.",
+      "description": "Renders the fixed-bottom island row with Smooth gradient tints, rims, text hierarchy and subtle spring feedback. The clock uses five interruptible analytical spring channels to morph into a content-measured Date and Time card; actual card bounds drive directional neighbor displacement and X11 input shape. The clock pill and bottom strip retain independent click targets; delayed X11 opening presses cannot immediately dismiss the card. Clock and bottom-strip clicks resolve on pointer release; global XInput presses dismiss only outside and suppress the matching release. The opening and expanded Clock card omit the whole-surface hover and press tint.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -175,7 +180,8 @@
         "fish-control",
         "dashboard",
         "app-dock",
-        "desktop-status"
+        "desktop-status",
+        "smooth-design"
       ],
       "invariants": [
         "The root viewport clears to transparent.",
@@ -196,13 +202,13 @@
         "The telemetry island shows CPU and RAM separately from the system status island, which shows battery, Wi-Fi, Bluetooth, and volume; Bluetooth and volume actions are dispatched to a worker.",
         "CPU percentage reserves the width of 100% to keep its sparkline fixed when the value changes.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
-        "Hover feedback retains the configured translucent base fill and adds only a very low-alpha tint.",
+        "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the opening or expanded Clock card has no whole-surface feedback overlay.",
         "A readable installed system font with Vietnamese coverage precedes egui default fonts when available.",
         "The separator line is centered between the last pinned app box and first temporary running app box.",
         "Only running apps have underlines; the focused app underline is wider and brighter than unfocused running app underlines.",
         "The manual Hide/Pin island is square with width and height equal to bar height, a half-height corner radius, and centered graphics.",
         "The clock displays a compact date beside the configured time format.",
-        "The card expands upward from its clock pill over about 180 milliseconds with its bottom edge aligned to the bar row.",
+        "The card expands upward using Smooth panel and retreat springs across x, y, width, height, and corner radius, retaining position and velocity on interruption and keeping its bottom edge aligned to the bar row.",
         "Right-half cards keep their right edge fixed and push left neighbors outward; left-half cards keep their left edge fixed and push right neighbors outward, then restore positions on collapse.",
         "Manual hide and global-pointer hysteresis continue to work with the expanded card.",
         "Viewport growth never changes the collapsed island row height or its bottom baseline on the target monitor.",
@@ -212,7 +218,9 @@
         "Expanded Dashboard content paints after the card background on the same layer.",
         "The expanded card bottom strip is narrow, empty, and clickable across its full width.",
         "The expanded card height follows measured content while preserving the collapsed row baseline and strut.",
-        "The expanded clock card becomes slightly more opaque than the collapsed islands."
+        "The expanded clock card becomes slightly more opaque than the collapsed islands.",
+        "Ordinary island radii cap at 24 points, while Hide/Pin and Settings retain half-height circular radii.",
+        "One clock or bottom-strip gesture changes card open state at most once; an outside XInput dismissal cannot reopen the card on its matching egui release."
       ]
     },
     "media-playback": {
@@ -247,6 +255,26 @@
         "Behavior mode selection includes manual, always, autohide, and smart.",
         "The App Dock is centered independently of layout slot selection.",
         "The CPU/RAM island has an independent layout slot and shares the system stats module enable setting."
+      ]
+    },
+    "smooth-design": {
+      "id": "smooth-design",
+      "name": "Smooth visual system and motion",
+      "description": "Ports Smooth dark palette formulas, typography tokens, rounded gradient glass rendering, and interruptible analytical springs to egui on Ubuntu X11. Documents exact source tokens and platform adaptations with the upstream MIT notice.",
+      "files": [
+        "src/theme/palette.rs",
+        "src/theme/glass.rs",
+        "src/theme/motion.rs",
+        "docs/SMOOTH-LICENSE-MIT"
+      ],
+      "dependsOn": [
+        "configuration"
+      ],
+      "invariants": [
+        "All five morph channels share one frame time and preserve position and velocity when targets change.",
+        "Opening uses omega 15 and damping 0.78; closing uses omega 19 and damping 1; hover and press feedback uses omega 32 and damping 1.",
+        "The default dark palette uses Smooth text, elevation, hue-derived tint, and white rim gradient tokens; explicit custom colors remain configurable.",
+        "Glass rendering uses egui without Windows platform APIs, and shadows do not enlarge X11 input rectangles."
       ]
     },
     "system-telemetry": {

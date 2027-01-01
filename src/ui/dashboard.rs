@@ -1,4 +1,8 @@
 use crate::config::Appearance;
+use crate::theme::{
+    self,
+    palette::{on_accent, Palette},
+};
 use chrono::{Datelike, Local, NaiveDate};
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, Vec2};
 use std::sync::{Arc, Mutex};
@@ -6,32 +10,36 @@ use std::time::{Duration, Instant};
 
 pub const MIN_WIDTH: f32 = 300.0;
 pub const MAX_WIDTH: f32 = 460.0;
-const PANEL_INSET: f32 = 16.0;
+const PANEL_INSET: f32 = theme::PANEL_INSET;
 pub const BOTTOM_CLICK_STRIP: f32 = 12.0;
 const CALENDAR_SPACING: f32 = 8.0;
 const DAY_SIZE: f32 = 36.0;
+const CALENDAR_ROWS: usize = 6;
 const CALENDAR_GRID_RESERVE: f32 = 24.0;
 const SCROLLBAR_RESERVE: f32 = 20.0;
 
 pub fn card_width(ui: &egui::Ui, monitor_width: f32) -> f32 {
-    let measure = |label: &str, style: &egui::TextStyle| {
+    let measure = |label: &str| {
         ui.painter()
-            .layout_no_wrap(label.to_owned(), style.resolve(ui.style()), Color32::WHITE)
+            .layout_no_wrap(
+                label.to_owned(),
+                egui::FontId::proportional(theme::BODY),
+                Color32::WHITE,
+            )
             .size()
             .x
     };
-    let body = egui::TextStyle::Body;
-    let button = |label| measure(label, &body) + 16.0;
+    let button = |label| measure(label) + 16.0;
     let calendar = 7.0 * DAY_SIZE + 6.0 * CALENDAR_SPACING + CALENDAR_GRID_RESERVE;
-    let timer = ["5", "15", "25", "Start", "Reset"]
+    let timer = ["5", "15", "25", "Pause", "Reset"]
         .iter()
         .map(|label| button(label))
         .sum::<f32>()
         + 4.0 * 8.0;
     let date = Local::now().format("%A, %d %b %Y").to_string();
-    let inner_width = calendar.max(timer).max(measure(&date, &body));
+    let inner_width = calendar.max(timer).max(measure(&date));
     (inner_width + 2.0 * PANEL_INSET + SCROLLBAR_RESERVE)
-        .max(MIN_WIDTH)
+        .max(theme::POPUP_WIDTH.max(MIN_WIDTH))
         .min(MAX_WIDTH)
         .min((monitor_width - 16.0).max(1.0))
 }
@@ -106,13 +114,12 @@ pub fn show(
     state: &Arc<Mutex<DashboardState>>,
     appearance: &Appearance,
     card_rect: Rect,
+    allow_scroll: bool,
 ) {
-    let width = (card_rect.width() - 2.0 * PANEL_INSET).max(1.0);
-    let height = (card_rect.height() - 2.0 * PANEL_INSET - BOTTOM_CLICK_STRIP).max(1.0);
-    let content_rect = Rect::from_min_size(
-        card_rect.min + Vec2::splat(PANEL_INSET),
-        Vec2::new(width, height),
-    );
+    let Some(content_rect) = content_rect(card_rect) else {
+        return;
+    };
+    let height = content_rect.height();
     let mut content_ui = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("dashboard-card-content")
@@ -124,19 +131,56 @@ pub fn show(
     let mut state = state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    egui::ScrollArea::vertical()
-        .max_height(height)
-        .min_scrolled_height(1.0)
-        .show(&mut content_ui, |ui| content(ui, &mut state, appearance));
+    if allow_scroll {
+        egui::ScrollArea::vertical()
+            .max_height(height)
+            .min_scrolled_height(1.0)
+            .show(&mut content_ui, |ui| content(ui, &mut state, appearance));
+    } else {
+        content(&mut content_ui, &mut state, appearance);
+    }
     ui.ctx().request_repaint_after(Duration::from_millis(250));
 }
 
+pub fn content_rect(card_rect: Rect) -> Option<Rect> {
+    let width = card_rect.width() - 2.0 * PANEL_INSET;
+    let height = card_rect.height() - 2.0 * PANEL_INSET - BOTTOM_CLICK_STRIP;
+    (width > 0.0 && height > 0.0).then(|| {
+        Rect::from_min_size(
+            card_rect.min + Vec2::splat(PANEL_INSET),
+            Vec2::new(width, height),
+        )
+    })
+}
+
+pub fn bottom_click_rect(card_rect: Rect) -> Rect {
+    Rect::from_min_max(
+        egui::Pos2::new(card_rect.left(), card_rect.bottom() - BOTTOM_CLICK_STRIP),
+        card_rect.max,
+    )
+}
+
 fn content(ui: &mut egui::Ui, state: &mut DashboardState, appearance: &Appearance) {
-    let text = color(&appearance.text_color, Color32::from_rgb(205, 214, 244));
-    let accent = color(&appearance.accent_color, Color32::from_rgb(180, 190, 254));
-    let muted = text.gamma_multiply(0.55);
+    let palette = Palette::for_appearance(appearance, 1.0);
+    let (text, accent, muted) = (palette.text, palette.accent, palette.dim);
     ui.visuals_mut().override_text_color = Some(text);
     ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
+    ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
+    ui.spacing_mut().interact_size.y = theme::CONTROL_HEIGHT;
+    ui.style_mut().text_styles.insert(
+        egui::TextStyle::Body,
+        egui::FontId::proportional(theme::BODY),
+    );
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.bg_fill = palette.track;
+    widgets.inactive.weak_bg_fill = palette.track;
+    widgets.inactive.bg_stroke = Stroke::NONE;
+    widgets.hovered.bg_fill = palette.raised;
+    widgets.hovered.weak_bg_fill = palette.raised;
+    widgets.hovered.bg_stroke = Stroke::NONE;
+    widgets.active.bg_fill = palette.raised;
+    widgets.active.weak_bg_fill = palette.raised;
+    widgets.active.bg_stroke = Stroke::NONE;
     let now = Local::now();
     ui.label(
         egui::RichText::new(now.format("%H:%M:%S").to_string())
@@ -146,22 +190,26 @@ fn content(ui: &mut egui::Ui, state: &mut DashboardState, appearance: &Appearanc
     );
     ui.label(
         egui::RichText::new(now.format("%A, %d %b %Y").to_string())
-            .size(13.0)
+            .size(theme::BODY)
             .color(muted),
     );
     ui.add_space(12.0);
-    divider(ui, muted);
+    divider(ui, palette.line);
     ui.add_space(10.0);
-    calendar(ui, state, accent, text, muted);
+    calendar(ui, state, accent, text, palette.faint);
     ui.add_space(12.0);
-    divider(ui, muted);
+    divider(ui, palette.line);
     ui.add_space(10.0);
     let remaining = state.remaining();
     if remaining.is_zero() && state.started_at.is_some() {
         state.pause();
     }
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("FOCUS TIMER").size(11.0).color(muted));
+        ui.label(
+            egui::RichText::new("FOCUS TIMER")
+                .size(theme::CAPTION)
+                .color(muted),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(format!(
@@ -179,7 +227,7 @@ fn content(ui: &mut egui::Ui, state: &mut DashboardState, appearance: &Appearanc
     ui.horizontal(|ui| {
         for (minutes, label) in [(5, "5"), (15, "15"), (25, "25")] {
             let selected = state.preset == Duration::from_secs(minutes * 60);
-            if small_button(ui, label, if selected { accent } else { muted }, selected) {
+            if small_button(ui, label, &palette, selected) {
                 state.set_preset(minutes);
             }
         }
@@ -191,7 +239,7 @@ fn content(ui: &mut egui::Ui, state: &mut DashboardState, appearance: &Appearanc
             } else {
                 "Start"
             },
-            text,
+            &palette,
             false,
         ) {
             if state.started_at.is_some() {
@@ -203,7 +251,7 @@ fn content(ui: &mut egui::Ui, state: &mut DashboardState, appearance: &Appearanc
                 state.started_at = Some(Instant::now());
             }
         }
-        if small_button(ui, "Reset", muted, false) {
+        if small_button(ui, "Reset", &palette, false) {
             state.remaining = state.preset;
             state.started_at = None;
         }
@@ -214,21 +262,25 @@ fn divider(ui: &mut egui::Ui, muted: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().line_segment(
         [rect.left_center(), rect.right_center()],
-        Stroke::new(1.0_f32, muted.gamma_multiply(0.28)),
+        Stroke::new(1.0_f32, muted),
     );
 }
 
-fn small_button(ui: &mut egui::Ui, label: &str, color: Color32, selected: bool) -> bool {
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).size(12.0).color(color))
-            .corner_radius(8.0)
-            .fill(if selected {
-                color.gamma_multiply(0.18)
-            } else {
-                Color32::TRANSPARENT
-            })
-            .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.24))),
-    )
+fn small_button(ui: &mut egui::Ui, label: &str, palette: &Palette, selected: bool) -> bool {
+    let color = if selected {
+        palette.on_accent
+    } else {
+        palette.text
+    };
+    let button = egui::Button::new(egui::RichText::new(label).size(theme::BODY).color(color))
+        .min_size(Vec2::new(theme::CONTROL_HEIGHT, theme::CONTROL_HEIGHT))
+        .corner_radius(theme::CONTROL_RADIUS)
+        .stroke(Stroke::NONE);
+    ui.add(if selected {
+        button.fill(palette.accent)
+    } else {
+        button
+    })
     .clicked()
 }
 
@@ -246,7 +298,7 @@ fn calendar(
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(first.format("%B %Y").to_string())
-                .size(16.0)
+                .size(theme::HEADER)
                 .strong()
                 .color(text),
         );
@@ -269,14 +321,14 @@ fn calendar(
                     cell.center(),
                     egui::Align2::CENTER_CENTER,
                     day,
-                    egui::FontId::proportional(12.0),
+                    egui::FontId::proportional(theme::CAPTION),
                     muted,
                 );
             }
             ui.end_row();
-            let offset = first.weekday().num_days_from_monday();
-            for cell in 0..(offset + days).div_ceil(7) * 7 {
-                let day = cell as i32 - offset as i32 + 1;
+            let offset = first.weekday().num_days_from_monday() as i32;
+            for cell in 0..CALENDAR_ROWS * 7 {
+                let day = cell as i32 - offset + 1;
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(DAY_SIZE), Sense::hover());
                 if (1..=days as i32).contains(&day) {
                     let is_today = first.year() == today.year()
@@ -290,8 +342,8 @@ fn calendar(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         day.to_string(),
-                        egui::FontId::proportional(14.0),
-                        if is_today { bg_for(accent) } else { text },
+                        egui::FontId::proportional(theme::BODY),
+                        if is_today { on_accent(accent) } else { text },
                     );
                 }
                 if cell % 7 == 6 {
@@ -305,31 +357,11 @@ fn nav_button(ui: &mut egui::Ui, label: &str, color: Color32) -> bool {
     ui.add_sized(
         [28.0, 28.0],
         egui::Button::new(egui::RichText::new(label).size(15.0).color(color))
-            .corner_radius(8.0)
+            .corner_radius(theme::CONTROL_RADIUS)
             .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.24))),
+            .stroke(Stroke::NONE),
     )
     .clicked()
-}
-
-fn bg_for(accent: Color32) -> Color32 {
-    if accent.r() as u16 + accent.g() as u16 + accent.b() as u16 > 380 {
-        Color32::BLACK
-    } else {
-        Color32::WHITE
-    }
-}
-
-fn color(hex: &str, fallback: Color32) -> Color32 {
-    let Some(hex) = hex.strip_prefix('#') else {
-        return fallback;
-    };
-    if hex.len() != 6 {
-        return fallback;
-    }
-    u32::from_str_radix(hex, 16)
-        .map(|rgb| Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
-        .unwrap_or(fallback)
 }
 
 #[cfg(test)]
@@ -367,6 +399,7 @@ mod tests {
     fn expanded_card_content_has_visible_text_shapes() {
         let context = egui::Context::default();
         let state = Arc::new(Mutex::new(DashboardState::new()));
+        state.lock().unwrap().view_month = NaiveDate::from_ymd_opt(2027, 5, 1).unwrap();
         let card = Rect::from_min_size(Pos2::new(500.0, 300.0), Vec2::new(420.0, 600.0));
         let input = || egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0))),
@@ -376,14 +409,14 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.painter()
                     .rect_filled(card, 18.0, Color32::from_rgb(12, 34, 56));
-                show(ui, &state, &Appearance::default(), card);
+                show(ui, &state, &Appearance::default(), card, false);
             });
         });
         let output = context.run(input(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.painter()
                     .rect_filled(card, 18.0, Color32::from_rgb(12, 34, 56));
-                show(ui, &state, &Appearance::default(), card);
+                show(ui, &state, &Appearance::default(), card, false);
             });
         });
         let background = output
@@ -401,6 +434,11 @@ mod tests {
             }
         });
         assert!(background.is_some_and(|background| clock.is_some_and(|clock| clock > background)));
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(label) if
+                label.galley.text() == "Reset"
+                    && shape.clip_rect.contains_rect(label.visual_bounding_rect()))
+        }));
         assert!(!output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Text(text) if
                 text.galley.text() == "Dashboard" || text.galley.text() == "NOW PLAYING")
@@ -412,12 +450,62 @@ mod tests {
         let context = egui::Context::default();
         let state = Arc::new(Mutex::new(DashboardState::new()));
         let mut height = 0.0;
-        let _ = context.run(egui::RawInput::default(), |ctx| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 76.0))),
+            ..Default::default()
+        };
+        let _ = context.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 height = measure_height(ui, &state, &Appearance::default(), 340.0);
             });
         });
         assert!(height > 300.0 && height < 600.0, "card height was {height}");
         assert_eq!(state.lock().unwrap().content_height, height);
+    }
+
+    #[test]
+    fn calendar_height_is_stable_across_four_five_and_six_week_months() {
+        let state = Arc::new(Mutex::new(DashboardState::new()));
+        let mut heights = Vec::new();
+        for (year, month) in [(2021, 2), (2027, 4), (2027, 5), (2028, 1)] {
+            state.lock().unwrap().view_month = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+            let context = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0))),
+                ..Default::default()
+            };
+            let mut height = 0.0;
+            let _ = context.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    height = measure_height(ui, &state, &Appearance::default(), 420.0);
+                });
+            });
+            heights.push(height);
+        }
+        assert!(heights[0] > 400.0);
+        assert!(
+            heights.iter().all(|height| *height == heights[0]),
+            "{heights:?}"
+        );
+    }
+
+    #[test]
+    fn content_clip_stays_inside_card_during_expansion() {
+        let anchor = Rect::from_min_size(Pos2::new(400.0, 800.0), Vec2::new(150.0, 56.0));
+        for height in [56.0, 60.0, 100.0, 480.0] {
+            let card = Rect::from_min_size(
+                Pos2::new(300.0, anchor.bottom() - height),
+                Vec2::new(250.0, height),
+            );
+            if let Some(inner) = content_rect(card) {
+                assert!(card.contains_rect(inner));
+                assert!(inner.bottom() <= card.bottom() - BOTTOM_CLICK_STRIP);
+            }
+            let strip = bottom_click_rect(card);
+            assert_eq!(strip.width(), card.width());
+            assert_eq!(strip.height(), BOTTOM_CLICK_STRIP);
+            assert_eq!(strip.bottom(), card.bottom());
+        }
+        assert!(content_rect(Rect::from_min_size(anchor.min, Vec2::new(150.0, 40.0))).is_none());
     }
 }

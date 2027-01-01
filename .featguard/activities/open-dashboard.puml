@@ -2,23 +2,37 @@
 title Expand and Close Date and Time Card
 start
 :Left-click the clock island;
-:Measure live clock, full date, calendar grid, and timer at target card width;
+:Measure live clock, full date, six-row calendar grid, and timer at target card width;
 :Add balanced padding and a narrow bottom click strip to the measured content height;
-:Bound card width and height by monitor space;
-:Keep viewport height stable and leave the collapsed strut unchanged;
+:Bound card width and height by the current usable viewport;
+:Target the expanded geometry immediately when the clock opens;
+:Keep the full collapsed clock pill clickable throughout the transition;
+:Retry the monitor-height viewport resize until observed and leave the collapsed strut unchanged;
 :Keep every row island at the viewport bottom baseline and bar height;
-:Morph the clock pill upward over about 180 milliseconds;
-:For right-half anchors, hold the right edge and push left neighbors;
+:Retarget five geometry springs from their current position and velocity;
+:Sample x, y, width, height, and radius at one frame time;
+:Use opening omega 15 and damping 0.78 or closing omega 19 and damping 1;
+:Bound visible overshoot by monitor space;
+:For right-half anchors, hold the right edge and push left neighbors using actual spring bounds;
 :For left-half anchors, hold the left edge and push right neighbors;
 :Paint the more opaque card fill;
+:Omit whole-card hover and press feedback during the morph and while expanded;
 :Paint live time, muted date, navigable calendar, and compact focus timer above the fill;
+:Reveal content only when the animated card has a valid inner rect;
 :Clip content to an inner rect inside the current animated card;
+:Paint the Smooth rim gradient above the card content;
 :Keep the bottom strip empty and clickable across the card width;
+:Use separate pill and bottom-strip hit areas and resolve either click on release;
 :Update X11 Shape Input for the current card rect and leave empty space click-through;
-if (Monitor is too short?) then (yes)
+if (Monitor is too short for the six-row card?) then (yes)
   :Scroll card content to reach every calendar row and timer control;
+else (no)
+  :Paint card content directly without a ScrollArea;
 endif
 :Observe global left and right button presses without grabbing clicks;
+:Dismiss on global presses only outside the card and clock anchor;
+:Ignore the matching egui release after a global dismissal;
+:Arm outside dismissal after the opening press has cleared;
 if (Escape, bottom strip or clock click, or outside click?) then (yes)
   :Morph card back to its pill, return neighbors, and restore collapsed content;
 endif

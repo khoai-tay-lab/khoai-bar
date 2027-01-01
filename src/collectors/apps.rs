@@ -76,7 +76,11 @@ impl Catalog {
         };
         let mut apps = Vec::new();
         let mut seen = HashSet::new();
+        let max_pinned = 6;
         for id in pinned {
+            if apps.len() >= max_pinned {
+                break;
+            }
             let app = self.make_app(id, true);
             let key = normalize(&app.id);
             if key.is_empty() || !seen.insert(key) {
@@ -352,6 +356,34 @@ fn gnome_favorites() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_unique_pins_but_keeps_other_running_apps() {
+        let pins: Vec<_> = [
+            "app0", "app0", "app1", "app2", "app3", "app4", "app5", "app6", "app7",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let catalog = Catalog {
+            entries: vec![],
+            icons: HashMap::new(),
+            favorites: pins.clone(),
+        };
+        let windows = [AppWindow {
+            id: 42,
+            class: "app7".into(),
+            title: "Running".into(),
+            active: true,
+        }];
+        for source in [pins.as_slice(), &[]] {
+            let apps = catalog.apps(source, &windows);
+            assert_eq!(apps.len(), 7);
+            assert_eq!(apps.iter().filter(|app| app.pinned).count(), 6);
+            assert_eq!(apps[6].windows, vec![42]);
+            assert!(!apps[6].pinned);
+        }
+    }
 
     #[test]
     fn icon_resolution_prefers_usable_png_then_scalable_fallback() {
