@@ -1524,6 +1524,7 @@ dependencies = [
  "libc",
  "raw-window-handle",
  "resvg",
+ "roxmltree",
  "serde",
  "sysinfo",
  "toml",

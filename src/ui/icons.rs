@@ -24,6 +24,7 @@ pub enum Glyph {
     Keyboard,
     Airplane,
     Rotate,
+    ChevronLeft,
     Chevron,
     ChevronDown,
     Check,
@@ -62,6 +63,7 @@ impl Glyph {
             "keyboard" => Self::Keyboard,
             "airplane" => Self::Airplane,
             "rotate" => Self::Rotate,
+            "chevron-left" => Self::ChevronLeft,
             "chevron" => Self::Chevron,
             "chevron-down" => Self::ChevronDown,
             "check" => Self::Check,
@@ -104,6 +106,7 @@ impl Glyph {
             Self::Keyboard => "keyboard",
             Self::Airplane => "plane",
             Self::Rotate => "rotate-cw",
+            Self::ChevronLeft => "chevron-right",
             Self::Chevron => "chevron-right",
             Self::ChevronDown => "chevron-down",
             Self::Check => "check",
@@ -195,12 +198,12 @@ pub fn paint(painter: &Painter, glyph: Glyph, center: Pos2, size: f32, color: Co
         ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
         texture
     };
-    painter.image(
-        texture.id(),
-        rect,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        color,
-    );
+    let uv = if matches!(glyph, Glyph::ChevronLeft) {
+        Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
+    } else {
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+    };
+    painter.image(texture.id(), rect, uv, color);
 }
 
 pub const BATTERY_SIZE: f32 = 18.0;

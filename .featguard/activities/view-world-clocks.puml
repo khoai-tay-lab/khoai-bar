@@ -1,0 +1,30 @@
+@startuml
+title View and Manage World Clocks
+start
+:Start the background world clocks worker;
+:Load installed libgweather Locations.xml with DTD support;
+:Build station and city time zone lookups with zone.tab fallback;
+repeat
+  :Read GNOME Clocks world-clocks with gsettings on the worker;
+  if (Saved clocks available?) then (yes)
+    :Parse city, station code, and any explicit IANA time zone;
+    :Prefer a valid explicit IANA time zone;
+    :Otherwise resolve the station or city through local location data;
+    if (Time zone resolved?) then (yes)
+      :Read current HH:MM and UTC offset with TZ on the worker;
+      :Subtract the local system UTC offset;
+    else (no)
+      :Log the unresolved location once;
+      :Keep the saved clock row with unavailable values;
+    endif
+    :Publish changed city, time, and signed-offset rows;
+  else (no)
+    :Publish an empty snapshot;
+  endif
+  :Wake the UI when a snapshot changes;
+  if (World Clocks card clicked?) then (yes)
+    :Queue and spawn GNOME Clocks in a detached session with null streams;
+  endif
+repeat while (Worker channel connected?) is (yes)
+stop
+@enduml

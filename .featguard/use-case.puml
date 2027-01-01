@@ -14,6 +14,7 @@ actor "Brightness hardware" as Backlight
 actor "X11 RandR" as RandR
 actor "Power Profiles" as Profiles
 actor "GNOME settings and session" as Gnome
+actor "GNOME Clocks settings and app" as GnomeClocks
 actor "Terminal emulator" as Terminal
 actor "Khoai Fish process" as Fish
 rectangle "khoai-bar" {
@@ -49,7 +50,7 @@ rectangle "khoai-bar" {
   usecase "Toggle Khoai Fish" as ToggleFish
   usecase "Expand Date and Time card" as Dashboard
   usecase "Switch between expanded cards" as Switch
-  usecase "Use focus timer" as Timer
+  usecase "View and manage world clocks" as WorldClocks
   usecase "Browse monthly calendar" as Calendar
   usecase "Use App Dock" as AppDock
   usecase "Open GNOME Applications" as Applications
@@ -71,7 +72,7 @@ User --> Volume
 User --> VolumeOsd
 User --> ToggleFish
 User --> Dashboard
-User --> Timer
+User --> WorldClocks
 User --> Calendar
 User --> AppDock
 User --> Applications
@@ -91,6 +92,7 @@ Profiles --> PowerMode
 Gnome --> DesktopToggles
 Gnome --> SessionActions
 Gnome --> DrawerPanels
+GnomeClocks --> WorldClocks
 Players --> Media
 UPower --> Battery
 Sysfs --> Battery
@@ -112,7 +114,7 @@ Applications ..> AppDock : <<extend>>
 Settings ..> Display : <<include>>
 Settings ..> AppDock : <<include>>
 Gtk ..> Settings : <<extend>>
-Dashboard ..> Timer : <<include>>
+Dashboard ..> WorldClocks : <<include>>
 Dashboard ..> Calendar : <<include>>
 User --> Switch
 Switch ..> Dashboard : <<extend>>

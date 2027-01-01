@@ -2,7 +2,9 @@
 title Expand and Close Date and Time Card
 start
 :Left-click the clock island;
-:Measure live clock, full date, six-row calendar grid, and timer at target card width;
+:Reset the viewed calendar month to the current local month;
+:Consume the latest world clock worker snapshot without waiting;
+:Measure muted weekday, full date, subtle live clock, six-row calendar, Today card, and World Clocks card at target card width;
 :Add balanced padding and a narrow bottom click strip to the measured content height;
 :Bound card width and height by the current usable viewport;
 :Target the expanded geometry immediately when the clock opens;
@@ -17,7 +19,19 @@ start
 :For left-half anchors, hold the left edge and push right neighbors;
 :Paint the more opaque card fill;
 :Omit whole-card hover and press feedback during the morph and while expanded;
-:Paint live time, muted date, navigable calendar, and compact focus timer above the fill;
+:Paint muted weekday, larger full date, and a readable live time above the fill;
+:Paint centered Lucide month navigation and a Sunday-first six-row calendar with dimmed adjacent-month dates;
+:Center the actual seven-column grid width within the available inner width;
+:Highlight today with a solid indigo circle;
+:Paint equal-width dark slate Today and World Clocks sub-cards within the inner width with symmetric padding;
+if (Saved world clocks available?) then (yes)
+  :Paint a muted World Clocks header and one city, HH:MM, and signed local-offset row per clock;
+else (no)
+  :Paint an Add world clocks button;
+endif
+if (World Clocks card clicked?) then (yes)
+  :Queue detached GNOME Clocks launch on the background worker;
+endif
 :Reveal content only when the animated card has a valid inner rect;
 :Clip content to an inner rect inside the current animated card;
 :Paint the Smooth rim gradient above the card content;
@@ -26,7 +40,7 @@ start
 :Update X11 Shape Input only when the current rounded card or pill rectangles change and leave empty space click-through;
 :Repaint settled content on the next clock tick;
 if (Monitor is too short for the six-row card?) then (yes)
-  :Scroll card content to reach every calendar row and timer control;
+  :Scroll card content to reach every calendar and world clock row;
 else (no)
   :Paint card content directly without a ScrollArea;
 endif

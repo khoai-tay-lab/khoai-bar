@@ -3,7 +3,7 @@ use crate::theme::{self, palette::Palette};
 use crate::ui::{dashboard, icons};
 use egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::HashMap;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Sender, SyncSender};
 
 const QUICK_BODY: f32 = 12.25;
 const QUICK_CAPTION: f32 = 10.75;
@@ -30,7 +30,7 @@ pub struct Data<'a> {
     pub system: &'a system::Snapshot,
     pub telemetry_view: &'a mut TelemetryView,
     pub launch_htop: &'a mut bool,
-    pub status_commands: &'a Sender<status::Request>,
+    pub status_commands: &'a SyncSender<status::Request>,
     pub media_commands: &'a Sender<media::Command>,
 }
 
@@ -509,7 +509,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             Vec2::splat(32.0),
         );
         if circle_button(ui, area, id, tip, p) {
-            let _ = data.status_commands.send(request);
+            let _ = data.status_commands.try_send(request);
         }
     }
     let volume = &data.status.volume;
@@ -542,7 +542,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
                 "Screen brightness"
             });
         if hit.clicked() {
-            let _ = data.status_commands.send(status::Request::ToggleMute);
+            let _ = data.status_commands.try_send(status::Request::ToggleMute);
         }
         let track = Rect::from_min_max(
             Pos2::new(button.right() + 13.0, row.top()),
@@ -573,7 +573,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             } else {
                 status::Request::SetBrightness(value)
             };
-            let _ = data.status_commands.send(request);
+            let _ = data.status_commands.try_send(request);
         }
         let ready = if id == "volume" {
             data.status.compact_ready
@@ -676,7 +676,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             loading,
             "keyboard",
             keyboard.is_some_and(|k| k.level > 0),
-            keyboard.is_some(),
+            keyboard.is_some_and(|k| k.max > 0),
             true,
             QuickView::Keyboard,
         ),
@@ -754,7 +754,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             });
             ui.ctx().request_repaint();
             if target == QuickView::Wifi && view != QuickView::Wifi {
-                let _ = data.status_commands.send(status::Request::ScanWifi);
+                let _ = data.status_commands.try_send(status::Request::ScanWifi);
                 let now = ui.input(|i| i.time);
                 ui.data_mut(|d| d.insert_temp(view_id.with("pending"), ("scan".to_owned(), now)));
             } else {
@@ -767,15 +767,18 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
                 "Bluetooth" => status::Request::ToggleBluetooth(bt.enabled),
                 "Night Light" => status::Request::SetNightLight(!active),
                 "Dark Style" => status::Request::SetDarkStyle(!active),
-                "Keyboard" => status::Request::SetKeyboard {
-                    device: keyboard.unwrap().device.clone(),
-                    level: if active { 0 } else { keyboard.unwrap().max },
-                },
+                "Keyboard" => {
+                    let Some(keyboard) = keyboard else { continue };
+                    status::Request::SetKeyboard {
+                        device: keyboard.device.clone(),
+                        level: if active { 0 } else { keyboard.max },
+                    }
+                }
                 "Airplane Mode" => status::Request::SetAirplane(!active),
                 "Auto Rotate" => status::Request::SetAutoRotate(!active),
                 _ => continue,
             };
-            let _ = data.status_commands.send(request);
+            let _ = data.status_commands.try_send(request);
         }
         if i % 2 == 1 && drawer_row == Some(tile_row) {
             let drawer = Rect::from_min_size(
@@ -819,7 +822,7 @@ fn quick_drawer(
                 p,
             );
             if let Some((level, _)) = changed {
-                let _ = data.status_commands.send(status::Request::SetKeyboard {
+                let _ = data.status_commands.try_send(status::Request::SetKeyboard {
                     device: k.device.clone(),
                     level,
                 });
@@ -1025,8 +1028,11 @@ fn quick_drawer(
                             QuickView::Power => status::Request::SetPowerMode(entry.id.clone()),
                             _ => continue,
                         };
-                        let _ = data.status_commands.send(request);
-                        if view == QuickView::Wifi || view == QuickView::Bluetooth {
+                        let queued = data.status_commands.try_send(request).is_ok();
+                        if queued && view == QuickView::Wifi {
+                            ui.data_mut(|d| d.remove::<(String, f64)>(view_id.with("pending")));
+                        }
+                        if queued && view == QuickView::Bluetooth {
                             ui.data_mut(|d| {
                                 d.insert_temp(
                                     view_id.with("pending"),
@@ -1062,8 +1068,11 @@ fn quick_drawer(
         if hit.clicked() {
             let _ = data
                 .status_commands
-                .send(status::Request::LaunchSettingsPanel(panel));
+                .try_send(status::Request::LaunchSettingsPanel(panel));
         }
+    }
+    if view == QuickView::Wifi && data.status.wifi_connecting.is_some() {
+        paint_pending_spinner(ui, r, p, ui.input(|i| i.time));
     }
     let pending_id = view_id.with("pending");
     if let Some((name, start)) = ui.data(|d| d.get_temp::<(String, f64)>(pending_id)) {
@@ -1082,22 +1091,26 @@ fn quick_drawer(
             _ => true,
         };
         if elapsed < 5.0 && !done {
-            let center = Pos2::new(r.right() - 21.0, r.bottom() - 20.0);
-            let phase = elapsed as f32 * 7.0;
-            for i in 0..8 {
-                let angle = phase + i as f32 * std::f32::consts::TAU / 8.0;
-                ui.painter().circle_filled(
-                    center + Vec2::angled(angle) * 6.0,
-                    1.15,
-                    p.text.gamma_multiply((i as f32 + 1.0) / 8.0),
-                );
-            }
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(16));
+            paint_pending_spinner(ui, r, p, ui.input(|i| i.time));
         } else {
             ui.data_mut(|d| d.remove::<(String, f64)>(pending_id));
         }
     }
+}
+
+fn paint_pending_spinner(ui: &egui::Ui, r: Rect, p: Palette, time: f64) {
+    let center = Pos2::new(r.right() - 21.0, r.bottom() - 20.0);
+    let phase = time as f32 * 7.0;
+    for i in 0..8 {
+        let angle = phase + i as f32 * std::f32::consts::TAU / 8.0;
+        ui.painter().circle_filled(
+            center + Vec2::angled(angle) * 6.0,
+            1.15,
+            p.text.gamma_multiply((i as f32 + 1.0) / 8.0),
+        );
+    }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(16));
 }
 
 pub fn media_content_height(count: usize, list: bool) -> f32 {
@@ -1819,6 +1832,7 @@ mod tests {
                                 false,
                                 true,
                                 true,
+                                false,
                                 Palette::for_appearance(&Appearance::default(), 1.0),
                             );
                             if pressed == Some(false) {
@@ -1858,7 +1872,7 @@ mod tests {
     #[test]
     fn long_media_text_stays_inside_fixed_card_and_above_bottom_strip() {
         let ctx = egui::Context::default();
-        let (status_tx, _) = std::sync::mpsc::channel();
+        let (status_tx, _) = std::sync::mpsc::sync_channel(128);
         let (media_tx, _) = std::sync::mpsc::channel();
         let card = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(384.0, height("media")));
         let clip = dashboard::content_rect(card).unwrap();
@@ -1918,7 +1932,7 @@ mod tests {
     #[test]
     fn custom_volume_percentage_fits_inside_media_card() {
         let ctx = egui::Context::default();
-        let (status_tx, _) = std::sync::mpsc::channel();
+        let (status_tx, _) = std::sync::mpsc::sync_channel(128);
         let (media_tx, _) = std::sync::mpsc::channel();
         let card = Rect::from_min_size(
             Pos2::new(20.0, 20.0),
@@ -1986,7 +2000,7 @@ mod tests {
     #[test]
     fn custom_volume_sends_the_selected_source_target() {
         let ctx = egui::Context::default();
-        let (status_tx, _) = std::sync::mpsc::channel();
+        let (status_tx, _) = std::sync::mpsc::sync_channel(128);
         let (media_tx, media_rx) = std::sync::mpsc::channel();
         let card = Rect::from_min_size(
             Pos2::new(20.0, 20.0),
@@ -2052,7 +2066,7 @@ mod tests {
     fn expanded_buttons_dispatch_once_on_release() {
         for id in ["media", "system_stats"] {
             let ctx = egui::Context::default();
-            let (status_tx, status_rx) = std::sync::mpsc::channel();
+            let (status_tx, status_rx) = std::sync::mpsc::sync_channel(128);
             let (media_tx, media_rx) = std::sync::mpsc::channel();
             let card = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(384.0, height(id)));
             let pos = card.min
@@ -2139,7 +2153,7 @@ mod tests {
             pos: Pos2,
             pressed: Option<bool>,
         ) {
-            let (status_tx, _) = std::sync::mpsc::channel();
+            let (status_tx, _) = std::sync::mpsc::sync_channel(128);
             let (media_tx, _) = std::sync::mpsc::channel();
             let mut selected = None;
             let art = HashMap::new();

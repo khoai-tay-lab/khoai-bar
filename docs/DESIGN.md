@@ -243,10 +243,12 @@ overshoot; they never alter the stored spring trajectory.
   There is no visible Close button. Collapsed clock text stays absent until the
   closing spring settles; card content paints above its fill at full opacity.
 
-The Date/Time card contains only live time, full date, the navigable monthly
-calendar with today highlight, and compact focus timer presets/start/pause/reset.
-Media stays in its own island. The calendar always reserves six week rows, so
-month navigation leaves card height steady. Measure that content at the target
-width, then add 16-point padding on both sides and a 12-point empty clickable
-bottom strip. Height is bounded by monitor space; only short monitors scroll.
-No extra media section creates dead space below the timer.
+The Date/Time card contains live time, full date, a centered six-row monthly
+calendar with an indigo today badge, Today, and World Clocks. Media stays in
+its own island. Calendar months reserve six week rows, so month navigation
+leaves card height steady. Measure content at the target width, then add
+16-point padding on both sides and a 12-point empty clickable bottom strip.
+Height is bounded by monitor space, and overflow scrolls. A background worker
+reads GNOME Clocks settings and time zones, then publishes cached rows with
+city time and signed local offset. The empty card opens GNOME Clocks to add
+locations; a populated card opens the same app. Both cards use dark slate fill.

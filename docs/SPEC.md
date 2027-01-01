@@ -23,7 +23,7 @@ Primary design goals:
 ### v0.2 (Media, System & Personal Ecosystem)
 - `zbus` background collectors poll MPRIS players on the session bus every second and the UPower display battery on the system bus every five seconds. Missing services and devices leave the corresponding UI empty.
 - The fixed-width Media pill cycles active player titles and artwork. Its card lists multiple sources, opens one source directly, and offers per-source volume plus painted playback controls. The system stats island shows battery percentage and charge state when a battery is present.
-- Clicking the clock morphs its island into an in-place Date/Time card with a live clock, navigable calendar, and focus timer. Media has its own card. Escape, a second pill click, or a click outside closes the active card.
+- Clicking the clock morphs its island into an in-place Date/Time card with a live clock, navigable calendar, Today card, and saved GNOME World Clocks. Media has its own card. Escape, a second pill click, or a click outside closes the active card.
 - An optional `khoai-fish` pill checks the exact process name and toggles it with SIGTERM or a detached spawn.
 
 ## 3. Tech Stack
@@ -213,7 +213,7 @@ The panel code remains available for a future entry point; no island opens it by
 
 ### Dashboard (`src/ui/dashboard.rs`)
 
-The Date/Time card is rounded and drawn inside the main bar viewport with the active appearance colors, a more opaque background, and a thin border. Its width is measured for the seven-column calendar and timer controls; its height follows content with six reserved calendar rows plus balanced padding and a narrow empty bottom strip. Month navigation keeps card height steady, with no vertical scrollbar on normal monitors; content scrolls only when the monitor is too short for the full card. The collapsed clock text is hidden while expanded. A large live clock and muted full date lead the card. The calendar has previous and next month buttons, muted weekday headers, and a rounded accent highlight for today. The compact Focus Timer offers 5, 15, and 25 minute presets with Start/Pause and Reset. Clicking the bottom strip, pressing Escape, clicking the clock again, or clicking outside closes the card.
+The Date/Time card is rounded and drawn inside the main bar viewport with the active appearance colors, a more opaque background, and a thin border. Its width is measured for the seven-column calendar and date; its height follows content with six reserved calendar rows plus balanced padding and a narrow empty bottom strip. Month navigation keeps card height steady, and content scrolls when the measured card exceeds monitor space. The collapsed clock text is hidden while expanded. A muted weekday and live time sit above the full date. Previous and next month buttons frame a Sunday-first calendar whose actual grid width is centered within the available card width. Adjacent-month days are dimmed and today has a solid indigo badge. The rounded dark slate Today and World Clocks cards share the inner width. World Clocks reads saved GNOME Clocks locations on a background worker and shows an Add world clocks button when empty, or city, current HH:MM, and signed local offset rows when populated. Clicking the World Clocks card queues a detached GNOME Clocks launch. Clicking the bottom strip, pressing Escape, clicking the clock again, or clicking outside closes the card.
 
 ## 8. Non-Functional Requirements
 

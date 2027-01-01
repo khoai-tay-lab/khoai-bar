@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,7 @@ pub struct Snapshot {
     pub auto_rotate: Option<bool>,
     pub networks: Vec<WifiNetwork>,
     pub devices: Vec<BluetoothDevice>,
+    pub wifi_connecting: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -236,11 +238,26 @@ pub enum Request {
     PowerMenu,
 }
 
-pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
+pub fn spawn() -> (Receiver<Snapshot>, SyncSender<Request>) {
     let (snapshot_sender, snapshot_receiver) = mpsc::channel();
-    let (request_sender, request_receiver) = mpsc::channel();
+    let (request_sender, request_receiver) = mpsc::sync_channel(128);
     thread::spawn(move || {
+        let (wifi_done_sender, wifi_done_receiver) = mpsc::channel();
+        let (wifi_request_sender, wifi_request_receiver) = mpsc::sync_channel::<String>(1);
+        thread::spawn(move || {
+            while let Ok(ssid) = wifi_request_receiver.recv() {
+                if let Err(error) =
+                    nmcli_output(&["dev", "wifi", "connect", &ssid], Duration::from_secs(13))
+                {
+                    eprintln!("khoai-bar: Wi-Fi connection failed: {error}");
+                }
+                if wifi_done_sender.send(()).is_err() {
+                    break;
+                }
+            }
+        });
         let mut open = false;
+        let mut connecting = None;
         let mut pending = VecDeque::new();
         let mut snapshot = load_cached_snapshot();
         let mut last_saved = String::new();
@@ -251,9 +268,25 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
         }
         let mut next_poll = Instant::now() + Duration::from_secs(10);
         loop {
-            let request = pending.pop_front().map(Ok).unwrap_or_else(|| {
-                request_receiver.recv_timeout(next_poll.saturating_duration_since(Instant::now()))
-            });
+            let wifi_done = wifi_done_receiver.try_recv().is_ok();
+            if wifi_done {
+                connecting = None;
+                snapshot.wifi_connecting = None;
+                if snapshot_sender.send(snapshot.clone()).is_err() {
+                    break;
+                }
+            }
+            let request = if wifi_done {
+                Err(mpsc::RecvTimeoutError::Timeout)
+            } else {
+                pending.pop_front().map(Ok).unwrap_or_else(|| {
+                    request_receiver.recv_timeout(
+                        next_poll
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(250)),
+                    )
+                })
+            };
             match request {
                 Ok(Request::SetOpen(next)) => {
                     open = next;
@@ -287,6 +320,31 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
                         brightness()
                     };
                 }
+                Ok(Request::SetKeyboard { device, mut level }) => {
+                    while let Ok(request) = request_receiver.try_recv() {
+                        match request {
+                            Request::SetKeyboard {
+                                device: next_device,
+                                level: next_level,
+                            } if next_device == device => level = next_level,
+                            other => pending.push_back(other),
+                        }
+                    }
+                    if let Err(error) = set_keyboard(&device, level) {
+                        eprintln!("khoai-bar: keyboard backlight: {error}");
+                    }
+                    snapshot.keyboard = keyboard();
+                }
+                Ok(Request::ConnectWifi(ssid)) => {
+                    if connecting.is_none() && wifi_request_sender.try_send(ssid.clone()).is_ok() {
+                        connecting = Some(ssid);
+                        snapshot.wifi_connecting = connecting.clone();
+                        if snapshot_sender.send(snapshot.clone()).is_err() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 Ok(Request::ToggleBluetooth(enabled)) => {
                     toggle_bluetooth(enabled);
                     snapshot.bluetooth = bluetooth();
@@ -314,6 +372,9 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
                     next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if !wifi_done && Instant::now() < next_poll {
+                        continue;
+                    }
                     let fresh = collect(open);
                     snapshot = if open {
                         fresh
@@ -324,6 +385,7 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
+            snapshot.wifi_connecting = connecting.clone();
             save_cached_snapshot(&snapshot, &mut last_saved);
             if snapshot_sender.send(snapshot.clone()).is_err() {
                 break;
@@ -334,11 +396,80 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
 }
 
 fn output(program: &str, args: &[&str]) -> Option<String> {
+    if program == "nmcli" {
+        return nmcli_output(args, Duration::from_secs(3)).ok();
+    }
     let result = Command::new(program).args(args).output().ok()?;
     result
         .status
         .success()
         .then(|| String::from_utf8_lossy(&result.stdout).into_owned())
+}
+
+fn bounded_output(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let mut stdout = child.stdout.take().ok_or("missing stdout")?;
+    let mut stderr = child.stderr.take().ok_or("missing stderr")?;
+    let (stdout_sender, stdout_receiver) = mpsc::channel();
+    let (stderr_sender, stderr_receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout_sender.send(stdout.read_to_end(&mut bytes).map(|_| bytes));
+    });
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr_sender.send(stderr.read_to_end(&mut bytes).map(|_| bytes));
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err("timed out".to_owned());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(error.to_string());
+            }
+        }
+    };
+    let status = status?;
+    let stdout = stdout_receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| "stdout read timed out")?
+        .map_err(|error| error.to_string())?;
+    let stderr = stderr_receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| "stderr read timed out")?
+        .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(String::from_utf8_lossy(&stdout).into_owned())
+    } else {
+        let detail = String::from_utf8_lossy(&stderr);
+        Err(detail
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map(str::trim)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("exit status {status}")))
+    }
+}
+
+fn nmcli_output(args: &[&str], wait: Duration) -> Result<String, String> {
+    let wait_secs = wait.as_secs().to_string();
+    let mut bounded_args = vec!["--wait", wait_secs.as_str()];
+    bounded_args.extend_from_slice(args);
+    bounded_output("nmcli", &bounded_args, wait + Duration::from_secs(2))
 }
 
 fn bluetooth_command(program: &str, args: &[&str], action: &str) -> Option<String> {
@@ -398,10 +529,29 @@ fn bluetooth_soft_blocked(state: &str) -> bool {
 }
 
 fn collect(open: bool) -> Snapshot {
+    let wifi = wifi();
+    let mut networks = if open { networks() } else { Vec::new() };
+    if open && wifi.connected {
+        for network in &mut networks {
+            network.active = network.ssid == wifi.ssid;
+        }
+        if !networks.iter().any(|network| network.active) {
+            networks.insert(
+                0,
+                WifiNetwork {
+                    ssid: wifi.ssid.clone(),
+                    signal: wifi.signal,
+                    active: true,
+                    ..WifiNetwork::default()
+                },
+            );
+            networks.truncate(12);
+        }
+    }
     Snapshot {
         compact_ready: true,
         detailed_ready: open,
-        wifi: wifi(),
+        wifi,
         bluetooth: bluetooth(),
         volume: volume(),
         brightness: open.then(brightness).flatten(),
@@ -439,8 +589,9 @@ fn collect(open: bool) -> Snapshot {
                 .map(|v| !v)
             })
             .flatten(),
-        networks: if open { networks() } else { Vec::new() },
+        networks,
         devices: if open { devices() } else { Vec::new() },
+        wifi_connecting: None,
     }
 }
 
@@ -639,27 +790,124 @@ fn set_brightness(level: u8, allow_auth: bool) -> bool {
 }
 
 fn keyboard() -> Option<KeyboardStatus> {
-    let entry = fs::read_dir("/sys/class/leds")
+    keyboard_sysfs().or_else(keyboard_upower)
+}
+
+fn keyboard_sysfs() -> Option<KeyboardStatus> {
+    fs::read_dir("/sys/class/leds")
         .ok()?
         .flatten()
-        .find(|entry| {
+        .filter(|entry| {
             entry
                 .file_name()
                 .to_string_lossy()
                 .contains("kbd_backlight")
-        })?;
-    let device = entry.file_name().to_string_lossy().into_owned();
-    let max = fs::read_to_string(entry.path().join("max_brightness"))
-        .ok()?
+        })
+        .find_map(|entry| {
+            let device = entry.file_name().to_string_lossy().into_owned();
+            let max = fs::read_to_string(entry.path().join("max_brightness"))
+                .ok()?
+                .trim()
+                .parse::<u8>()
+                .ok()?;
+            let level = fs::read_to_string(entry.path().join("brightness"))
+                .ok()?
+                .trim()
+                .parse::<u8>()
+                .ok()?;
+            (max > 0).then_some(KeyboardStatus {
+                device,
+                level: level.min(max),
+                max,
+            })
+        })
+}
+
+fn upower_keyboard_call(method: &str, args: &[&str]) -> Result<String, String> {
+    let mut command = vec![
+        "call",
+        "--system",
+        "--dest",
+        "org.freedesktop.UPower",
+        "--object-path",
+        "/org/freedesktop/UPower/KbdBacklight",
+        "--method",
+        method,
+    ];
+    command.extend_from_slice(args);
+    bounded_output("gdbus", &command, Duration::from_secs(3))
+}
+
+fn upower_keyboard_value(method: &str) -> Option<u8> {
+    let reply = upower_keyboard_call(method, &[]).ok()?;
+    let value = reply
         .trim()
-        .parse::<u8>()
+        .trim_start_matches('(')
+        .trim_start_matches("uint32 ")
+        .split(|ch: char| !ch.is_ascii_digit())
+        .next()?
+        .parse::<u16>()
         .ok()?;
-    let level = fs::read_to_string(entry.path().join("brightness"))
-        .ok()?
-        .trim()
-        .parse::<u8>()
-        .ok()?;
-    Some(KeyboardStatus { device, level, max })
+    u8::try_from(value).ok()
+}
+
+fn keyboard_upower() -> Option<KeyboardStatus> {
+    let max = upower_keyboard_value("org.freedesktop.UPower.KbdBacklight.GetMaxBrightness")?;
+    let level = upower_keyboard_value("org.freedesktop.UPower.KbdBacklight.GetBrightness")?;
+    (max > 0).then_some(KeyboardStatus {
+        device: ":upower:".to_owned(),
+        level: level.min(max),
+        max,
+    })
+}
+
+fn set_keyboard(device: &str, level: u8) -> Result<(), String> {
+    let sysfs = keyboard_sysfs();
+    let upower_status = (device == ":upower:").then(keyboard_upower).flatten();
+    let max = if device == ":upower:" {
+        upower_status.as_ref().map(|status| status.max)
+    } else {
+        sysfs
+            .as_ref()
+            .filter(|status| status.device == device)
+            .map(|status| status.max)
+    }
+    .ok_or("device unavailable")?;
+    let level = level.min(max);
+    let mut write_errors = Vec::new();
+    if device != ":upower:" {
+        let path = PathBuf::from("/sys/class/leds")
+            .join(device)
+            .join("brightness");
+        match fs::write(&path, level.to_string()) {
+            Ok(()) => return Ok(()),
+            Err(error) => write_errors.push(format!("sysfs: {error}")),
+        }
+        let device_arg = format!("--device={device}");
+        match bounded_output(
+            "brightnessctl",
+            &[&device_arg, "set", &level.to_string()],
+            Duration::from_secs(3),
+        ) {
+            Ok(_) => return Ok(()),
+            Err(error) => write_errors.push(format!("brightnessctl: {error}")),
+        }
+    }
+    let upower = upower_status.or_else(keyboard_upower).ok_or_else(|| {
+        if write_errors.is_empty() {
+            "UPower keyboard unavailable".to_owned()
+        } else {
+            format!("{}; UPower keyboard unavailable", write_errors.join("; "))
+        }
+    })?;
+    let converted =
+        ((level as u16 * upower.max as u16 + max as u16 / 2) / max as u16).min(upower.max as u16);
+    upower_keyboard_call(
+        "org.freedesktop.UPower.KbdBacklight.SetBrightness",
+        &[&converted.to_string()],
+    )
+    .map(|_| ())
+    .map_err(|error| format!("write failed: {error}"))
 }
 
 fn split_nmcli(line: &str) -> Vec<String> {
@@ -684,8 +932,6 @@ fn networks() -> Vec<WifiNetwork> {
     let Some(text) = output(
         "nmcli",
         &[
-            "--wait",
-            "3",
             "-t",
             "-f",
             "SSID,SIGNAL,SECURITY,ACTIVE",
@@ -698,21 +944,32 @@ fn networks() -> Vec<WifiNetwork> {
     ) else {
         return Vec::new();
     };
+    parse_networks(&text)
+}
+
+fn parse_networks(text: &str) -> Vec<WifiNetwork> {
     let mut rows = Vec::new();
     for line in text.lines() {
         let fields = split_nmcli(line);
-        if fields.len() < 4
-            || fields[0].is_empty()
-            || rows.iter().any(|r: &WifiNetwork| r.ssid == fields[0])
-        {
+        if fields.len() < 4 || fields[0].is_empty() {
             continue;
         }
-        rows.push(WifiNetwork {
+        let network = WifiNetwork {
             ssid: fields[0].clone(),
             signal: fields[1].parse::<u8>().unwrap_or(0).min(100),
             security: fields[2].clone(),
             active: fields[3] == "yes",
-        });
+        };
+        if let Some(previous) = rows
+            .iter_mut()
+            .find(|row: &&mut WifiNetwork| row.ssid == network.ssid)
+        {
+            if network.active || !previous.active && network.signal > previous.signal {
+                *previous = network;
+            }
+        } else {
+            rows.push(network);
+        }
     }
     rows.sort_by_key(|r| (!r.active, std::cmp::Reverse(r.signal)));
     rows.truncate(12);
@@ -743,14 +1000,32 @@ fn devices() -> Vec<BluetoothDevice> {
         .collect()
 }
 
-fn launch(program: &str, args: &[&str]) -> bool {
-    Command::new(program)
+fn launch(program: &str, args: &[&str]) -> std::io::Result<()> {
+    let mut command = Command::new(program);
+    command
         .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .is_ok()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    let mut child = command.spawn()?;
+    let name = program.to_owned();
+    thread::spawn(move || match child.wait() {
+        Ok(status) if !status.success() => {
+            eprintln!("khoai-bar: {name} exited with {status}");
+        }
+        Err(error) => eprintln!("khoai-bar: {name} wait failed: {error}"),
+        _ => {}
+    });
+    Ok(())
 }
 
 fn wifi() -> WifiStatus {
@@ -881,10 +1156,7 @@ fn handle(request: Request) {
         Request::CommitBrightness(level) => {
             let _ = set_brightness(level, true);
         }
-        Request::SetKeyboard { device, level } => {
-            let value = level.to_string();
-            let _ = output("brightnessctl", &["-d", &device, "set", &value]);
-        }
+        Request::SetKeyboard { .. } => unreachable!("keyboard request handled by worker loop"),
         Request::SetPowerMode(mode) => {
             if ["performance", "balanced", "power-saver"].contains(&mode.as_str()) {
                 let _ = output("powerprofilesctl", &["set", &mode]);
@@ -926,11 +1198,11 @@ fn handle(request: Request) {
                 ],
             );
         }
-        Request::ConnectWifi(ssid) => {
-            let _ = output("nmcli", &["--wait", "15", "dev", "wifi", "connect", &ssid]);
-        }
+        Request::ConnectWifi(_) => unreachable!("Wi-Fi request handled by worker loop"),
         Request::ScanWifi => {
-            let _ = output("nmcli", &["--wait", "3", "dev", "wifi", "rescan"]);
+            if let Err(error) = nmcli_output(&["dev", "wifi", "rescan"], Duration::from_secs(3)) {
+                eprintln!("khoai-bar: Wi-Fi scan failed: {error}");
+            }
         }
         Request::ToggleDevice { address, connected } => {
             let _ = output(
@@ -938,9 +1210,29 @@ fn handle(request: Request) {
                 &[if connected { "disconnect" } else { "connect" }, &address],
             );
         }
-        Request::LaunchScreenshot => {
-            let _ = launch("gnome-screenshot", &["-i"]);
-        }
+        Request::LaunchScreenshot => match launch("gnome-screenshot", &["-i"]) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Err(error) = launch(
+                    "gdbus",
+                    &[
+                        "call",
+                        "--session",
+                        "--dest",
+                        "org.freedesktop.portal.Desktop",
+                        "--object-path",
+                        "/org/freedesktop/portal/desktop",
+                        "--method",
+                        "org.freedesktop.portal.Screenshot.Screenshot",
+                        "",
+                        "{'interactive': <true>}",
+                    ],
+                ) {
+                    eprintln!("khoai-bar: screenshot launch failed: {error}");
+                }
+            }
+            Err(error) => eprintln!("khoai-bar: screenshot launch failed: {error}"),
+        },
         Request::LaunchSettings => {
             let _ = launch("gnome-control-center", &[]);
         }
@@ -950,7 +1242,7 @@ fn handle(request: Request) {
             }
         }
         Request::LockSession => {
-            if !launch("loginctl", &["lock-session"]) {
+            if launch("loginctl", &["lock-session"]).is_err() {
                 let _ = launch("gnome-screensaver-command", &["-l"]);
             }
         }
@@ -962,7 +1254,24 @@ fn handle(request: Request) {
 
 #[cfg(test)]
 mod tests {
-    use super::{bluetooth_soft_blocked, parse_xrandr_brightness};
+    use super::{bluetooth_soft_blocked, bounded_output, parse_networks, parse_xrandr_brightness};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn subprocess_timeout_kills_stalled_command() {
+        let started = Instant::now();
+        let result = bounded_output("sleep", &["2"], Duration::from_millis(100));
+        assert_eq!(result.unwrap_err(), "timed out");
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn active_network_wins_when_access_points_share_an_ssid() {
+        let networks = parse_networks("Cafe:80:WPA2:no\nCafe:45:WPA2:yes\n");
+        assert_eq!(networks.len(), 1);
+        assert!(networks[0].active);
+        assert_eq!(networks[0].signal, 45);
+    }
 
     #[test]
     fn detects_bluetooth_soft_block_without_matching_hard_block() {

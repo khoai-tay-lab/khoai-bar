@@ -23,7 +23,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, including XInput, resvg and usvg for bundled Lucide icons, and PNG, JPEG, and WebP artwork decoding; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place cards, centered App Dock, manual visibility, and system modules. The system worker starts with Top process scanning disabled and receives the active-view signal from the bar.",
+      "description": "Defines Rust dependencies and version, including XInput, resvg and usvg for bundled Lucide icons, and PNG, JPEG, and WebP artwork decoding; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place cards, centered App Dock, manual visibility, and system modules. The system worker starts with Top process scanning disabled and receives the active-view signal from the bar. The dependency set includes roxmltree for GNOME location data, and startup initializes the world clocks worker. The project specification and design describe the centered calendar and GNOME World Clocks card in place of the former timer.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -45,7 +45,8 @@
         "fish-control",
         "dashboard",
         "app-dock",
-        "desktop-status"
+        "desktop-status",
+        "world-clocks"
       ],
       "invariants": [
         "The application targets Rust 2021 and Ubuntu X11.",
@@ -94,33 +95,39 @@
     "dashboard": {
       "id": "dashboard",
       "name": "Date and time card",
-      "description": "Renders a measured, bounded clock card in the main bar viewport with a live time and full date, navigable monthly calendar, rounded today highlight, and compact focus timer. The card scrolls on short monitors and keeps a narrow empty bottom click strip. Uses Smooth typography, secondary text hierarchy, 16-point padding, and rounded 28-point controls. The bottom click strip geometry spans the animated card width and stays outside its content clip. The calendar reserves six week rows so month changes keep card height steady, and scrolling is used only when the monitor cannot fit the full card. The open card relies on the bar's next-second clock repaint when its geometry is settled.",
+      "description": "Renders a measured, bounded date and time card with a muted weekday, full date, readable live clock, centered Sunday-first six-row calendar, solid indigo today badge, dark slate Today card, and an empty or populated World Clocks card. Each opening starts on the current local month. The card scrolls on short monitors and keeps a narrow empty bottom click strip. Its height remains stable when browsing months and repaints on clock ticks or fresh worker snapshots.",
       "files": [
         "src/ui/dashboard.rs"
       ],
       "dependsOn": [
         "configuration",
-        "smooth-design"
+        "smooth-design",
+        "world-clocks"
       ],
       "invariants": [
         "Escape, a second clock click, and left or right clicks outside the card and anchor pill close the card.",
-        "Timer presets, pause, and reset keep countdown state consistent.",
-        "The card width accounts for the seven-column calendar grid, date, timer controls, scrollbar, and balanced horizontal padding.",
         "The card height follows measured content plus balanced padding and a narrow bottom click strip, subject to monitor height.",
         "Card content stays inside the expanded card in the main bar viewport.",
         "The collapsed clock content is absent while the card is expanded and returns only after the card has collapsed.",
         "The empty bottom strip closes the card on click and has no visible Close control.",
-        "Clock, timer, and calendar paint after the card fill on the same layer with full opacity and an inner clip rect contained by the animated card.",
         "Media information and playback controls remain outside the clock card.",
         "The bottom click strip spans the animated card width and remains outside the content clip.",
-        "Every month reserves six calendar rows, keeping card height steady and Focus Timer controls visible.",
-        "The card uses a ScrollArea only when the measured six-row content exceeds available monitor height."
+        "The card uses a ScrollArea only when measured content exceeds available monitor height.",
+        "The calendar starts on Sunday, displays all 42 dates including dimmed adjacent-month days, and highlights today with a solid high-contrast indigo circle.",
+        "Each Clock card opening starts the calendar on the current local month; month navigation remains available while open.",
+        "Clock, calendar, Today, and World Clocks content paint after the card fill on the same layer with full opacity and an inner clip rect contained by the animated card.",
+        "Every month reserves six calendar rows, keeping card height steady while browsing months.",
+        "The live time remains readable beside the weekday, and the World Clocks card has bottom breathing room.",
+        "The calendar grid uses its actual seven-column width, centered with equal margins inside the available inner width and never crosses the right edge.",
+        "The Today and World Clocks sections use equal-width rounded dark slate surfaces with symmetric side padding and readable light text.",
+        "An empty saved-clock list shows an Add world clocks button; a populated list shows a muted World Clocks header and one city, HH:MM, and signed local-offset row per saved clock.",
+        "The World Clocks card queues GNOME Clocks launch without blocking the UI thread."
       ]
     },
     "desktop-status": {
       "id": "desktop-status",
       "name": "Desktop network, Bluetooth, and audio status",
-      "description": "Polls compact network, Bluetooth, and audio state on a worker and expanded Quick Settings controls only while open. Restores a small XDG cache snapshot at startup, retains expanded values between openings, and saves changes on the worker. Unknown uncached controls show a neutral loading state until their first real refresh. Wi-Fi, Bluetooth, brightness, power, session, and desktop actions remain background operations.",
+      "description": "Polls compact network, Bluetooth, and audio state on a worker and expanded Quick Settings controls only while open. Restores and saves the XDG cache snapshot. Wi-Fi commands have hard deadlines, and connections complete on a separate task before the worker refreshes and publishes state. Keyboard backlight uses sysfs, brightnessctl, and UPower fallbacks with reported failures. Screenshot and other session actions launch detached with null standard streams. Wi-Fi connect requests use one dedicated worker, a 15-second process deadline, noninteractive input, and completion-driven spinner state; refreshed network rows prioritize the active SSID.",
       "files": [
         "src/collectors/status.rs"
       ],
@@ -135,12 +142,14 @@
         "Screen brightness reads sysfs first, then GNOME Power Screen, and uses XRandR only when no hardware backlight interface exists.",
         "Brightness writes and subprocesses run on the worker; drag requests are throttled and coalesced, and privileged fallback is attempted only on release.",
         "Quick Settings footer panel launches run on the background worker and accept only supported GNOME panels.",
-        "Wi-Fi scans and connections run only on the status worker, use bounded NetworkManager waits, and publish snapshots through the channel without UI-thread subprocesses or subprocess-held mutexes.",
+        "Wi-Fi scans run on the status polling worker and connections run on a dedicated detached status worker; both use bounded NetworkManager waits and publish snapshots through channels without UI-thread subprocesses or subprocess-held mutexes.",
         "Bluetooth power-on unblocks a soft rfkill block before using bluetoothctl; failures are logged concisely and refreshed power state is published before device enumeration.",
         "Status pill wheel volume changes are processed on the worker and clamp to zero through one hundred percent.",
         "A closed-card compact refresh retains the most recently known expanded control values without polling expanded-only services.",
         "Cached status is read on startup and persisted atomically after worker changes; cached percentages are clamped to supported ranges.",
-        "Compact and detailed readiness are tracked separately so unknown uncached values are not presented as off or unavailable before their first refresh."
+        "Compact and detailed readiness are tracked separately so unknown uncached values are not presented as off or unavailable before their first refresh.",
+        "Every nmcli process has null stdin, redirected output, and a hard deadline; a timed-out process is killed and connection failures are logged.",
+        "Wi-Fi connection state is published at start and completion, and a completed connection refreshes the network list with the active SSID marked."
       ]
     },
     "fish-control": {
@@ -180,7 +189,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. The Status pill, Quick Settings card, inline drawers, and unified Volume OSD use bundled Lucide SVG icons rasterized with resvg and cached at physical pixel size. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Cached status or neutral loading controls, indigo tiles, inline drawers, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force. The Status pill and Quick Settings battery header share a proportional white battery fill inside the bundled Lucide outline, with a centered white Lucide bolt and dark cutout inside the body while charging. Quick Settings split-pill chevrons reflect open drawers, compact drawers omit repeated headers, connected Wi-Fi labels carry adjacent checkmarks, and Power Mode uses mode-specific gauge needles in both the tile and drawer.",
+      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. The Status pill, Quick Settings card, inline drawers, and unified Volume OSD use bundled Lucide SVG icons rasterized with resvg and cached at physical pixel size. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Cached status or neutral loading controls, indigo tiles, inline drawers, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force. The Status pill and Quick Settings battery header share a proportional white battery fill inside the bundled Lucide outline, with a centered white Lucide bolt and dark cutout inside the body while charging. Quick Settings split-pill chevrons reflect open drawers, compact drawers omit repeated headers, connected Wi-Fi labels carry adjacent checkmarks, and Power Mode uses mode-specific gauge needles in both the tile and drawer. Status controls use bounded nonblocking requests, and the Wi-Fi drawer spinner follows worker connection state through completion. The Date and Time card uses crisp in-process Lucide chevrons for monthly navigation, mirroring the bundled right chevron for the left direction when the separate asset is unavailable. Opening the Clock card resets its viewed calendar month to the current local month. The Date and Time card consumes cached world clock snapshots and queues GNOME Clocks launches without blocking the UI thread.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -230,7 +239,8 @@
         "dashboard",
         "app-dock",
         "desktop-status",
-        "smooth-design"
+        "smooth-design",
+        "world-clocks"
       ],
       "invariants": [
         "The root viewport clears to transparent.",
@@ -309,7 +319,12 @@
         "The Volume OSD adds no detached pill, duplicate speaker glyph, or independent input rectangle.",
         "Status pill hover never shows a tooltip over its controls or Volume OSD.",
         "Quick Settings split-pill chevrons point down while their matching drawer is open and right while closed.",
-        "Quick Settings inline drawers omit redundant badge and title headers, keep pending feedback by the footer, place the connected Wi-Fi check beside its SSID, and use left, center, and right gauge needles consistently for Power Saver, Balanced, and Performance."
+        "Quick Settings inline drawers omit redundant badge and title headers, keep pending feedback by the footer, place the connected Wi-Fi check beside its SSID, and use left, center, and right gauge needles consistently for Power Saver, Balanced, and Performance.",
+        "UI status controls enqueue commands only with bounded nonblocking try_send and consume status snapshots with try_recv; Wi-Fi clicks never wait for a subprocess or lock worker-owned state.",
+        "The Wi-Fi drawer spinner follows the worker's connection state until success, failure, or timeout, and the connected SSID has an adjacent Lucide check.",
+        "Calendar month navigation uses the shared in-process Lucide SVG renderer.",
+        "Opening the Clock card from its pill or a different card resets the viewed calendar month to the current local month.",
+        "World clock snapshots wake the root viewport, and the UI consumes them and queues GNOME Clocks launches without blocking."
       ]
     },
     "media-playback": {
@@ -376,7 +391,7 @@
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry and collector registration",
-      "description": "Registers background collectors and publishes configurable CPU and RAM samples with bounded CPU history. While Top CPU or Top RAM is open, the system worker scans real processes and ranks up to five executable groups for each metric about every two seconds, independently of the system sample interval. Process rankings are cleared when the Top view closes.",
+      "description": "Registers background collectors and publishes configurable CPU and RAM samples with bounded CPU history. While Top CPU or Top RAM is open, the system worker scans real processes and ranks up to five executable groups for each metric about every two seconds, independently of the system sample interval. Process rankings are cleared when the Top view closes. The collector registry also exposes the background GNOME world clocks worker.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -386,7 +401,8 @@
         "battery-status",
         "fish-control",
         "app-dock",
-        "desktop-status"
+        "desktop-status",
+        "world-clocks"
       ],
       "invariants": [
         "System polling never blocks the UI thread.",
@@ -395,6 +411,23 @@
         "Process scans and ranking never block the UI thread.",
         "While a Top process view is active, Top CPU and Top RAM snapshots each contain at most five executable groups formed from real processes, excluding threads, and refresh about every two seconds.",
         "Top CPU and Top RAM process scans occur only while a Top process view is active."
+      ]
+    },
+    "world-clocks": {
+      "id": "world-clocks",
+      "name": "GNOME world clocks worker",
+      "description": "Reads saved GNOME Clocks locations on a background worker. It prefers an explicit IANA timezone in the saved GVariant, then resolves station codes or city names through installed libgweather location XML with DTD support and the system time zone table. It publishes current city times and signed local offsets and launches GNOME Clocks through a detached worker command.",
+      "files": [
+        "src/collectors/world_clocks.rs"
+      ],
+      "dependsOn": null,
+      "invariants": [
+        "GSettings reads, time zone lookup, date formatting subprocesses, and GNOME Clocks launches never block the UI thread.",
+        "Missing gsettings, unreadable settings, and empty saved locations produce an empty clock snapshot without panicking.",
+        "Each saved location retains a row; valid time zones show the current HH:MM and a signed offset relative to local time.",
+        "GNOME Clocks launches in a detached session with null standard streams.",
+        "Installed libgweather 4 or legacy Locations.xml files are parsed offline with their DOCTYPE accepted, so known stations such as HEGN resolve to their IANA time zone.",
+        "Unresolved or unavailable time zones emit a concise log line once per worker session instead of silently displaying a placeholder."
       ]
     },
     "x11-integration": {

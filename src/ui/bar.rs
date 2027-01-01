@@ -1,5 +1,5 @@
 use crate::collectors::system::Snapshot;
-use crate::collectors::{apps, fish, media, power, status};
+use crate::collectors::{apps, fish, media, power, status, world_clocks};
 use crate::config::{Appearance, Config, ConfigStore};
 use crate::platform::x11::{Monitor, PointerZones, X11Platform};
 use crate::theme::{
@@ -236,7 +236,7 @@ pub struct BarApp {
     battery_receiver: mpsc::Receiver<Option<power::Snapshot>>,
     battery_snapshot: Option<power::Snapshot>,
     status_receiver: mpsc::Receiver<status::Snapshot>,
-    status_commands: mpsc::Sender<status::Request>,
+    status_commands: mpsc::SyncSender<status::Request>,
     status_snapshot: status::Snapshot,
     status_card_open: bool,
     volume_osd: Option<VolumeOsd>,
@@ -248,6 +248,8 @@ pub struct BarApp {
     dock_apps: Vec<apps::App>,
     icon_cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
     dashboard: Arc<Mutex<DashboardState>>,
+    world_clock_receiver: mpsc::Receiver<Vec<world_clocks::Clock>>,
+    world_clock_commands: mpsc::SyncSender<world_clocks::Request>,
     attached: bool,
     last_config_poll: Instant,
     last_window_poll: Instant,
@@ -294,6 +296,7 @@ impl BarApp {
         let (art_requests, art_receiver) = media::spawn_art();
         let battery_receiver = power::spawn();
         let (status_receiver, status_commands) = status::spawn();
+        let (world_clock_receiver, world_clock_commands) = world_clocks::spawn();
         let (fish_receiver, fish_request) = fish::spawn(
             config.current.modules.khoai_fish.command.clone(),
             config.current.modules.khoai_fish.enabled,
@@ -310,6 +313,8 @@ impl BarApp {
             snapshot: Snapshot::default(),
             media_receiver: wake_receiver(media_receiver, ctx.clone()),
             dashboard: Arc::new(Mutex::new(DashboardState::new())),
+            world_clock_receiver: wake_receiver(world_clock_receiver, ctx.clone()),
+            world_clock_commands,
             media_commands,
             media_discovered: Vec::new(),
             media_snapshots: Vec::new(),
@@ -362,6 +367,12 @@ impl BarApp {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(clocks) = self.world_clock_receiver.try_recv() {
+            self.dashboard
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .world_clocks = clocks;
+        }
         while let Ok(snapshot) = self.stats_receiver.try_recv() {
             self.snapshot = snapshot;
         }
@@ -917,7 +928,7 @@ impl BarApp {
                 {
                     let _ = self
                         .status_commands
-                        .send(status::Request::SetVolume(osd.percent));
+                        .try_send(status::Request::SetVolume(osd.percent));
                     osd.last_sent_at = now;
                     osd.last_sent_percent = osd.percent;
                 }
@@ -1787,7 +1798,7 @@ impl eframe::App for BarApp {
                                     Some(motion::PANEL),
                                 );
                             }
-                            let _ = self.status_commands.send(status::Request::AdjustVolume(
+                            let _ = self.status_commands.try_send(status::Request::AdjustVolume(
                                 if scroll > 0.0 { 5 } else { -5 },
                             ));
                             ctx.request_repaint();
@@ -2049,6 +2060,9 @@ impl eframe::App for BarApp {
                             if next_card == "telemetry" {
                                 self.telemetry_view = cards::TelemetryView::Overview;
                             }
+                            if next_card == "clock" {
+                                dashboard.reset_view_month();
+                            }
                             dashboard.open = true;
                         } else {
                             if !dashboard.open && island.id == "media" {
@@ -2060,6 +2074,9 @@ impl eframe::App for BarApp {
                             }
                             if !dashboard.open && island.id == "telemetry" {
                                 self.telemetry_view = cards::TelemetryView::Overview;
+                            }
+                            if !dashboard.open && island.id == "clock" {
+                                dashboard.reset_view_month();
                             }
                             dashboard.open = !dashboard.open;
                         }
@@ -2090,13 +2107,17 @@ impl eframe::App for BarApp {
                     if let Some(card) = card {
                         if dashboard::content_rect(card).is_some() {
                             if active_card == "clock" {
-                                dashboard::show(
+                                if dashboard::show(
                                     ui,
                                     &self.dashboard,
                                     &appearance,
                                     card,
                                     content_height > card_height + 0.5,
-                                );
+                                ) {
+                                    let _ = self
+                                        .world_clock_commands
+                                        .try_send(world_clocks::Request::Open);
+                                }
                             } else {
                                 let settled =
                                     self.card_morph.as_ref().is_some_and(|m| m.settled(now));
@@ -2210,10 +2231,13 @@ impl eframe::App for BarApp {
         let status_card_open =
             (expanded || self.card_progress > 0.0) && self.active_card == "system_stats";
         if status_card_open != self.status_card_open {
-            self.status_card_open = status_card_open;
-            let _ = self
+            if self
                 .status_commands
-                .send(status::Request::SetOpen(status_card_open));
+                .try_send(status::Request::SetOpen(status_card_open))
+                .is_ok()
+            {
+                self.status_card_open = status_card_open;
+            }
         }
         if self.media_pill_visual.active(now) || self.media_card_visual.active(now) {
             ctx.request_repaint();

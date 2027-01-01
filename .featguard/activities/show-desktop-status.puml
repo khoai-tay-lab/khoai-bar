@@ -20,6 +20,7 @@ endif
 :Click the status pill to expand the shared five-spring card;
 :Paint the compact battery header with the same proportional outline and a centered white bolt over a dark cutout when charging;
 :Paint circular screenshot, settings, lock, and power buttons with cached Lucide SVG textures at physical pixel size;
+:Queue Screenshot on the status worker, launch GNOME Screenshot in a detached session with null streams, use the interactive desktop portal if unavailable, and report launch failures;
 :Paint a level-selected Lucide speaker and Lucide sun beside thin rounded sliders;
 :Move the brightness thumb immediately and throttle drag requests;
 :Paint eight compact tiles in two equal columns with charcoal inactive fills, deep indigo active fills, thin symbols, and exact pill hover corners;
@@ -39,12 +40,13 @@ if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
   :Place the active Wi-Fi check beside its SSID;
   :Use left, center, and right gauge needles for Power Saver, Balanced, and Performance in both drawer rows and the main tile;
   if (Keyboard drawer?) then (yes)
-    :Show a horizontal backlight slider;
+    :Read keyboard LED backlight from sysfs or UPower and show a horizontal slider only for a valid device;
+    :Coalesce level requests on the worker, write through sysfs or brightnessctl with UPower fallback, report failure, and publish the actual level;
   else (no)
     :Show a divider and a plain-text link to the corresponding GNOME Settings panel;
   endif
   if (List row or backlight slider used?) then (yes)
-    :Queue action on the status worker;
+    :Queue action with nonblocking try_send on the bounded status channel;
   endif
   if (Footer link clicked?) then (yes)
     :Launch the requested GNOME Settings panel on the status worker;
@@ -56,7 +58,11 @@ endif
 :Show no hover tooltip over the Status pill;
 :Use the single sampled expanded Status rectangle in X11 Shape Input;
 :Hold for about one and a half seconds after interaction, then spring-collapse without idle continuous repaint;
-:Bound Wi-Fi scan and connect commands on the status worker and publish snapshots by channel;
+:Run every nmcli command with null stdin, redirected output, and a hard deadline;
+:Queue Wi-Fi connect on one dedicated detached worker while status polling and other controls continue;
+:Publish the connecting state so the Wi-Fi spinner follows the worker;
+:Kill nmcli after the 15-second deadline and log failures;
+:On completion, clear the spinner and publish a fresh network list with the active SSID checked;
 :Before Bluetooth power-on, clear a soft rfkill block, report command failures, and publish refreshed power state;
 :Keep detailed status polling through the closing card morph;
 :Read brightness from sysfs, then GNOME Power Screen, then XRandR if no hardware backlight exists;

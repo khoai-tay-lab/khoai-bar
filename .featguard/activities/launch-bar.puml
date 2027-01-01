@@ -9,7 +9,7 @@ if (Reset UI requested?) then (yes)
 endif
 :Initialize manual_hidden to false;
 :Select XRandR target monitor;
-:Start background system, MPRIS, battery, Fish, and desktop status workers;
+:Start background system, MPRIS, battery, Fish, desktop status, and world clocks workers;
 :Load the cached Quick Settings status before the first UI paint;
 :Keep uncached controls in a neutral loading state until refreshed;
 :Wake the root viewport when workers publish snapshots;

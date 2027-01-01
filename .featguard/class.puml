@@ -186,6 +186,7 @@ class DesktopStatusSnapshot {
   +auto_rotate: Option<bool>
   +networks: Vec<WifiNetwork>
   +devices: Vec<BluetoothDevice>
+  +wifi_connecting: Option<String>
 }
 class CachedStatus {
   +compact_ready: bool
@@ -223,7 +224,7 @@ class "Brightness fallback" as BrightnessFallback {
   +set(level, allow_auth): bool
 }
 class "Desktop status worker" as DesktopStatus {
-  +spawn()
+  +spawn(): (Receiver<DesktopStatusSnapshot>, SyncSender<Request>)
   +set_open(open)
   +set_wifi(enabled)
   +set_volume(percent)
@@ -245,6 +246,14 @@ class "Desktop status worker" as DesktopStatus {
   +launch_session_action(action)
   +launch_settings_panel(panel)
 }
+class "Wi-Fi connect worker" as WifiConnectWorker {
+  +connect(ssid)
+  +notify_completion()
+}
+note right of WifiConnectWorker
+  A noninteractive nmcli child has a 15-second hard deadline.
+  It is killed on timeout and reports completion by channel.
+end note
 class BarApp {
   +active_card: String
   +manual_hidden: bool
@@ -266,6 +275,8 @@ class BarApp {
   +telemetry_view: TelemetryView
   +process_view_active: AtomicBool
   +status_card_open: bool
+  +world_clock_receiver: Receiver<Vec<WorldClock>>
+  +world_clock_commands: SyncSender<WorldClockRequest>
   +volume_osd: Option<VolumeOsd>
   +volume_osd_height: Animated
   +art_cache: HashMap<String, TextureHandle>
@@ -311,17 +322,30 @@ class PanelState {
   +open: bool
   +actions: Vec<Action>
 }
+class WorldClock {
+  +city: String
+  +time: String
+  +offset: String
+}
+enum WorldClockRequest {
+  Open
+}
+class "World clocks worker" as WorldClocksWorker {
+  +spawn(): (Receiver<Vec<WorldClock>>, SyncSender<WorldClockRequest>)
+  -read_clocks()
+  -load_zones()
+  -launch_clocks()
+}
 class DashboardState {
   +open: bool
   +content_height: f32
+  +world_clocks: Vec<WorldClock>
   +view_month: NaiveDate
-  +remaining(): Duration
-  +set_preset(minutes)
-  +pause()
+  +reset_view_month()
 }
 class "Dashboard renderer" as DashboardRenderer {
   +measure_height(ui, state, appearance, card_width): f32
-  +show(ui, state, appearance, card_rect, allow_scroll)
+  +show(ui, state, appearance, card_rect, allow_scroll): bool
 }
 class "GTK theme sync" as GtkTheme {
   +apply(appearance)
@@ -395,6 +419,7 @@ Power ..> BatterySnapshot
 Fish ..> KhoaiFishConfig
 Catalog ..> AppWindow
 Catalog ..> App
+DesktopStatus ..> WifiConnectWorker
 DesktopStatus ..> DesktopStatusSnapshot
 DesktopStatus ..> CachedStatus
 CachedStatus *-- WifiStatus
@@ -422,6 +447,10 @@ BarApp --> PanelState
 BarApp --> DashboardState
 BarApp ..> DashboardRenderer
 DashboardRenderer --> DashboardState
+DashboardState *-- WorldClock
+WorldClocksWorker ..> WorldClock
+WorldClocksWorker ..> WorldClockRequest
+BarApp ..> WorldClocksWorker
 BarApp ..> PointerZones
 BarApp ..> GtkTheme
 PanelState --> Config
@@ -533,6 +562,7 @@ enum Glyph {
   Keyboard
   Airplane
   Rotate
+  ChevronLeft
   Chevron
   ChevronDown
   Check
