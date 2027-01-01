@@ -25,6 +25,7 @@ endif
 :Paint a level-selected Lucide speaker and Lucide sun beside thin rounded sliders;
 :Move the brightness thumb immediately and throttle drag requests;
 :Paint eight compact tiles in two equal columns with charcoal inactive fills, deep indigo active fills, thin symbols, and exact pill hover corners;
+:Use a five-percent white lift on hovered tiles, action circles, and drawer rows while preserving active indigo fills;
 :Join split-pill main and chevron segments with a one-pixel divider;
 :Show a second tile line only for connected devices or power profile details;
 if (Tile main area clicked?) then (yes)

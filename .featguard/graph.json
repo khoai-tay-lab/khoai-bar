@@ -192,7 +192,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row, cards, centered App Dock, inline dock action strip, and icon-centered dock tooltips. The dock strip springs open to the right of an app icon, shifts later icons, and offers Pin or Unpin, optional New Window, and Close for running apps with bundled Lucide SVGs.",
+      "description": "Renders the fixed-bottom island row, cards, centered App Dock, inline dock action strip, and icon-centered dock tooltips. The dock strip springs open to the right of an app icon, shifts later icons, and offers Pin or Unpin, optional New Window, and Close for running apps with bundled Lucide SVGs. Multi-window dock previews show cached window titles and actions; hover surfaces use a subtle five-percent lift.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -271,7 +271,7 @@
         "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the opening or expanded Clock card has no whole-surface feedback overlay.",
         "A readable installed system font with Vietnamese coverage precedes egui default fonts when available.",
         "The separator line is centered between the last pinned app box and first temporary running app box.",
-        "Only running apps have underlines; the focused app underline is wider and brighter than unfocused running app underlines.",
+        "Only running apps have underlines; a single window uses the existing dash and multiple windows use two small marks; focused indicators remain brighter than unfocused indicators.",
         "The manual Hide/Pin island is square with width and height equal to bar height, a half-height corner radius, and centered graphics.",
         "The clock displays a compact date beside the configured time format.",
         "The card expands upward using Smooth panel and retreat springs across x, y, width, height, and corner radius, retaining position and velocity on interruption and keeping its bottom edge aligned to the bar row.",
@@ -333,10 +333,13 @@
         "Opening the Clock card from its pill or a different card resets the viewed calendar month to the current local month.",
         "World clock snapshots wake the root viewport, and the UI consumes them and queues GNOME Clocks launches without blocking.",
         "Airplane Mode uses the same indigo active tile fill and white foreground as other active tiles, updates immediately after a queued click, and reverts to worker state if confirmation does not arrive within twenty seconds.",
-        "Dock tooltips center on the hovered icon rectangle and clamp to the monitor width only at screen edges.",
+        "App name tooltips for fewer than two windows center on the hovered icon rectangle and clamp to the monitor width only at screen edges; apps with multiple windows show a centered, clamped preview.",
         "The dock action strip expands inside the pill after its app icon, shifts later icons with a spring, closes on action, outside click, Escape, or a second right-click, and stops continuous repaint when settled.",
         "Dock Pin and Unpin persist explicit pins; New Window spawns a detached launcher and Close sends an EWMH request only for running windows.",
-        "The dock pill and visible tooltip enter X11 Shape Input at their sampled positions while the row baseline stays fixed."
+        "The dock pill and visible tooltip or animated window preview enter X11 Shape Input at their sampled positions while the row baseline stays fixed.",
+        "Dock, action strip, Status, Clock, and Quick Settings hover surfaces add at most an approximately five-percent white lift while active indigo tiles remain distinct.",
+        "The multi-window preview uses cached X11 titles and window IDs, scrolls when needed, keeps a short pointer grace period, and dismisses on outside press, Escape, row focus, or action strip opening without idle repaint.",
+        "Preview row focus requests X11 activation; preview close buttons use the bundled Lucide x glyph and queue a nonblocking close request for only the selected window."
       ]
     },
     "media-playback": {
@@ -445,7 +448,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects the XRandR monitor, maintains dock hints, struts, and X11 Shape Input for pills, cards, the expanded dock, and its tooltip, observes global presses, tracks app windows, and sends EWMH activate or close requests to the window manager.",
+      "description": "Selects the XRandR monitor, maintains dock hints, struts, and X11 Shape Input for pills, cards, the expanded dock, and its tooltip, observes global presses, tracks app windows, and sends EWMH activate or close requests to the window manager. A dedicated X11 worker sends preview close requests without blocking the UI thread.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -465,7 +468,8 @@
         "The viewport remains stable during card animation while the card input shape changes; expansion never increases the collapsed bar strut reservation.",
         "Global left and right button observation does not grab or consume clicks destined for other windows.",
         "Close requests use _NET_CLOSE_WINDOW for the selected app windows without waiting for window termination.",
-        "The input shape includes the sampled expanded dock pill and visible dock tooltip while transparent gaps remain click-through."
+        "The input shape includes the sampled expanded dock pill and visible dock tooltip or window preview while transparent gaps remain click-through.",
+        "Preview close requests use a bounded nonblocking queue and a dedicated X11 worker, which sends _NET_CLOSE_WINDOW for only the selected window."
       ]
     }
   }

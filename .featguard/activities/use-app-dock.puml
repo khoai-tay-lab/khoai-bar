@@ -7,10 +7,22 @@ start
 :Merge pinned and running references and load app icons;
 :Center the dock pill on the selected monitor;
 :Keep dock height and row baseline fixed;
-:Draw Applications grid, centered app icons, running highlights, and underlines;
+:Draw Applications grid, centered app icons, running highlights, and a single dash or two marks for multiple windows;
 if (Pointer over app icon?) then (yes)
   :Measure the hovered icon rectangle;
-  :Center its tooltip above the pill and clamp at screen edges;
+  if (App has at least two windows and action strip is closed?) then (yes)
+    :Expand a compact dark window list upward from the icon and clamp it to the screen;
+    :Use cached X11 window titles with truncation, a five-percent row hover lift, and bundled Lucide close icons;
+    :Keep the icon and sampled preview card in X11 Shape Input with a short pointer grace period;
+    if (Window row clicked?) then (yes)
+      :Request X11 activation and dismiss the preview;
+    elseif (Close icon clicked?) then (yes)
+      :Queue an EWMH close request for only that window on the X11 worker;
+    endif
+    :Dismiss on outside press, Escape, or action strip opening;
+  else (no)
+    :Center the app name tooltip above the pill and clamp at screen edges;
+  endif
 endif
 if (Right-click app icon?) then (yes)
   :Spring-expand the inline action strip after that icon;
@@ -37,6 +49,6 @@ else (no)
     endif
   endif
 endif
-:Repaint only while a visual spring moves or new input arrives;
+:Repaint only while a visual spring moves, hover grace expires, or new input arrives;
 stop
 @enduml

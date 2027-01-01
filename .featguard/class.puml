@@ -83,6 +83,7 @@ class X11Platform {
   +app_windows(): Vec<AppWindow>
   +activate_window(window)
   +close_windows(windows)
+  +spawn_window_closer(): SyncSender<Window>
   +show_app_grid()
 }
 class Monitor {
@@ -286,6 +287,10 @@ class BarApp {
   +volume_osd_height: Animated
   +dock_actions: Option<DockActionStrip>
   +dock_action_width: Animated
+  +dock_windows: HashMap<Window, String>
+  +dock_preview: Option<DockPreview>
+  +dock_preview_suppressed: Option<String>
+  +window_close_commands: SyncSender<Window>
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)
   +update(context, frame)
@@ -319,6 +324,12 @@ class DockActionStrip {
   +app_id: String
   +open: bool
 }
+class DockPreview {
+  +app_id: String
+  +reveal: Animated
+  +last_inside: Instant
+  +scroll: f32
+}
 enum DockAction {
   Pin
   NewWindow
@@ -331,6 +342,8 @@ class ClosingCard {
 BarApp *-- ClosingCard
 BarApp *-- VolumeOsd
 BarApp *-- DockActionStrip
+BarApp *-- DockPreview
+DockPreview *-- Animated
 DockActionStrip ..> DockAction
 BarApp *-- MediaSwitch
 MediaSwitch *-- MediaVisual

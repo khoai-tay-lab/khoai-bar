@@ -1,5 +1,6 @@
 use crate::config::Config;
 use std::error::Error;
+use std::sync::mpsc;
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as RandrExt;
 use x11rb::protocol::shape::{ConnectionExt as ShapeExt, SK, SO};
@@ -133,6 +134,37 @@ pub struct X11Platform {
 }
 
 impl X11Platform {
+    pub fn spawn_window_closer() -> mpsc::SyncSender<Window> {
+        let (sender, receiver) = mpsc::sync_channel(32);
+        std::thread::spawn(move || {
+            let close = || -> Result<()> {
+                let (conn, screen_num) = x11rb::connect(None)?;
+                let root = conn.setup().roots[screen_num].root;
+                let atom = conn.intern_atom(false, b"_NET_CLOSE_WINDOW")?.reply()?.atom;
+                while let Ok(window) = receiver.recv() {
+                    let event = ClientMessageEvent::new(
+                        32,
+                        window,
+                        atom,
+                        ClientMessageData::from([0, 2, 0, 0, 0]),
+                    );
+                    conn.send_event(
+                        false,
+                        root,
+                        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                        event,
+                    )?;
+                    conn.flush()?;
+                }
+                Ok(())
+            };
+            if let Err(error) = close() {
+                eprintln!("khoai-bar: window close worker failed: {error}");
+            }
+        });
+        sender
+    }
+
     pub fn connect(monitor_name: &str) -> Result<Self> {
         let (conn, screen_num) = x11rb::connect(None)?;
         conn.shape_query_version()?.reply()?;

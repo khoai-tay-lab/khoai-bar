@@ -106,8 +106,12 @@ pub fn show(
         widget.fg_stroke = Stroke::new(1.0_f32, p.text);
         widget.corner_radius = 14.into();
     }
-    widgets.hovered.bg_fill = p.raised;
-    widgets.hovered.weak_bg_fill = p.raised;
+    widgets.hovered.bg_fill = if id == "system_stats" {
+        theme::palette::alpha(p.text.to_opaque(), 0.165)
+    } else {
+        p.raised
+    };
+    widgets.hovered.weak_bg_fill = widgets.hovered.bg_fill;
     widgets.active.bg_fill = p.accent;
     let content_height = if id == "system_stats" {
         quick_height(ui.ctx(), data.status)
@@ -233,12 +237,15 @@ fn circle_button(ui: &mut egui::Ui, r: Rect, id: &str, tooltip: &str, p: Palette
     ui.painter().circle_filled(
         r.center(),
         r.width() / 2.0,
-        if response.hovered() {
-            egui::Color32::from_rgb(0x3a, 0x3b, 0x40)
-        } else {
-            egui::Color32::from_rgb(0x2b, 0x2c, 0x31)
-        },
+        egui::Color32::from_rgb(0x2b, 0x2c, 0x31),
     );
+    if response.hovered() {
+        ui.painter().circle_filled(
+            r.center(),
+            r.width() / 2.0,
+            egui::Color32::from_white_alpha(13),
+        );
+    }
     glyph(ui, id, r.center(), p.text);
     response.clicked()
 }
@@ -379,7 +386,7 @@ fn quick_tile(
     };
     let radius = (r.height() * 0.5) as u8;
     ui.painter().rect_filled(r, radius, fill);
-    if response.hovered() && available && !active {
+    if response.hovered() && available {
         ui.painter().rect_filled(
             main,
             if drawer {
@@ -392,7 +399,7 @@ fn quick_tile(
             } else {
                 egui::CornerRadius::same(radius)
             },
-            egui::Color32::from_rgb(0x36, 0x37, 0x3d),
+            egui::Color32::from_white_alpha(13),
         );
     }
     let fg = if !available {
@@ -444,7 +451,7 @@ fn quick_tile(
                 },
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if hit.hovered() && available && !active {
+        if hit.hovered() && available {
             ui.painter().rect_filled(
                 side,
                 egui::CornerRadius {
@@ -453,7 +460,7 @@ fn quick_tile(
                     ne: radius,
                     se: radius,
                 },
-                egui::Color32::from_rgb(0x36, 0x37, 0x3d),
+                egui::Color32::from_white_alpha(13),
             );
         }
         ui.painter().vline(
@@ -958,7 +965,7 @@ fn quick_drawer(
                         ui.painter().rect_filled(
                             area.shrink(1.0),
                             9.0,
-                            egui::Color32::from_rgb(0x36, 0x37, 0x3d),
+                            egui::Color32::from_white_alpha(13),
                         );
                     }
                     let icon_name = match view {

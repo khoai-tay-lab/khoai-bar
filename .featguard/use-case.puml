@@ -56,6 +56,7 @@ rectangle "khoai-bar" {
   usecase "Use App Dock" as AppDock
   usecase "Open GNOME Applications" as Applications
   usecase "Manage inline dock actions" as DockActions
+  usecase "Preview and manage app windows" as DockPreview
   usecase "Pin or unpin dock app" as DockPin
   usecase "Open new app window" as DockNewWindow
   usecase "Close running app windows" as DockClose
@@ -83,6 +84,7 @@ User --> Calendar
 User --> AppDock
 User --> Applications
 User --> DockActions
+User --> DockPreview
 WM --> Start
 WM --> Visibility
 WM --> AppDock
@@ -121,10 +123,12 @@ Display ..> Volume : <<include>>
 ManualVisibility ..> Visibility : <<extend>>
 Applications ..> AppDock : <<extend>>
 DockActions ..> AppDock : <<extend>>
+DockPreview ..> AppDock : <<extend>>
 DockPin ..> DockActions : <<extend>>
 DockNewWindow ..> DockActions : <<extend>>
 DockClose ..> DockActions : <<extend>>
 WM --> DockClose
+WM --> DockPreview
 Settings ..> Display : <<include>>
 Settings ..> AppDock : <<include>>
 Gtk ..> Settings : <<extend>>
