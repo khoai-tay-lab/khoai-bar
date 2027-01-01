@@ -1,4 +1,4 @@
-use crate::collectors::{media, power, status, system};
+use crate::collectors::{launcher, media, power, status, system};
 use crate::theme::{self, palette::Palette};
 use crate::ui::{dashboard, icons};
 use egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -12,6 +12,304 @@ const QUICK_BASE_HEIGHT: f32 = 352.0;
 const QUICK_VIEW_ID: &str = "quick-view";
 const AIRPLANE_PENDING_ID: &str = "quick-airplane-pending";
 const AIRPLANE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
+pub const LAUNCHER_WIDTH: f32 = 720.0;
+pub const LAUNCHER_HEIGHT: f32 = 350.0;
+const LAUNCHER_PAGE_SIZE: usize = 24;
+
+#[derive(Default)]
+pub struct LauncherState {
+    pub query: String,
+    pub page: usize,
+    pub focus_search: bool,
+}
+
+pub enum LauncherAction {
+    Launch(String),
+    TogglePin(String),
+}
+
+pub fn show_launcher(
+    ui: &mut egui::Ui,
+    card: Rect,
+    dock: Rect,
+    p: Palette,
+    apps: &[launcher::Item],
+    textures: &mut HashMap<String, egui::TextureHandle>,
+    state: &mut LauncherState,
+    pinned: &[String],
+) -> Option<LauncherAction> {
+    if card.width() < 200.0 || card.height() < 210.0 {
+        return None;
+    }
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("app-launcher")
+            .max_rect(card),
+    );
+    child.set_clip_rect(card.shrink(3.0).intersect(ui.clip_rect()));
+    let body_bottom = dock.top().min(card.bottom());
+    child.painter().text(
+        Pos2::new(card.center().x, card.top() + 25.0),
+        Align2::CENTER_CENTER,
+        "Applications",
+        FontId::proportional(19.0),
+        p.text,
+    );
+    let search = Rect::from_min_max(
+        Pos2::new(card.left() + 28.0, card.top() + 49.0),
+        Pos2::new(card.right() - 28.0, card.top() + 93.0),
+    );
+    child
+        .painter()
+        .rect_filled(search, 22.0, egui::Color32::from_rgb(0x25, 0x29, 0x36));
+    icons::paint(
+        child.painter(),
+        icons::Glyph::Search,
+        Pos2::new(search.left() + 22.0, search.center().y),
+        18.0,
+        p.dim,
+    );
+    let old_query = state.query.clone();
+    let response = child.put(
+        search,
+        egui::TextEdit::singleline(&mut state.query)
+            .frame(false)
+            .margin(egui::Margin {
+                left: 42,
+                right: 13,
+                top: 8,
+                bottom: 8,
+            })
+            .hint_text(
+                egui::RichText::new("Search apps").color(egui::Color32::from_rgb(0xc5, 0xcb, 0xdc)),
+            )
+            .text_color(p.text),
+    );
+    if state.focus_search || response.clicked() {
+        response.request_focus();
+        state.focus_search = false;
+    }
+    if state.query != old_query {
+        state.page = 0;
+    }
+    let query = state.query.to_lowercase();
+    let filtered: Vec<usize> = apps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            (query.is_empty()
+                || item.app.name.to_lowercase().contains(&query)
+                || item.keywords.to_lowercase().contains(&query)
+                || item.app.id.to_lowercase().contains(&query))
+            .then_some(index)
+        })
+        .collect();
+    let pages = filtered.len().div_ceil(LAUNCHER_PAGE_SIZE).max(1);
+    state.page = state.page.min(pages - 1);
+    let input_action = child.input(|input| {
+        (
+            input.key_pressed(egui::Key::ArrowLeft),
+            input.key_pressed(egui::Key::ArrowRight),
+            input.key_pressed(egui::Key::Enter),
+            input.smooth_scroll_delta,
+            input.pointer.hover_pos(),
+        )
+    });
+    let (left_key, right_key, enter, scroll, pointer) = input_action;
+    if enter {
+        return filtered
+            .first()
+            .map(|index| LauncherAction::Launch(apps[*index].app.id.clone()));
+    }
+    let grid = Rect::from_min_max(
+        Pos2::new(card.left() + 49.0, search.bottom() + 12.0),
+        Pos2::new(card.right() - 49.0, body_bottom - 31.0),
+    );
+    if grid.height() < 180.0 {
+        return None;
+    }
+    let scroll_step = if pointer.is_some_and(|pos| card.contains(pos)) {
+        scroll.x + scroll.y
+    } else {
+        0.0
+    };
+    if (left_key || scroll_step > 5.0) && state.page > 0 {
+        state.page -= 1;
+    } else if (right_key || scroll_step < -5.0) && state.page + 1 < pages {
+        state.page += 1;
+    }
+    for (left, glyph, enabled) in [
+        (true, icons::Glyph::ChevronLeft, state.page > 0),
+        (false, icons::Glyph::Chevron, state.page + 1 < pages),
+    ] {
+        let center = Pos2::new(
+            if left {
+                card.left() + 25.0
+            } else {
+                card.right() - 25.0
+            },
+            grid.center().y,
+        );
+        let rect = Rect::from_center_size(center, Vec2::splat(32.0));
+        let response = child.interact(
+            rect,
+            child.id().with(("launcher-page", left)),
+            Sense::click(),
+        );
+        if response.hovered() && enabled {
+            child
+                .painter()
+                .rect_filled(rect, 16.0, egui::Color32::from_white_alpha(13));
+        }
+        icons::paint(
+            child.painter(),
+            glyph,
+            center,
+            20.0,
+            if enabled { p.text } else { p.faint },
+        );
+        if enabled && response.clicked() {
+            if left {
+                state.page -= 1;
+            } else {
+                state.page += 1;
+            }
+        }
+    }
+    if filtered.is_empty() {
+        child.painter().text(
+            grid.center(),
+            Align2::CENTER_CENTER,
+            "No apps found",
+            FontId::proportional(13.0),
+            p.dim,
+        );
+    }
+    let visible = filtered
+        .len()
+        .saturating_sub(state.page * LAUNCHER_PAGE_SIZE)
+        .min(LAUNCHER_PAGE_SIZE);
+    let rows = visible.div_ceil(8);
+    let cell = Vec2::new(grid.width() / 8.0, grid.height() / 3.0);
+    let first_row_y = grid.center().y - rows as f32 * cell.y / 2.0;
+    for (slot, index) in filtered
+        .iter()
+        .skip(state.page * LAUNCHER_PAGE_SIZE)
+        .take(LAUNCHER_PAGE_SIZE)
+        .enumerate()
+    {
+        let item = &apps[*index];
+        let row = slot / 8;
+        let col = slot % 8;
+        let row_count = (visible - row * 8).min(8);
+        let row_start = grid.center().x - row_count as f32 * cell.x / 2.0;
+        let rect = Rect::from_min_size(
+            Pos2::new(
+                row_start + col as f32 * cell.x,
+                first_row_y + row as f32 * cell.y,
+            ),
+            cell,
+        );
+        let action = child.push_id((*index, &item.path), |child| {
+            let hit = rect.shrink2(Vec2::new(2.0, 2.0));
+            let response = child.interact(hit, child.id().with("app"), Sense::click());
+            if response.hovered() {
+                child
+                    .painter()
+                    .rect_filled(hit, 13.0, egui::Color32::from_white_alpha(13));
+            }
+            let icon = Rect::from_center_size(
+                Pos2::new(rect.center().x, rect.top() + 27.0),
+                Vec2::splat(40.0),
+            );
+            if let Some(image) = &item.image {
+                let texture = textures.entry(item.app.id.clone()).or_insert_with(|| {
+                    child.ctx().load_texture(
+                        format!("launcher-{}", item.app.id),
+                        image.clone(),
+                        egui::TextureOptions::LINEAR,
+                    )
+                });
+                child.painter().image(
+                    texture.id(),
+                    icon,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            } else {
+                child
+                    .painter()
+                    .rect_filled(icon, 11.0, egui::Color32::from_rgb(0x24, 0x25, 0x2a));
+                child.painter().text(
+                    icon.center(),
+                    Align2::CENTER_CENTER,
+                    item.app
+                        .name
+                        .chars()
+                        .next()
+                        .unwrap_or('?')
+                        .to_uppercase()
+                        .to_string(),
+                    FontId::proportional(21.0),
+                    p.text,
+                );
+            }
+            if pinned.iter().any(|id| id == &item.app.id) {
+                child.painter().circle_filled(
+                    Pos2::new(icon.right() - 2.0, icon.bottom() - 2.0),
+                    3.0,
+                    p.accent,
+                );
+            }
+            let caption = Rect::from_min_max(
+                Pos2::new(rect.left() + 3.0, rect.top() + 53.0),
+                Pos2::new(rect.right() - 3.0, rect.bottom()),
+            );
+            let galley = child.painter().layout(
+                item.app.name.clone(),
+                FontId::proportional(11.5),
+                p.text,
+                caption.width(),
+            );
+            child.painter().with_clip_rect(caption).galley(
+                Pos2::new(caption.center().x - galley.size().x / 2.0, caption.top()),
+                galley,
+                p.text,
+            );
+            if response.clicked() {
+                return Some(LauncherAction::Launch(item.app.id.clone()));
+            }
+            if response.secondary_clicked() {
+                return Some(LauncherAction::TogglePin(item.app.id.clone()));
+            }
+            None
+        });
+        if action.inner.is_some() {
+            return action.inner;
+        }
+    }
+    let dots_y = body_bottom - 18.0;
+    let first = card.center().x - (pages as f32 - 1.0) * 8.0 / 2.0;
+    for page in 0..pages {
+        let center = Pos2::new(first + page as f32 * 8.0, dots_y);
+        let dot = Rect::from_center_size(center, Vec2::splat(8.0));
+        let response = child.interact(dot, child.id().with(("launcher-dot", page)), Sense::click());
+        if response.clicked() {
+            state.page = page;
+            child.ctx().request_repaint();
+        }
+        child.painter().circle_filled(
+            center,
+            if page == state.page { 3.0 } else { 2.5 },
+            if page == state.page {
+                egui::Color32::from_rgb(0xe3, 0xe5, 0xff)
+            } else {
+                egui::Color32::from_white_alpha(65)
+            },
+        );
+    }
+    None
+}
 
 pub fn airplane_active(ctx: &egui::Context, status: &status::Snapshot) -> bool {
     let id = egui::Id::new(AIRPLANE_PENDING_ID);
@@ -106,13 +404,10 @@ pub fn show(
         widget.fg_stroke = Stroke::new(1.0_f32, p.text);
         widget.corner_radius = 14.into();
     }
-    widgets.hovered.bg_fill = if id == "system_stats" {
-        theme::palette::alpha(p.text.to_opaque(), 0.165)
-    } else {
-        p.raised
-    };
-    widgets.hovered.weak_bg_fill = widgets.hovered.bg_fill;
-    widgets.active.bg_fill = p.accent;
+    widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
+    widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+    widgets.active.bg_fill = egui::Color32::TRANSPARENT;
+    widgets.active.weak_bg_fill = egui::Color32::TRANSPARENT;
     let content_height = if id == "system_stats" {
         quick_height(ui.ctx(), data.status)
             - 2.0 * theme::PANEL_INSET
@@ -1235,15 +1530,12 @@ fn media_card(ui: &mut egui::Ui, r: Rect, p: Palette, data: &mut Data<'_>) {
                     ui.allocate_exact_size(Vec2::new(list_rect.width(), 48.0), Sense::hover());
                 let rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), 44.0));
                 let response = ui.interact(rect, ui.id().with(&track.player), Sense::click());
-                ui.painter().rect_filled(
-                    rect,
-                    12.0,
-                    if response.hovered() {
-                        p.raised
-                    } else {
-                        p.track
-                    },
-                );
+                ui.painter()
+                    .rect_filled(rect, 12.0, egui::Color32::from_rgb(0x24, 0x25, 0x2a));
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, 12.0, egui::Color32::from_white_alpha(13));
+                }
                 let thumb = Rect::from_min_size(rect.min + Vec2::new(5.0, 4.0), Vec2::splat(36.0));
                 if let Some(Some(texture)) =
                     track.art_url.as_ref().and_then(|url| data.art.get(url))
@@ -1462,12 +1754,17 @@ fn media_card(ui: &mut egui::Ui, r: Rect, p: Palette, data: &mut Data<'_>) {
             rect.height() / 2.0,
             if kind == 1 {
                 p.accent
-            } else if response.hovered() {
-                p.raised
             } else {
-                p.track
+                egui::Color32::from_rgb(0x24, 0x25, 0x2a)
             },
         );
+        if kind != 1 && response.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                rect.height() / 2.0,
+                egui::Color32::from_white_alpha(13),
+            );
+        }
         let color = if kind == 1 { p.on_accent } else { p.text };
         paint_control_icon(
             ui.painter(),

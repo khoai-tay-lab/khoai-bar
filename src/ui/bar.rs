@@ -1,5 +1,5 @@
 use crate::collectors::system::Snapshot;
-use crate::collectors::{apps, fish, media, power, status, world_clocks};
+use crate::collectors::{apps, fish, launcher, media, power, status, world_clocks};
 use crate::config::{Appearance, Config, ConfigStore};
 use crate::platform::x11::{Monitor, PointerZones, X11Platform};
 use crate::theme::{
@@ -288,6 +288,14 @@ pub struct BarApp {
     fish_request: mpsc::Sender<fish::Request>,
     fish_running: bool,
     app_catalog: apps::Catalog,
+    launcher_receiver: mpsc::Receiver<Vec<launcher::Item>>,
+    super_receiver: mpsc::Receiver<()>,
+    launcher_apps: Vec<launcher::Item>,
+    launcher_textures: HashMap<String, egui::TextureHandle>,
+    launcher_state: cards::LauncherState,
+    launcher_open: bool,
+    launcher_morph: Option<Morph>,
+    launcher_outside_armed: bool,
     dock_apps: Vec<apps::App>,
     dock_windows: HashMap<Window, String>,
     dock_actions: Option<DockActionStrip>,
@@ -386,6 +394,14 @@ impl BarApp {
             fish_request,
             fish_running: false,
             app_catalog,
+            launcher_receiver: wake_receiver(launcher::spawn(), ctx.clone()),
+            super_receiver: wake_receiver(X11Platform::spawn_super_listener(), ctx.clone()),
+            launcher_apps: Vec::new(),
+            launcher_textures: HashMap::new(),
+            launcher_state: cards::LauncherState::default(),
+            launcher_open: false,
+            launcher_morph: None,
+            launcher_outside_armed: false,
             dock_apps: Vec::new(),
             dock_windows: HashMap::new(),
             dock_actions: None,
@@ -422,6 +438,10 @@ impl BarApp {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(apps) = self.launcher_receiver.try_recv() {
+            self.launcher_apps = apps;
+            self.launcher_textures.clear();
+        }
         while let Ok(clocks) = self.world_clock_receiver.try_recv() {
             self.dashboard
                 .lock()
@@ -1296,20 +1316,16 @@ impl BarApp {
             let slot_rect = Rect::from_center_size(center, Vec2::splat(size));
             let icon_rect = Rect::from_center_size(center, Vec2::splat(size - 2.0));
             let highlight = Rect::from_center_size(center, Vec2::splat(size + 2.0));
-            if running {
-                ui.painter().rect_filled(
-                    highlight,
-                    9.0,
-                    if app.active {
-                        Palette::for_appearance(&self.config.current.appearance, 0.0).raised
-                    } else {
-                        Palette::for_appearance(&self.config.current.appearance, 0.0).card
-                    },
-                );
-            }
-            if hovered {
+            if hovered || running {
+                let alpha = if hovered {
+                    13
+                } else if app.active {
+                    12
+                } else {
+                    8
+                };
                 ui.painter()
-                    .rect_filled(highlight, 9.0, Color32::from_white_alpha(13));
+                    .rect_filled(highlight, 9.0, Color32::from_white_alpha(alpha));
             }
             let texture = app.icon.as_ref().and_then(|path| {
                 self.icon_cache
@@ -1762,6 +1778,61 @@ impl BarApp {
             }
         }
     }
+
+    fn toggle_launcher(&mut self, now: Instant) {
+        self.launcher_open = !self.launcher_open;
+        if let Err(error) = self.platform.set_launcher_focus(self.launcher_open) {
+            eprintln!("khoai-bar: launcher focus update failed: {error}");
+        }
+        self.launcher_outside_armed = false;
+        if self.launcher_open {
+            self.dashboard
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .open = false;
+            self.launcher_state.query.clear();
+            self.launcher_state.page = 0;
+            self.launcher_state.focus_search = true;
+            self.manual_hide_pending = false;
+            self.dock_preview = None;
+            self.close_dock_actions(now);
+        }
+    }
+
+    fn toggle_launcher_pin(&mut self, id: &str) {
+        let previous = self.config.current.modules.dock.clone();
+        let mut pins: Vec<String> = self
+            .dock_apps
+            .iter()
+            .filter(|app| app.pinned)
+            .map(|app| app.id.clone())
+            .collect();
+        if pins.iter().any(|pin| pin == id) {
+            pins.retain(|pin| pin != id);
+        } else {
+            pins.insert(0, id.to_string());
+            pins.truncate(6);
+        }
+        self.config.current.modules.dock.pinned = pins;
+        self.config.current.modules.dock.use_favorites = false;
+        if let Err(error) = self.config.save() {
+            self.config.current.modules.dock = previous;
+            eprintln!("khoai-bar: could not save launcher pin: {error}");
+            return;
+        }
+        self.last_apps_poll = Instant::now() - Duration::from_secs(1);
+        if let Ok(windows) = self.platform.app_windows() {
+            self.dock_apps = self.app_catalog.apps_with_favorites(
+                &self.config.current.modules.dock.pinned,
+                false,
+                &windows,
+            );
+        }
+        let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+        panel.config = self.config.current.clone();
+        panel.revision = panel.revision.wrapping_add(1);
+        self.panel_revision = panel.revision;
+    }
 }
 
 impl eframe::App for BarApp {
@@ -1776,6 +1847,7 @@ impl eframe::App for BarApp {
         if !self.config.current.modules.dock.enabled {
             self.dock_preview = None;
             self.dock_preview_suppressed = None;
+            self.launcher_open = false;
         }
         let scale = ctx.pixels_per_point();
         if (scale - self.last_scale).abs() > f32::EPSILON {
@@ -1789,6 +1861,12 @@ impl eframe::App for BarApp {
             }
         }
         let now = Instant::now();
+        while self.super_receiver.try_recv().is_ok() {
+            if self.config.current.modules.dock.enabled {
+                self.toggle_launcher(now);
+                ctx.request_repaint();
+            }
+        }
         self.refresh_media_visuals(now);
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
@@ -1807,6 +1885,7 @@ impl eframe::App for BarApp {
         };
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if escape {
+            self.launcher_open = false;
             self.close_dock_actions(now);
             self.dock_preview_suppressed = self
                 .dock_preview
@@ -1892,6 +1971,8 @@ impl eframe::App for BarApp {
             "manual" => self.manual_hidden,
             _ => self.occluded,
         } && !card_open
+            && !self.launcher_open
+            && self.launcher_morph.is_none()
             && self.card_progress <= 0.0
             && self.dock_preview.is_none();
         if should_hide {
@@ -2136,6 +2217,100 @@ impl eframe::App for BarApp {
                         }
                     }
                 }
+                let launcher_rect = islands
+                    .iter()
+                    .find(|island| island.id == "dock")
+                    .map(|dock| dock.rect)
+                    .and_then(|dock| {
+                        let width = cards::LAUNCHER_WIDTH
+                            .min((screen_width - appearance.edge_margin * 2.0).max(1.0));
+                        let height = (cards::LAUNCHER_HEIGHT + dock.height())
+                            .min((dock.bottom() - 10.0).max(dock.height()));
+                        let target = [
+                            (dock.center().x - width / 2.0).clamp(
+                                appearance.edge_margin,
+                                (screen_width - appearance.edge_margin - width)
+                                    .max(appearance.edge_margin),
+                            ),
+                            dock.bottom() - height,
+                            width,
+                            height,
+                            theme::PANEL_RADIUS,
+                        ];
+                        let collapsed = [
+                            dock.left(),
+                            dock.top(),
+                            dock.width(),
+                            dock.height(),
+                            dock.height() / 2.0,
+                        ];
+                        if self.launcher_open && self.launcher_morph.is_none() {
+                            self.launcher_morph = Some(Morph::new(collapsed));
+                        }
+                        let morph = self.launcher_morph.as_mut()?;
+                        morph.go(
+                            now,
+                            if self.launcher_open {
+                                target
+                            } else {
+                                collapsed
+                            },
+                            Some(if self.launcher_open {
+                                motion::PANEL
+                            } else {
+                                motion::RETREAT
+                            }),
+                        );
+                        if !self.launcher_open && morph.settled(now) {
+                            self.launcher_morph = None;
+                            return None;
+                        }
+                        let [x, _y, w, h, radius] = morph.sample(now);
+                        Some((
+                            Rect::from_min_size(
+                                Pos2::new(x, dock.bottom() - h),
+                                Vec2::new(w.max(1.0), h.max(1.0)),
+                            ),
+                            radius,
+                        ))
+                    });
+                if let Some((launcher, radius)) = launcher_rect {
+                    if self.launcher_open && self.launcher_outside_armed {
+                        let root_left = self.platform.monitor.x as f32 / scale;
+                        let root_top = (self.platform.monitor.y as f32
+                            + self.platform.monitor.height as f32)
+                            / scale
+                            - viewport_height;
+                        let dock = islands
+                            .iter()
+                            .find(|island| island.id == "dock")
+                            .map(|island| island.rect);
+                        if raw_presses.iter().any(|(x, y)| {
+                            let point = Pos2::new(
+                                *x as f32 / scale - root_left,
+                                *y as f32 / scale - root_top,
+                            );
+                            !launcher.contains(point)
+                                && !dock.is_some_and(|rect| dock_grid_rect(rect).contains(point))
+                        }) {
+                            self.platform.forget_launcher_focus();
+                            self.launcher_open = false;
+                            self.launcher_outside_armed = false;
+                            ctx.request_repaint();
+                        }
+                    } else if self.launcher_open
+                        && raw_presses.is_empty()
+                        && !ctx.input(|input| input.pointer.any_down())
+                    {
+                        self.launcher_outside_armed = true;
+                    }
+                    let surface = Palette::for_appearance(&appearance, 1.0);
+                    let radius = radius
+                        .max(0.0)
+                        .min(launcher.width().min(launcher.height()) / 2.0);
+                    glass::shadow(ui.painter(), launcher, radius);
+                    glass::fill(ui.painter(), launcher, radius, &surface);
+                }
                 if self.dock_actions.as_ref().is_some_and(|strip| strip.open) {
                     let dock = islands
                         .iter()
@@ -2265,7 +2440,9 @@ impl eframe::App for BarApp {
                     } else {
                         appearance.corner_radius.min(bar_height / 2.0).min(24.0)
                     };
-                    glass::shadow(ui.painter(), rect, radius);
+                    if island.id != "dock" || launcher_rect.is_none() {
+                        glass::shadow(ui.painter(), rect, radius);
+                    }
                 }
                 for island in &islands {
                     let bottom_strip = (island.id == active_card && card_open)
@@ -2390,7 +2567,9 @@ impl eframe::App for BarApp {
                             0.0
                         },
                     );
-                    glass::fill(ui.painter(), paint_rect, radius, &surface);
+                    if island.id != "dock" || launcher_rect.is_none() {
+                        glass::fill(ui.painter(), paint_rect, radius, &surface);
+                    }
                     if island.id == "media" {
                         let visual = if expanded_card {
                             &self.media_card_visual
@@ -2405,7 +2584,7 @@ impl eframe::App for BarApp {
                             );
                         }
                     }
-                    let feedback_target = if expanded_card {
+                    let feedback_target = if expanded_card || island.id == "dock" {
                         0.0
                     } else if response.is_pointer_button_down_on() {
                         0.12
@@ -2431,7 +2610,9 @@ impl eframe::App for BarApp {
                     if !feedback.settled(now) {
                         ctx.request_repaint();
                     }
-                    if island.id != active_card || self.card_progress <= 0.0 {
+                    if (island.id != active_card || self.card_progress <= 0.0)
+                        && (island.id != "dock" || launcher_rect.is_none())
+                    {
                         glass::rim(
                             ui.painter(),
                             paint_rect,
@@ -2661,11 +2842,8 @@ impl eframe::App for BarApp {
                         } else if clicked
                             .is_some_and(|pos| dock_grid_rect(island.rect).contains(pos))
                         {
-                            self.dock_preview = None;
-                            if self.platform.show_app_grid().is_err() {
-                                open_app_grid();
-                            }
-                            self.close_dock_actions(now);
+                            self.toggle_launcher(now);
+                            ctx.request_repaint();
                         } else if let Some(index) = dock_hover_index(
                             clicked,
                             island.rect,
@@ -2675,6 +2853,10 @@ impl eframe::App for BarApp {
                             self.dock_action_geometry(now).0,
                             self.dock_action_geometry(now).1,
                         ) {
+                            if self.launcher_open {
+                                self.platform.forget_launcher_focus();
+                                self.launcher_open = false;
+                            }
                             self.activate_app(index);
                             self.dock_preview_suppressed =
                                 self.dock_apps.get(index).map(|app| app.id.clone());
@@ -2741,6 +2923,58 @@ impl eframe::App for BarApp {
                 if launch_htop {
                     spawn_htop();
                 }
+                if let Some((launcher, radius)) = launcher_rect {
+                    if self.launcher_open {
+                        let pins: Vec<String> = self
+                            .dock_apps
+                            .iter()
+                            .filter(|app| app.pinned)
+                            .map(|app| app.id.clone())
+                            .collect();
+                        let action = cards::show_launcher(
+                            ui,
+                            launcher,
+                            islands
+                                .iter()
+                                .find(|island| island.id == "dock")
+                                .unwrap()
+                                .rect,
+                            Palette::for_appearance(&appearance, 1.0),
+                            &self.launcher_apps,
+                            &mut self.launcher_textures,
+                            &mut self.launcher_state,
+                            &pins,
+                        );
+                        match action {
+                            Some(cards::LauncherAction::Launch(id)) => {
+                                if let Some(item) =
+                                    self.launcher_apps.iter().find(|item| item.app.id == id)
+                                {
+                                    if let Err(error) = apps::launch(&item.app) {
+                                        eprintln!("khoai-bar: could not launch app: {error}");
+                                    }
+                                }
+                                self.platform.forget_launcher_focus();
+                                self.launcher_open = false;
+                                ctx.request_repaint();
+                            }
+                            Some(cards::LauncherAction::TogglePin(id)) => {
+                                self.toggle_launcher_pin(&id);
+                                ctx.request_repaint();
+                            }
+                            None => {}
+                        }
+                    }
+                    glass::rim(
+                        ui.painter(),
+                        launcher,
+                        radius
+                            .max(0.0)
+                            .min(launcher.width().min(launcher.height()) / 2.0),
+                        appearance.border_width,
+                        &Palette::for_appearance(&appearance, 1.0),
+                    );
+                }
                 if let Some(osd) = self.volume_osd {
                     if let Some(status) = islands.iter().find(|island| island.id == "system_stats")
                     {
@@ -2764,6 +2998,7 @@ impl eframe::App for BarApp {
                 let mut card_rects: Vec<Rect> =
                     closing_rects.iter().map(|(_, rect, _)| *rect).collect();
                 card_rects.extend(card.filter(|_| self.card_progress > 0.0));
+                card_rects.extend(launcher_rect.map(|(rect, _)| rect));
                 let status_osd_rect = islands
                     .iter()
                     .find(|island| island.id == "system_stats")
@@ -2771,7 +3006,9 @@ impl eframe::App for BarApp {
                     .map(|island| {
                         expanded_status_rect(island.rect, self.volume_osd_height.value(now))
                     });
-                let preview_rect =
+                let preview_rect = if self.launcher_open || self.launcher_morph.is_some() {
+                    None
+                } else {
                     islands
                         .iter()
                         .find(|island| island.id == "dock")
@@ -2785,8 +3022,12 @@ impl eframe::App for BarApp {
                                 scale,
                                 viewport_height,
                             )
-                        });
-                let tooltip = if self.dock_preview.is_some() {
+                        })
+                };
+                let tooltip = if self.dock_preview.is_some()
+                    || self.launcher_open
+                    || self.launcher_morph.is_some()
+                {
                     None
                 } else {
                     islands
@@ -2885,6 +3126,9 @@ impl eframe::App for BarApp {
                     self.card_release_suppressed = false;
                 }
             });
+        if let Err(error) = self.platform.set_launcher_focus(self.launcher_open) {
+            eprintln!("khoai-bar: launcher focus update failed: {error}");
+        }
         let panel = Arc::clone(&self.panel);
         let open = panel.lock().unwrap_or_else(|p| p.into_inner()).open;
         if open {
@@ -2927,6 +3171,10 @@ impl eframe::App for BarApp {
             ctx.request_repaint();
         }
         let animation_active = self.hidden != target
+            || self
+                .launcher_morph
+                .as_ref()
+                .is_some_and(|morph| !morph.settled(now))
             || !self.dock_action_width.settled(now)
             || !self.closing_cards.is_empty()
             || !self.volume_osd_height.settled(now)
@@ -3322,33 +3570,6 @@ fn spawn_htop() {
             }
         }
         eprintln!("khoai-bar: could not launch htop terminal");
-    });
-}
-
-fn open_app_grid() {
-    std::thread::spawn(|| {
-        let opened = Command::new("xdotool")
-            .args(["key", "--clearmodifiers", "super+a"])
-            .status()
-            .is_ok_and(|status| status.success());
-        if !opened {
-            let fallback = Command::new("gdbus")
-                .args([
-                    "call",
-                    "--session",
-                    "--dest",
-                    "org.gnome.Shell",
-                    "--object-path",
-                    "/org/gnome/Shell",
-                    "--method",
-                    "org.gnome.Shell.Eval",
-                    "Main.overview.showApps()",
-                ])
-                .status();
-            if !fallback.is_ok_and(|status| status.success()) {
-                eprintln!("khoai-bar: could not open Applications view");
-            }
-        }
     });
 }
 

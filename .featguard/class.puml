@@ -75,7 +75,11 @@ class X11Platform {
   +attach(window, config, scale)
   +update_strut(config, scale, manual_hidden)
   +set_input_rects(rects)
+  +set_launcher_focus(open)
+  +forget_launcher_focus()
   -input_rects: Vec<Rectangle>
+  -launcher_focused: bool
+  -focus_before_launcher: Option<Window>
   +pointer_zones(config, scale): PointerZones
   +pointer_position(): (x, y)
   +poll_button_presses(): Vec<(x, y)>
@@ -84,7 +88,7 @@ class X11Platform {
   +activate_window(window)
   +close_windows(windows)
   +spawn_window_closer(): SyncSender<Window>
-  +show_app_grid()
+  +spawn_super_listener(): Receiver<()>
 }
 class Monitor {
   +x: i16
@@ -153,10 +157,39 @@ class App {
   +active: bool
   +pinned: bool
 }
+class LauncherApp {
+  +app: App
+  +keywords: String
+  +path: PathBuf
+}
+class LauncherItem {
+  +app: App
+  +keywords: String
+  +path: PathBuf
+  +image: Option<ColorImage>
+}
+class "Launcher catalog worker" as LauncherWorker {
+  +spawn(): Receiver<Vec<LauncherItem>>
+  -decode_icon(path): Option<ColorImage>
+}
+class SuperTap {
+  +press(key, is_super)
+  +release(key, is_super): bool
+}
+class LauncherState {
+  +query: String
+  +page: usize
+  +focus_search: bool
+}
+enum LauncherAction {
+  Launch(id)
+  TogglePin(id)
+}
 class Catalog {
   +load()
   +apps(pinned, windows): Vec<App>
   +apps_with_favorites(pinned, use_favorites, windows): Vec<App>
+  +launcher_apps(): Vec<LauncherApp>
 }
 class WifiStatus {
   +available: bool
@@ -285,6 +318,11 @@ class BarApp {
   +world_clock_commands: SyncSender<WorldClockRequest>
   +volume_osd: Option<VolumeOsd>
   +volume_osd_height: Animated
+  +launcher_apps: Vec<LauncherItem>
+  +launcher_state: LauncherState
+  +launcher_open: bool
+  +launcher_morph: Option<Morph>
+  +launcher_textures: HashMap<String, TextureHandle>
   +dock_actions: Option<DockActionStrip>
   +dock_action_width: Animated
   +dock_windows: HashMap<Window, String>
@@ -295,6 +333,8 @@ class BarApp {
   +new(config, platform, receiver, interval, process_view_active, context)
   +update(context, frame)
   +process_panel(context)
+  +toggle_launcher(now)
+  +toggle_launcher_pin(id)
 }
 class MediaSwitch {
   +current: Option<MediaVisual>
@@ -450,6 +490,11 @@ Power ..> BatterySnapshot
 Fish ..> KhoaiFishConfig
 Catalog ..> AppWindow
 Catalog ..> App
+Catalog ..> LauncherApp
+LauncherWorker ..> Catalog
+LauncherWorker ..> LauncherItem
+LauncherItem *-- App
+X11Platform ..> SuperTap
 DesktopStatus ..> WifiConnectWorker
 DesktopStatus ..> DesktopStatusSnapshot
 DesktopStatus ..> CachedStatus
@@ -463,6 +508,10 @@ DesktopStatusSnapshot *-- VolumeStatus
 DesktopStatusSnapshot *-- WifiNetwork
 DesktopStatusSnapshot *-- BluetoothDevice
 DesktopStatusSnapshot *-- KeyboardStatus
+BarApp --> LauncherState
+BarApp --> LauncherItem
+BarApp ..> LauncherWorker
+Cards ..> LauncherAction
 BarApp --> Catalog
 BarApp --> App
 BarApp --> ConfigStore
@@ -531,6 +580,7 @@ class "Expanded cards renderer" as Cards {
   +quick_height(context, status): f32
   +airplane_active(context, status): bool
   +show(ui, id, card, width, palette, data, interactive, scroll_ready)
+  +show_launcher(ui, card, dock, palette, apps, textures, state, pinned): LauncherAction
 }
 class MediaTextTransition {
   +old_title: Option<String>
@@ -594,6 +644,7 @@ enum Glyph {
   Keyboard
   Airplane
   Rotate
+  Search
   ChevronLeft
   Chevron
   ChevronDown

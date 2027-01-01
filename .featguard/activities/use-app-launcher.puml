@@ -1,0 +1,35 @@
+@startuml
+title Browse and Launch Desktop Apps
+start
+:Scan installed desktop entries and icons on a background worker;
+:Skip Hidden, NoDisplay, and non-application entries;
+:Deduplicate launcher entries by normalized name or executable target while retaining dock lookup entries;
+:Use an installed terminal icon when a terminal entry icon cannot be resolved;
+:Decode app icons off the UI thread and publish source desktop paths with the catalog;
+if (Dock grid clicked or solo Super released?) then (yes)
+  :Close another open card and spring-expand one launcher surface upward from the centered dock pill;
+  :Keep the dock app row on the fixed bottom baseline and the strut unchanged;
+  :Add the full sampled launcher surface to X11 Shape Input;
+  :Give the X11 dock window keyboard focus;
+  :Paint the centered Applications title and dark slate Search apps field above the grid;
+  :Request TextEdit focus on opening or click;
+  :Filter names, keywords, and desktop IDs as text changes;
+  :Reset to the first page after each search edit;
+  :Lay out eight columns and three rows per full page and center partial rows;
+  :Scope each cell ID by its index and desktop entry path;
+  :Navigate pages with chevrons, wheel, Left and Right keys, or dots;
+  :Paint the active dot bright and inactive dots dim;
+  if (App clicked or Enter pressed?) then (yes)
+    :Launch the top matching desktop app detached with null streams;
+    :Close the launcher without reclaiming focus from the launched app;
+  elseif (App right-clicked?) then (yes)
+    :Toggle its persisted dock pin state;
+  endif
+  if (Outside press, Escape, dock grid click, or solo Super release?) then (yes)
+    :Spring-close the launcher;
+    :Restore the prior app focus on ordinary close without stealing an outside click;
+  endif
+endif
+:Repaint continuously only while the launcher morph moves;
+stop
+@enduml

@@ -17,13 +17,22 @@ pub struct App {
     pub pinned: bool,
 }
 
+pub struct LauncherApp {
+    pub app: App,
+    pub keywords: String,
+    pub path: PathBuf,
+}
+
 #[derive(Clone)]
 struct DesktopEntry {
+    path: PathBuf,
     id: String,
     name: String,
     icon: String,
     exec: String,
     wm_class: String,
+    keywords: String,
+    show_in_launcher: bool,
 }
 
 pub struct Catalog {
@@ -70,6 +79,44 @@ impl Catalog {
 
     pub fn apps(&self, pinned: &[String], windows: &[AppWindow]) -> Vec<App> {
         self.apps_with_favorites(pinned, true, windows)
+    }
+
+    pub fn launcher_apps(&self) -> Vec<LauncherApp> {
+        let mut entries: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.show_in_launcher)
+            .collect();
+        entries.sort_by_key(|entry| {
+            let name = normalize_name(&entry.name);
+            let command = normalize_exec_target(&entry.exec);
+            (name != command, name, entry.name.len(), entry.id.clone())
+        });
+        let mut names = HashSet::new();
+        let mut commands = HashSet::new();
+        let mut apps = Vec::new();
+        for entry in entries {
+            let name = normalize_name(&entry.name);
+            let command = normalize_exec_target(&entry.exec);
+            if (!name.is_empty() && names.contains(&name))
+                || (!command.is_empty() && commands.contains(&command))
+            {
+                continue;
+            }
+            if !name.is_empty() {
+                names.insert(name);
+            }
+            if !command.is_empty() {
+                commands.insert(command);
+            }
+            apps.push(LauncherApp {
+                app: self.make_app(&entry.id, false),
+                keywords: entry.keywords.clone(),
+                path: entry.path.clone(),
+            });
+        }
+        apps.sort_by_key(|item| item.app.name.to_lowercase());
+        apps
     }
 
     pub fn apps_with_favorites(
@@ -122,7 +169,17 @@ impl Catalog {
 
     fn make_app(&self, id: &str, pinned: bool) -> App {
         let entry = self.find_entry(id);
-        let icon = entry.and_then(|entry| self.icon_path(&entry.icon));
+        let icon = entry.and_then(|entry| {
+            self.icon_path(&entry.icon).or_else(|| {
+                let name = normalize_name(&entry.name);
+                (name.contains("term") || normalize(&entry.exec).contains("term"))
+                    .then(|| {
+                        self.icon_path("utilities-terminal")
+                            .or_else(|| self.icon_path("terminal-app"))
+                    })
+                    .flatten()
+            })
+        });
         App {
             id: entry.map_or(id.to_string(), |entry| entry.id.clone()),
             name: entry.map_or_else(|| display_name(id), |entry| entry.name.clone()),
@@ -135,14 +192,17 @@ impl Catalog {
 
     fn find_entry(&self, id: &str) -> Option<&DesktopEntry> {
         let wanted = normalize(id);
-        self.entries.iter().find(|entry| {
-            [
-                entry.id.as_str(),
-                entry.wm_class.as_str(),
-                entry.exec.as_str(),
-            ]
+        if let Some(entry) = self
+            .entries
             .iter()
-            .any(|candidate| normalize(candidate) == wanted)
+            .find(|entry| normalize(&entry.id) == wanted)
+        {
+            return Some(entry);
+        }
+        self.entries.iter().find(|entry| {
+            [entry.wm_class.as_str(), entry.exec.as_str()]
+                .iter()
+                .any(|candidate| normalize(candidate) == wanted)
         })
     }
 
@@ -220,7 +280,10 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
     let mut icon = String::new();
     let mut exec = String::new();
     let mut wm_class = String::new();
+    let mut keywords = String::new();
     let mut hidden = false;
+    let mut no_display = false;
+    let mut application = true;
     for line in content.lines() {
         let line = line.trim();
         if line.starts_with('[') {
@@ -245,7 +308,10 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
                     .into()
             }
             "StartupWMClass" => wm_class = value.into(),
+            "Keywords" => keywords = value.into(),
             "Hidden" if value == "true" => hidden = true,
+            "NoDisplay" if value == "true" => no_display = true,
+            "Type" => application = value == "Application",
             _ => {}
         }
     }
@@ -254,6 +320,7 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
     }
     let id = path.file_name()?.to_string_lossy().into_owned();
     Some(DesktopEntry {
+        path: path.to_path_buf(),
         name: if name.is_empty() {
             display_name(&id)
         } else {
@@ -263,6 +330,8 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
         icon,
         exec,
         wm_class,
+        keywords,
+        show_in_launcher: !no_display && application,
     })
 }
 
@@ -320,6 +389,25 @@ fn normalize(id: &str) -> String {
         .collect()
 }
 
+fn normalize_name(name: &str) -> String {
+    name.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn normalize_exec_target(exec: &str) -> String {
+    let command = normalize(exec);
+    if matches!(
+        command.as_str(),
+        "env" | "sh" | "bash" | "python" | "python3" | "flatpak" | "snap" | "gtklaunch"
+    ) {
+        String::new()
+    } else {
+        command
+    }
+}
+
 fn normalize_icon(icon: &str) -> String {
     icon.trim_end_matches(".png")
         .trim_end_matches(".svg")
@@ -367,6 +455,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn launcher_filters_no_display_and_hidden_desktop_entries() {
+        let path = std::env::temp_dir().join(format!(
+            "khoai-launcher-{}-{}.desktop",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&path, "[Desktop Entry]\nType=Application\nName=Editor\nKeywords=code;write;\nNoDisplay=true\n").unwrap();
+        let entry = parse_desktop(&path).unwrap();
+        assert!(!entry.show_in_launcher);
+        assert_eq!(entry.keywords, "code;write;");
+        fs::write(
+            &path,
+            "[Desktop Entry]\nType=Application\nName=Editor\nHidden=true\n",
+        )
+        .unwrap();
+        assert!(parse_desktop(&path).is_none());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn limits_unique_pins_but_keeps_other_running_apps() {
         let pins: Vec<_> = [
             "app0", "app0", "app1", "app2", "app3", "app4", "app5", "app6", "app7",
@@ -407,11 +518,14 @@ mod tests {
     fn pinned_and_running_windows_share_one_app() {
         let catalog = Catalog {
             entries: vec![DesktopEntry {
+                path: PathBuf::from("org.example.Editor.desktop"),
                 id: "org.example.Editor.desktop".into(),
                 name: "Editor".into(),
                 icon: String::new(),
                 exec: "editor".into(),
                 wm_class: "ExampleEditor".into(),
+                keywords: String::new(),
+                show_in_launcher: true,
             }],
             icons: HashMap::new(),
             favorites: Vec::new(),
@@ -441,5 +555,53 @@ mod tests {
         };
         assert_eq!(catalog.apps(&[], &[]).len(), 1);
         assert!(catalog.apps_with_favorites(&[], false, &[]).is_empty());
+    }
+
+    #[test]
+    fn launcher_deduplicates_names_and_commands_without_changing_dock_lookup() {
+        let entry = |id: &str, name: &str, exec: &str| DesktopEntry {
+            path: PathBuf::from(format!("/applications/{id}")),
+            id: id.into(),
+            name: name.into(),
+            icon: String::new(),
+            exec: exec.into(),
+            wm_class: String::new(),
+            keywords: String::new(),
+            show_in_launcher: true,
+        };
+        let catalog = Catalog {
+            entries: vec![
+                entry("zalo.desktop", "Zalo", "/opt/zalo/zalo"),
+                entry("zalo-alt.desktop", "Za lo", "/opt/zalo/other"),
+                entry("zalo-copy.desktop", "Messenger", "/usr/bin/zalo"),
+                entry("editor.desktop", "Editor", "editor"),
+            ],
+            icons: HashMap::new(),
+            favorites: Vec::new(),
+        };
+        let apps = catalog.launcher_apps();
+        assert_eq!(apps.len(), 2);
+        assert!(apps.iter().any(|item| item.app.name == "Zalo"));
+        assert_eq!(catalog.apps(&["zalo-copy.desktop".into()], &[]).len(), 1);
+    }
+
+    #[test]
+    fn terminal_entries_use_an_installed_icon_when_their_icon_is_missing() {
+        let fallback = PathBuf::from("/icons/utilities-terminal.svg");
+        let catalog = Catalog {
+            entries: vec![DesktopEntry {
+                path: PathBuf::from("/applications/uxterm.desktop"),
+                id: "uxterm.desktop".into(),
+                name: "UXTerm".into(),
+                icon: "missing-icon".into(),
+                exec: "uxterm".into(),
+                wm_class: String::new(),
+                keywords: String::new(),
+                show_in_launcher: true,
+            }],
+            icons: HashMap::from([("utilities-terminal".into(), fallback.clone())]),
+            favorites: Vec::new(),
+        };
+        assert_eq!(catalog.launcher_apps()[0].app.icon, Some(fallback));
     }
 }

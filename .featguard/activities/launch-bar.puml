@@ -16,11 +16,14 @@ endif
 :Start system samples with Top process scanning disabled;
 :Scan and rank real processes about every two seconds only while a Top CPU or Top RAM view is active;
 :Load desktop catalog and GNOME favorites;
+:Start the background launcher catalog and icon decoding worker;
+:Start a nonblocking XInput listener for solo Super key releases;
 :Start the dedicated X11 window-close worker for dock previews;
 :Create transparent dock viewport with a symmetric collapsed bar band;
 :Grow the viewport to the monitor height during the initial UI update;
 :Register non-grabbing XInput raw button observation when available;
 :Load installed Vietnamese-capable system font when available;
-:Apply X11 hints, pinned manual strut, and pill-only input shape;
+:Advertise dock keyboard focus support in X11 hints;
+:Apply the pinned manual strut and pill-only input shape;
 stop
 @enduml

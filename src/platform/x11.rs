@@ -1,4 +1,5 @@
 use crate::config::Config;
+use std::collections::HashSet;
 use std::error::Error;
 use std::sync::mpsc;
 use x11rb::connection::Connection;
@@ -9,9 +10,8 @@ use x11rb::protocol::xinput::{
 };
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ClipOrdering,
-    ConnectionExt as XProtoExt, EventMask, PropMode, Rectangle, Window,
+    ConnectionExt as XProtoExt, EventMask, InputFocus, PropMode, Rectangle, Window,
 };
-use x11rb::protocol::xtest::ConnectionExt as XTestExt;
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as WrapperExt;
@@ -131,9 +131,101 @@ pub struct X11Platform {
     input_initialized: bool,
     raw_buttons_enabled: bool,
     last_buttons_down: bool,
+    launcher_focused: bool,
+    focus_before_launcher: Option<Window>,
+}
+
+#[derive(Default)]
+struct SuperTap {
+    down: HashSet<u32>,
+    held: Option<(u32, bool)>,
+}
+
+impl SuperTap {
+    fn press(&mut self, key: u32, is_super: bool) {
+        if is_super {
+            if self.held.is_none() {
+                self.held = Some((key, self.down.is_empty()));
+            } else if self.held.is_some_and(|(held, _)| held != key) {
+                self.held = self.held.map(|(held, _)| (held, false));
+            }
+        } else {
+            self.held = self.held.map(|(held, _)| (held, false));
+        }
+        self.down.insert(key);
+    }
+
+    fn release(&mut self, key: u32, is_super: bool) -> bool {
+        self.down.remove(&key);
+        is_super
+            && self
+                .held
+                .take()
+                .is_some_and(|(held, alone)| held == key && alone)
+    }
 }
 
 impl X11Platform {
+    pub fn spawn_super_listener() -> mpsc::Receiver<()> {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let listen = || -> Result<()> {
+                let (conn, screen_num) = x11rb::connect(None)?;
+                let root = conn.setup().roots[screen_num].root;
+                let setup = conn.setup();
+                let count = setup.max_keycode - setup.min_keycode + 1;
+                let mapping = conn
+                    .get_keyboard_mapping(setup.min_keycode, count)?
+                    .reply()?;
+                if mapping.keysyms_per_keycode == 0 {
+                    return Err(std::io::Error::other("X11 keyboard mapping is empty").into());
+                }
+                let mut super_keys = HashSet::new();
+                for (index, syms) in mapping
+                    .keysyms
+                    .chunks(usize::from(mapping.keysyms_per_keycode))
+                    .enumerate()
+                {
+                    if syms.iter().any(|sym| *sym == 0xffeb || *sym == 0xffec) {
+                        super_keys.insert(u32::from(setup.min_keycode) + index as u32);
+                    }
+                }
+                conn.xinput_xi_query_version(2, 0)?.reply()?;
+                conn.xinput_xi_select_events(
+                    root,
+                    &[XIEventMaskEntry {
+                        deviceid: 1,
+                        mask: vec![XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_KEY_RELEASE],
+                    }],
+                )?
+                .check()?;
+                conn.flush()?;
+                // Release GNOME's overlay binding with: gsettings set org.gnome.mutter overlay-key ''
+                let mut tap = SuperTap::default();
+                loop {
+                    match conn.wait_for_event()? {
+                        Event::XinputRawKeyPress(event) => {
+                            tap.press(event.detail, super_keys.contains(&event.detail));
+                        }
+                        Event::XinputRawKeyRelease(event) => {
+                            if tap.release(event.detail, super_keys.contains(&event.detail))
+                                && sender.send(()).is_err()
+                            {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
+            };
+            if let Err(error) = listen() {
+                eprintln!("khoai-bar: Super key listener failed: {error}");
+            }
+        });
+        receiver
+    }
+
     pub fn spawn_window_closer() -> mpsc::SyncSender<Window> {
         let (sender, receiver) = mpsc::sync_channel(32);
         std::thread::spawn(move || {
@@ -200,6 +292,8 @@ impl X11Platform {
             input_initialized: false,
             raw_buttons_enabled,
             last_buttons_down: false,
+            launcher_focused: false,
+            focus_before_launcher: None,
         })
     }
 
@@ -212,6 +306,21 @@ impl X11Platform {
 
     pub fn attach(&mut self, window: Window, config: &Config, scale: f32) -> Result<()> {
         self.window = Some(window);
+        let hints = self
+            .conn
+            .get_property(false, window, AtomEnum::WM_HINTS, AtomEnum::WM_HINTS, 0, 9)?
+            .reply()?;
+        let mut values: Vec<u32> = hints.value32().into_iter().flatten().collect();
+        values.resize(9, 0);
+        values[0] |= 1;
+        values[1] = 1;
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            AtomEnum::WM_HINTS,
+            AtomEnum::WM_HINTS,
+            &values,
+        )?;
         self.conn.change_property32(
             PropMode::REPLACE,
             window,
@@ -230,6 +339,46 @@ impl X11Platform {
         self.set_input_rects(&[])?;
         self.conn.flush()?;
         Ok(())
+    }
+
+    pub fn set_launcher_focus(&mut self, open: bool) -> Result<()> {
+        if open == self.launcher_focused {
+            return Ok(());
+        }
+        if open {
+            let Some(window) = self.window else {
+                return Ok(());
+            };
+            self.focus_before_launcher = self
+                .conn
+                .get_property(
+                    false,
+                    self.root,
+                    self.atoms.active_window,
+                    AtomEnum::WINDOW,
+                    0,
+                    1,
+                )?
+                .reply()?
+                .value32()
+                .and_then(|mut values| values.next())
+                .filter(|previous| *previous != window);
+            self.conn
+                .set_input_focus(InputFocus::POINTER_ROOT, window, x11rb::CURRENT_TIME)?;
+            self.conn.flush()?;
+        } else {
+            self.launcher_focused = false;
+            if let Some(previous) = self.focus_before_launcher.take() {
+                self.activate_window(previous)?;
+            }
+            return Ok(());
+        }
+        self.launcher_focused = true;
+        Ok(())
+    }
+
+    pub fn forget_launcher_focus(&mut self) {
+        self.focus_before_launcher = None;
     }
 
     pub fn update_strut(&self, config: &Config, scale: f32, manual_hidden: bool) -> Result<()> {
@@ -280,44 +429,6 @@ impl X11Platform {
         )?;
         self.input_rects = rects.to_vec();
         self.input_initialized = true;
-        self.conn.flush()?;
-        Ok(())
-    }
-
-    pub fn show_app_grid(&self) -> Result<()> {
-        self.conn.xtest_get_version(2, 2)?.reply()?;
-        let setup = self.conn.setup();
-        let mapping = self
-            .conn
-            .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)?
-            .reply()?;
-        if mapping.keysyms_per_keycode == 0 {
-            return Err(std::io::Error::other("X11 keyboard mapping is empty").into());
-        }
-        let find_keycode = |keysym| {
-            mapping
-                .keysyms
-                .chunks(mapping.keysyms_per_keycode as usize)
-                .position(|symbols| symbols.contains(&keysym))
-                .map(|offset| setup.min_keycode + offset as u8)
-        };
-        let super_key = find_keycode(0xffeb)
-            .or_else(|| find_keycode(0xffec))
-            .ok_or_else(|| std::io::Error::other("Super key is unavailable"))?;
-        let a_key =
-            find_keycode(0x61).ok_or_else(|| std::io::Error::other("A key is unavailable"))?;
-        self.conn
-            .xtest_fake_input(2, super_key, 0, self.root, 0, 0, 0)?
-            .check()?;
-        self.conn
-            .xtest_fake_input(2, a_key, 0, self.root, 0, 0, 0)?
-            .check()?;
-        self.conn
-            .xtest_fake_input(3, a_key, 0, self.root, 0, 0, 0)?
-            .check()?;
-        self.conn
-            .xtest_fake_input(3, super_key, 0, self.root, 0, 0, 0)?
-            .check()?;
         self.conn.flush()?;
         Ok(())
     }
@@ -637,6 +748,21 @@ fn select_monitor(conn: &RustConnection, root: Window, wanted: &str) -> Result<M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn super_tap_ignores_chords_in_either_key_order() {
+        let mut tap = SuperTap::default();
+        tap.press(133, true);
+        assert!(tap.release(133, true));
+        tap.press(133, true);
+        tap.press(23, false);
+        tap.release(23, false);
+        assert!(!tap.release(133, true));
+        tap.press(23, false);
+        tap.press(133, true);
+        assert!(!tap.release(133, true));
+        tap.release(23, false);
+    }
 
     #[test]
     fn strut_uses_root_edge_offset_for_stacked_monitors() {

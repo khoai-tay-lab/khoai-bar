@@ -54,7 +54,9 @@ rectangle "khoai-bar" {
   usecase "View and manage world clocks" as WorldClocks
   usecase "Browse monthly calendar" as Calendar
   usecase "Use App Dock" as AppDock
-  usecase "Open GNOME Applications" as Applications
+  usecase "Open built-in App Launcher" as Applications
+  usecase "Search and page installed apps" as LauncherBrowse
+  usecase "Launch or pin a launcher app" as LauncherAction
   usecase "Manage inline dock actions" as DockActions
   usecase "Preview and manage app windows" as DockPreview
   usecase "Pin or unpin dock app" as DockPin
@@ -83,6 +85,8 @@ User --> WorldClocks
 User --> Calendar
 User --> AppDock
 User --> Applications
+User --> LauncherBrowse
+User --> LauncherAction
 User --> DockActions
 User --> DockPreview
 WM --> Start
@@ -122,6 +126,9 @@ Display ..> Bluetooth : <<include>>
 Display ..> Volume : <<include>>
 ManualVisibility ..> Visibility : <<extend>>
 Applications ..> AppDock : <<extend>>
+LauncherBrowse ..> Applications : <<include>>
+LauncherAction ..> Applications : <<extend>>
+LauncherAction ..> DockPin : <<include>>
 DockActions ..> AppDock : <<extend>>
 DockPreview ..> AppDock : <<extend>>
 DockPin ..> DockActions : <<extend>>

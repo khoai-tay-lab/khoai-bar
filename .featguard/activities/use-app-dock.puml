@@ -7,9 +7,10 @@ start
 :Merge pinned and running references and load app icons;
 :Center the dock pill on the selected monitor;
 :Keep dock height and row baseline fixed;
-:Draw Applications grid, centered app icons, running highlights, and a single dash or two marks for multiple windows;
+:Draw the Applications grid and centered app icons with a dark pill surface;
+:Paint one faint running or focused icon fill and a single dash or two marks for multiple windows;
 if (Pointer over app icon?) then (yes)
-  :Measure the hovered icon rectangle;
+  :Measure the hovered icon rectangle and replace its running fill with one thirteen-alpha white overlay;
   if (App has at least two windows and action strip is closed?) then (yes)
     :Expand a compact dark window list upward from the icon and clamp it to the screen;
     :Use cached X11 window titles with truncation, a five-percent row hover lift, and bundled Lucide close icons;
@@ -40,7 +41,7 @@ if (Right-click app icon?) then (yes)
   endif
 else (no)
   if (Grid button clicked?) then (yes)
-    :Open GNOME Applications through XTest or fallback;
+    :Toggle the unified App Launcher upward from the centered dock pill;
   elseif (App icon clicked?) then (yes)
     if (App has a running window?) then (yes)
       :Focus its window;

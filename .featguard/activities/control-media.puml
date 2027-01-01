@@ -13,7 +13,7 @@ if (Any valid source available?) then (yes)
   if (Multiple valid sources?) then (yes)
     :Cycle title and thumbnail across valid sources;
     :Open List view with four rows before scrolling;
-    :Click a row to open its Detail view;
+    :Click a dark row with one thirteen-alpha hover overlay to open its Detail view;
   else (no)
     :Open the only source directly in Detail view;
   endif

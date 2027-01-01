@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Loads desktop entries and icons, combines the first six unique configured pins or GNOME favorites with running apps, and launches desktop apps in detached sessions. Explicit pin changes can disable the favorites fallback.",
+      "description": "Loads desktop entries and icons, combines configured pins or GNOME favorites with running apps, deduplicates launcher results by normalized names or executable targets while retaining dock lookup entries, and launches desktop apps in detached sessions. Missing terminal icons use an installed terminal icon when available.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -18,7 +18,27 @@
         "Closed apps launch without inheriting the bar's standard streams.",
         "Missing desktop entries or icons use safe names and a UI fallback badge.",
         "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons.",
-        "Explicit empty pins do not restore GNOME favorites when use_favorites is false."
+        "Explicit empty pins do not restore GNOME favorites when use_favorites is false.",
+        "The launcher catalog excludes NoDisplay and non-application desktop entries while preserving dock lookup for them.",
+        "Launcher results contain one entry per normalized app name or executable target while dock lookup retains parsed desktop entries.",
+        "Terminal desktop entries with unresolved icons use an installed terminal icon when available."
+      ]
+    },
+    "app-launcher": {
+      "id": "app-launcher",
+      "name": "Built-in desktop app catalog",
+      "description": "Scans installed desktop applications on a background thread, retains each source desktop path, and resolves and decodes icons before the paginated launcher displays them.",
+      "files": [
+        "src/collectors/launcher.rs"
+      ],
+      "dependsOn": [
+        "app-dock"
+      ],
+      "invariants": [
+        "Desktop entry scans and icon file reads or decoding never block the UI thread.",
+        "Hidden and NoDisplay desktop entries do not appear in the launcher grid.",
+        "Launcher icons are cached as decoded images before the UI creates textures for visible pages.",
+        "Each launcher item retains its source desktop entry path for unique UI widget IDs."
       ]
     },
     "application-bootstrap": {
@@ -192,7 +212,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row, cards, centered App Dock, inline dock action strip, and icon-centered dock tooltips. The dock strip springs open to the right of an app icon, shifts later icons, and offers Pin or Unpin, optional New Window, and Close for running apps with bundled Lucide SVGs. Multi-window dock previews show cached window titles and actions; hover surfaces use a subtle five-percent lift.",
+      "description": "Renders the fixed-bottom island row, cards, centered App Dock, and a unified built-in App Launcher surface that expands upward from the dock. The launcher offers a top title, dark search input, paginated deduplicated apps, and persisted pins while preserving the inline dock action strip, tooltips, and multi-window previews.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -232,7 +252,9 @@
         "assets/icons/pin.svg",
         "assets/icons/pin-off.svg",
         "assets/icons/square-plus.svg",
-        "assets/icons/x.svg"
+        "assets/icons/x.svg",
+        "assets/icons/search.svg",
+        "assets/icons/chevron-left.svg"
       ],
       "dependsOn": [
         "configuration",
@@ -247,7 +269,8 @@
         "app-dock",
         "desktop-status",
         "smooth-design",
-        "world-clocks"
+        "world-clocks",
+        "app-launcher"
       ],
       "invariants": [
         "The root viewport clears to transparent.",
@@ -260,15 +283,15 @@
         "Right-clicking any island does not open the Settings Panel.",
         "The clock morphs into a Dashboard card within the bar viewport, and the Shape input mask covers the card while transparent empty space remains click-through.",
         "The App Dock is centered at half the selected monitor width when collapsed and returns there after a card closes; it remains in the input shape during expansion.",
-        "The App Dock grid button opens GNOME Applications; clicking an app focuses a running window or launches a closed app.",
+        "The App Dock grid button toggles the built-in launcher; clicking a dock app focuses a running window or launches a closed app.",
         "Dock icons and the grid button are vertically centered, with balanced outer padding and transparent rounded icon corners; running indicators are painted near the pill bottom without changing icon positions or layout space.",
-        "Unfocused running apps have a subtle translucent background and the focused running app has a stronger background.",
+        "Unfocused running dock icons have at most an eight-alpha white background and focused running icons have at most twelve-alpha; hover replaces either fill with a single thirteen-alpha white overlay.",
         "Media controls, clock, and Hide/Pin graphics align to their island midpoints; Status icons and text remain at the collapsed bottom-row midpoint during Volume OSD expansion.",
         "Pills are centered inside a vertical band with equal configured margins above and below.",
         "The telemetry island shows CPU and RAM separately from the system status island, which shows battery and volume plus active Airplane Mode or connected Wi-Fi, and connected Bluetooth; status actions are dispatched to a worker.",
         "CPU, RAM, and battery percentage labels reserve the rendered width of 100% in the active font; expanded volume values use the same measured cell, while the collapsed Status pill shows no volume percentage.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
-        "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the opening or expanded Clock card has no whole-surface feedback overlay.",
+        "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the dock uses local icon, grid, and action hover fills without a whole-pill hover overlay; the opening or expanded Clock card has no whole-surface feedback overlay.",
         "A readable installed system font with Vietnamese coverage precedes egui default fonts when available.",
         "The separator line is centered between the last pinned app box and first temporary running app box.",
         "Only running apps have underlines; a single window uses the existing dash and multiple windows use two small marks; focused indicators remain brighter than unfocused indicators.",
@@ -339,7 +362,15 @@
         "The dock pill and visible tooltip or animated window preview enter X11 Shape Input at their sampled positions while the row baseline stays fixed.",
         "Dock, action strip, Status, Clock, and Quick Settings hover surfaces add at most an approximately five-percent white lift while active indigo tiles remain distinct.",
         "The multi-window preview uses cached X11 titles and window IDs, scrolls when needed, keeps a short pointer grace period, and dismisses on outside press, Escape, row focus, or action strip opening without idle repaint.",
-        "Preview row focus requests X11 activation; preview close buttons use the bundled Lucide x glyph and queue a nonblocking close request for only the selected window."
+        "Preview row focus requests X11 activation; preview close buttons use the bundled Lucide x glyph and queue a nonblocking close request for only the selected window.",
+        "The launcher displays eight columns and three rows per page, with wheel, arrow-key, chevron, and dot pagination and live search reset to the first page.",
+        "Launcher app clicks launch detached with null standard streams and close the card; right-clicking an app toggles persisted dock pin state.",
+        "The launcher closes on its grid button, Escape, or an outside press; its sampled card rectangle enters X11 Shape Input without filling transparent gaps.",
+        "Opening and closing the launcher request continuous frames only while the morph moves; a closed launcher adds no idle repaint.",
+        "Expanded card widget hover and active background fills stay transparent where controls paint their own surfaces; media row and secondary control hover overlays use at most thirteen-alpha white over dark surfaces.",
+        "The launcher and dock row share one connected surface while the dock row stays centered on its fixed baseline.",
+        "Launcher app cells use unique index and desktop entry path ID scopes; the search field is clickable and focused on opening.",
+        "Launcher pages keep eight columns and three rows at full size, center partial rows, and distinguish the active page dot."
       ]
     },
     "media-playback": {
@@ -406,7 +437,7 @@
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry and collector registration",
-      "description": "Registers background collectors and publishes configurable CPU and RAM samples with bounded CPU history. While Top CPU or Top RAM is open, the system worker scans real processes and ranks up to five executable groups for each metric about every two seconds, independently of the system sample interval. Process rankings are cleared when the Top view closes. The collector registry also exposes the background GNOME world clocks worker.",
+      "description": "Registers background system, media, battery, Fish, desktop status, world clock, and desktop launcher collectors. System snapshots include bounded CPU history and on-demand real-process ranking.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -417,7 +448,8 @@
         "fish-control",
         "app-dock",
         "desktop-status",
-        "world-clocks"
+        "world-clocks",
+        "app-launcher"
       ],
       "invariants": [
         "System polling never blocks the UI thread.",
@@ -448,7 +480,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects the XRandR monitor, maintains dock hints, struts, and X11 Shape Input for pills, cards, the expanded dock, and its tooltip, observes global presses, tracks app windows, and sends EWMH activate or close requests to the window manager. A dedicated X11 worker sends preview close requests without blocking the UI thread.",
+      "description": "Selects the XRandR monitor, maintains dock hints and struts, and shapes input around pills, cards, and the unified launcher while preserving transparent gaps. The dock window accepts keyboard focus while the launcher is open, and the X11 workers observe global presses and app windows.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -464,12 +496,14 @@
         "Smart visibility checks only windows intersecting the target monitor.",
         "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones.",
         "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows.",
-        "The Applications shortcut uses XTest key events and reports errors for fallback handling.",
         "The viewport remains stable during card animation while the card input shape changes; expansion never increases the collapsed bar strut reservation.",
         "Global left and right button observation does not grab or consume clicks destined for other windows.",
         "Close requests use _NET_CLOSE_WINDOW for the selected app windows without waiting for window termination.",
         "The input shape includes the sampled expanded dock pill and visible dock tooltip or window preview while transparent gaps remain click-through.",
-        "Preview close requests use a bounded nonblocking queue and a dedicated X11 worker, which sends _NET_CLOSE_WINDOW for only the selected window."
+        "Preview close requests use a bounded nonblocking queue and a dedicated X11 worker, which sends _NET_CLOSE_WINDOW for only the selected window.",
+        "A background XInput listener toggles the launcher only when Super_L or Super_R is pressed and released without another held or pressed key.",
+        "The unified launcher surface enters Shape Input at its sampled morph rectangle while the dock baseline and strut stay fixed.",
+        "The launcher takes X11 keyboard focus on opening and restores the prior app on ordinary close without stealing a click outside or focus from a launched app."
       ]
     }
   }

@@ -24,6 +24,7 @@ pub enum Glyph {
     Keyboard,
     Airplane,
     Rotate,
+    Search,
     ChevronLeft,
     Chevron,
     ChevronDown,
@@ -67,6 +68,7 @@ impl Glyph {
             "keyboard" => Self::Keyboard,
             "airplane" => Self::Airplane,
             "rotate" => Self::Rotate,
+            "search" => Self::Search,
             "chevron-left" => Self::ChevronLeft,
             "chevron" => Self::Chevron,
             "chevron-down" => Self::ChevronDown,
@@ -114,7 +116,8 @@ impl Glyph {
             Self::Keyboard => "keyboard",
             Self::Airplane => "plane",
             Self::Rotate => "rotate-cw",
-            Self::ChevronLeft => "chevron-right",
+            Self::Search => "search",
+            Self::ChevronLeft => "chevron-left",
             Self::Chevron => "chevron-right",
             Self::ChevronDown => "chevron-down",
             Self::Check => "check",
@@ -155,6 +158,8 @@ fn svg(name: &str) -> &'static [u8] {
         "keyboard" => include_bytes!("../../assets/icons/keyboard.svg"),
         "plane" => include_bytes!("../../assets/icons/plane.svg"),
         "rotate-cw" => include_bytes!("../../assets/icons/rotate-cw.svg"),
+        "search" => include_bytes!("../../assets/icons/search.svg"),
+        "chevron-left" => include_bytes!("../../assets/icons/chevron-left.svg"),
         "chevron-right" => include_bytes!("../../assets/icons/chevron-right.svg"),
         "chevron-down" => include_bytes!("../../assets/icons/chevron-down.svg"),
         "check" => include_bytes!("../../assets/icons/check.svg"),
@@ -214,12 +219,12 @@ pub fn paint(painter: &Painter, glyph: Glyph, center: Pos2, size: f32, color: Co
         ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
         texture
     };
-    let uv = if matches!(glyph, Glyph::ChevronLeft) {
-        Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
-    } else {
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
-    };
-    painter.image(texture.id(), rect, uv, color);
+    painter.image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        color,
+    );
 }
 
 pub const BATTERY_SIZE: f32 = 18.0;

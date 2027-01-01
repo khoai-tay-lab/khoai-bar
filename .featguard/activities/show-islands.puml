@@ -19,7 +19,7 @@ start
 :Paint soft and contact shadows outside the input mask;
 :Paint rounded vertical tint and white rim gradients at the shared geometry;
 :Increase only the expanded card background opacity;
-:Use omega 32 and damping 1 for subtle feedback, with a five-percent hover tint on collapsed islands;
+:Use omega 32 and damping 1 for subtle feedback, with a five-percent hover tint on collapsed islands outside the dock;
 :Skip whole-card feedback tint on the opening or expanded card;
 :Center media controls, telemetry, clock, and Hide or Pin graphics vertically;
 :Keep Status icons and text at the collapsed bottom-row midpoint during volume expansion;
@@ -28,12 +28,14 @@ start
 :Center the clock glyph bounds in its pill and clip to the full pill inset;
 :Hide collapsed content during a full card expansion until the card closes;
 :Paint fully opaque task-specific card content above the expanded card fill;
+:Keep default egui hovered and active widget backgrounds transparent where card controls paint their own fills;
 :Paint optional media, Fish, launcher, and Settings modules when enabled;
-:Paint vertically centered dock icons with rounded alpha corners, distinct running highlights, and two marks for apps with multiple windows;
+:Paint the built-in launcher card above the dock while its five-channel morph moves;
+:Paint vertically centered dock icons with eight-alpha running and twelve-alpha focused fills, a single thirteen-alpha hover fill, and two marks for apps with multiple windows;
 :Center dock app name tooltips for fewer than two windows and expand a clamped title-list preview for multiple windows;
 :Spring-expand inline dock actions after the selected app icon and shift later icons;
 :Overlay running indicators at the dock pill bottom without moving icon centers;
-:Apply stationary island, active card, closing card, expanded dock, and visible dock tooltip or preview rectangles to X11 Shape Input only when the rectangles change;
+:Apply stationary island, active card, closing card, launcher card, expanded dock, and visible dock tooltip or preview rectangles to X11 Shape Input only when the rectangles change;
 :Use one spring-sampled expanded Status pill rectangle in Shape Input while the volume strip is visible;
 :Switch cards on one pill click and keep each closing spring until settled;
 :Measure Date and Time height from content and use stable content-fitted allocations for the taller Quick Settings grid, Media, and CPU/RAM;
