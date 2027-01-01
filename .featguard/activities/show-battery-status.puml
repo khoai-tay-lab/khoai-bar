@@ -5,7 +5,8 @@ start
 if (Present battery found?) then (yes)
   :Read percentage and charging state;
   if (Battery and system status enabled?) then (yes)
-    :Paint compact battery icon and percentage in the right system status island;
+    :Paint compact battery icon and percentage centered in a measured 100% width cell;
+    :Align the Quick Settings battery percentage inside a right-edge 100% cell;
     :Show battery percentage and charging state in the expanded Quick Settings summary;
   endif
 else (no)

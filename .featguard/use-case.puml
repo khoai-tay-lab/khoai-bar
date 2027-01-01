@@ -8,12 +8,15 @@ actor "UPower service" as UPower
 actor "NetworkManager" as NM
 actor "BlueZ" as BlueZ
 actor "Audio server" as Audio
+actor "Terminal emulator" as Terminal
 actor "Khoai Fish process" as Fish
 rectangle "khoai-bar" {
   usecase "Start floating bar" as Start
   usecase "Reload configuration" as Reload
   usecase "Show date, time, telemetry, and status" as Display
   usecase "Expand CPU and RAM card" as Telemetry
+  usecase "Inspect top CPU and RAM processes" as Processes
+  usecase "Launch htop" as Htop
   usecase "Expand Quick Settings card" as Quick
   usecase "Browse media sources" as BrowseMedia
   usecase "Adjust source volume" as SourceVolume
@@ -40,6 +43,9 @@ User --> Start
 User --> Reload
 User --> Display
 User --> Telemetry
+User --> Processes
+User --> Htop
+Terminal --> Htop
 User --> Visibility
 User --> ManualVisibility
 User --> Ubuntu
@@ -67,6 +73,8 @@ Start ..> Display : <<include>>
 Start ..> Visibility : <<include>>
 Start ..> AppDock : <<include>>
 Display ..> Telemetry : <<include>>
+Processes ..> Telemetry : <<extend>>
+Htop ..> Telemetry : <<extend>>
 Display ..> Battery : <<include>>
 Display ..> Wifi : <<include>>
 Display ..> Bluetooth : <<include>>

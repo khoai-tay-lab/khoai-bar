@@ -5,7 +5,8 @@ start
 :Format compact date beside configured time and truncate media title;
 :Load Vietnamese-capable system font when available;
 :Measure telemetry and system status separately with text, graphics, and insets;
-:Reserve width for a three-digit CPU percentage;
+:Measure the active font width of 100% for CPU, RAM, battery, and volume cells;
+:Center shorter collapsed percentages inside their fixed cells;
 :Place media and telemetry on the left by default;
 :Place battery, Wi-Fi, Bluetooth, volume, clock, and circular Hide or Pin on the right;
 :Place App Dock at the selected monitor midpoint when card is collapsed;

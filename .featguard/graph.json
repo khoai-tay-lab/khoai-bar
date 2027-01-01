@@ -164,7 +164,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. The fixed-width Media pill cycles only titled MPRIS sources with loaded artwork; its card opens a valid-source list or one-source detail, with a painted volume control and vector playback controls. Pill and card artwork crossfade over 280 milliseconds, and displayed titles and artists fade and slide in. Direct pill clicks switch cards on retained five-channel springs while directional displacement, X11 input shapes, scoped hover feedback, and unified release dismissal preserve the bar geometry.",
+      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. Percentage labels reserve measured 100% cells. The CPU/RAM card opens compact top-process views from worker snapshots and launches htop in a detached terminal. Media source selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, scoped hover feedback, and unified dismissal preserve the bar geometry.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -201,7 +201,7 @@
         "Media controls, status icons and text, clock, and Hide/Pin graphics align to each island midpoint.",
         "Pills are centered inside a vertical band with equal configured margins above and below.",
         "The telemetry island shows CPU and RAM separately from the system status island, which shows battery, Wi-Fi, Bluetooth, and volume; Bluetooth and volume actions are dispatched to a worker.",
-        "CPU percentage reserves the width of 100% to keep its sparkline fixed when the value changes.",
+        "CPU, RAM, battery, and volume percentage labels reserve the rendered width of 100% in the active font; collapsed and inline values are centered in that width.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
         "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the opening or expanded Clock card has no whole-surface feedback overlay.",
         "A readable installed system font with Vietnamese coverage precedes egui default fonts when available.",
@@ -225,16 +225,18 @@
         "Quick Settings, Media, and CPU/RAM share the Date and Time spring, input-mask, baseline, opacity, and single-dismissal rules.",
         "Quick Settings opens from the status pill and dispatches Wi-Fi, Bluetooth, mute, and absolute volume actions to workers.",
         "The Media pill and card use fixed target widths; source titles and artists remain clipped within them, and the card presents per-source volume without a seek bar.",
-        "CPU and RAM numbers use fixed-width cells and no process summary is fabricated when backend data is absent.",
+        "Expanded CPU and RAM header percentages use measured fixed-width cells aligned to the right inner edge; process views display only real worker snapshots.",
         "Expanded content replaces collapsed graphics from opening through closing; only inner controls receive hover feedback.",
         "A different expandable pill switches cards with one click, including during opening or closing; the former card keeps its closing spring until settled.",
         "Raw outside presses ignore every visible island pill and each animating card rectangle; the matching release is suppressed only for a true outside dismissal.",
         "Reversing to a still-closing card reuses its five-channel spring state; input shapes include every animating card while the collapsed strut and row baseline remain fixed.",
-        "The painted Media volume slider reserves a fixed-width tabular percentage and sends the selected source's exact volume target.",
+        "The painted Media volume slider centers its percentage in a measured 100% cell and sends the selected source's exact volume target.",
         "Only MPRIS sources with a nonempty title and loaded artwork texture appear in the Media pill or card; sink-only rows stay hidden.",
         "When at least two valid sources are active, every Media card opening starts in List view with up to four visible rows and scrolling only beyond four; one valid source opens directly in Detail view.",
         "Media thumbnail backgrounds crossfade beneath a 60-percent dark scrim while titles and artists fade and slide five points within clipped bounds.",
-        "Media transition repaint requests stop when the 280-millisecond transition settles."
+        "Media transition repaint requests stop when the 280-millisecond transition settles.",
+        "CPU and RAM overview sections alone receive hover feedback and open compact top-five process views with a back control.",
+        "The htop launcher starts a detached terminal with null standard streams without blocking the UI thread."
       ]
     },
     "media-playback": {
@@ -300,7 +302,7 @@
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry and collector registration",
-      "description": "Registers system, media, battery, Fish, app catalog, and desktop status collector modules and collects CPU usage, a bounded CPU history, and RAM utilization on a background thread for the UI.",
+      "description": "Registers background collectors and publishes configurable CPU and RAM samples, a bounded CPU history, and cached top-five CPU and RAM process snapshots. Process data refreshes about every two seconds on the worker independently of the system sample interval.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -315,7 +317,9 @@
       "invariants": [
         "System polling never blocks the UI thread.",
         "Polling interval is configurable and clamped to a safe range.",
-        "CPU history contains at most 30 recent percentage samples."
+        "CPU history contains at most 30 recent percentage samples.",
+        "Process scans and ranking never block the UI thread.",
+        "Top CPU and Top RAM snapshots each contain at most five real processes and refresh about every two seconds."
       ]
     },
     "x11-integration": {

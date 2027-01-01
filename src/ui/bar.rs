@@ -16,8 +16,9 @@ use eframe::egui::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::collections::HashMap;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -227,6 +228,7 @@ pub struct BarApp {
     manual_hide_pending: bool,
     hidden: f32,
     active_card: &'static str,
+    telemetry_view: cards::TelemetryView,
     card_progress: f32,
     card_morph: Option<Morph>,
     closing_cards: Vec<ClosingCard>,
@@ -300,6 +302,7 @@ impl BarApp {
             manual_hide_pending: false,
             hidden: 0.0,
             active_card: "clock",
+            telemetry_view: cards::TelemetryView::Overview,
             card_progress: 0.0,
             card_morph: None,
             closing_cards: Vec::new(),
@@ -615,14 +618,14 @@ impl BarApp {
                 content += SPARKLINE_GAP + SPARKLINE_WIDTH;
             }
         }
-        if let Some(ram) = ram {
+        if ram.is_some() {
             if content > 0.0 {
                 content += STATS_SPACING;
             }
             if options.show_ram_ring {
                 content += RAM_RING_ADVANCE;
             }
-            content += width(&ram);
+            content += width("100%");
         }
         content + STATUS_INSET * 2.0
     }
@@ -636,12 +639,12 @@ impl BarApp {
                 .x
         };
         let mut content = 0.0;
-        if let Some(battery) = self.battery_data() {
-            content += BATTERY_ADVANCE + width(&format!("{:.0}%", battery.percentage));
+        if self.battery_data().is_some() {
+            content += BATTERY_ADVANCE + width("100%");
             content += STATUS_SPACING;
         }
         content += STATUS_ICON_WIDTH * 2.0 + STATUS_SPACING * 2.0;
-        content += 16.0 + 3.0 + width(&self.volume_label());
+        content += 16.0 + 3.0 + width("100%");
         content + STATUS_INSET * 2.0
     }
 
@@ -657,7 +660,7 @@ impl BarApp {
         let label_width = ui
             .painter()
             .layout_no_wrap(
-                self.volume_label(),
+                "100%".into(),
                 FontId::proportional(STATUS_FONT_SIZE),
                 Color32::WHITE,
             )
@@ -709,8 +712,8 @@ impl BarApp {
                 .size()
                 .x;
             painter.text(
-                Pos2::new(x + width, center_y),
-                egui::Align2::RIGHT_CENTER,
+                Pos2::new(x + width / 2.0, center_y),
+                egui::Align2::CENTER_CENTER,
                 label,
                 font.clone(),
                 text_color,
@@ -774,9 +777,13 @@ impl BarApp {
                 }
                 x += RAM_RING_ADVANCE;
             }
+            let width = painter
+                .layout_no_wrap("100%".into(), font.clone(), text_color)
+                .size()
+                .x;
             painter.text(
-                Pos2::new(x, center_y),
-                egui::Align2::LEFT_CENTER,
+                Pos2::new(x + width / 2.0, center_y),
+                egui::Align2::CENTER_CENTER,
                 label,
                 font.clone(),
                 text_color,
@@ -811,9 +818,13 @@ impl BarApp {
                 accent,
             );
             x += BATTERY_ADVANCE;
+            let width = painter
+                .layout_no_wrap("100%".into(), font.clone(), text_color)
+                .size()
+                .x;
             painter.text(
-                Pos2::new(x, center_y),
-                egui::Align2::LEFT_CENTER,
+                Pos2::new(x + width / 2.0, center_y),
+                egui::Align2::CENTER_CENTER,
                 format!("{:.0}%", battery.percentage),
                 font.clone(),
                 text_color,
@@ -848,8 +859,8 @@ impl BarApp {
                         accent,
                     );
                     painter.text(
-                        Pos2::new(area.left() + 19.0, center_y),
-                        egui::Align2::LEFT_CENTER,
+                        Pos2::new((area.left() + 19.0 + area.right()) / 2.0, center_y),
+                        egui::Align2::CENTER_CENTER,
                         self.volume_label(),
                         font.clone(),
                         text_color,
@@ -1517,6 +1528,7 @@ impl eframe::App for BarApp {
                 let palette = Palette::for_appearance(&appearance, 0.0);
                 let text = palette.text;
                 let accent = palette.accent;
+                let mut launch_htop = false;
                 for (id, rect, radius) in &closing_rects {
                     let surface = Palette::for_appearance(&appearance, 1.0);
                     glass::shadow(ui.painter(), *rect, *radius);
@@ -1552,6 +1564,8 @@ impl eframe::App for BarApp {
                                     media_text: None,
                                     art: &self.art_cache,
                                     system: &self.snapshot,
+                                    telemetry_view: &mut self.telemetry_view,
+                                    launch_htop: &mut launch_htop,
                                     status_commands: &self.status_commands,
                                     media_commands: &self.media_commands,
                                 },
@@ -1919,6 +1933,9 @@ impl eframe::App for BarApp {
                                 self.opening_start_rect = Some(island.rect);
                             }
                             self.active_card = next_card;
+                            if next_card == "telemetry" {
+                                self.telemetry_view = cards::TelemetryView::Overview;
+                            }
                             dashboard.open = true;
                         } else {
                             if !dashboard.open && island.id == "media" {
@@ -1927,6 +1944,9 @@ impl eframe::App for BarApp {
                                 } else {
                                     None
                                 };
+                            }
+                            if !dashboard.open && island.id == "telemetry" {
+                                self.telemetry_view = cards::TelemetryView::Overview;
                             }
                             dashboard.open = !dashboard.open;
                         }
@@ -1994,6 +2014,8 @@ impl eframe::App for BarApp {
                                         media_text: self.media_card_visual.text_frame(now),
                                         art: &self.art_cache,
                                         system: &self.snapshot,
+                                        telemetry_view: &mut self.telemetry_view,
+                                        launch_htop: &mut launch_htop,
                                         status_commands: &self.status_commands,
                                         media_commands: &self.media_commands,
                                     },
@@ -2011,6 +2033,9 @@ impl eframe::App for BarApp {
                             &Palette::for_appearance(&appearance, self.card_progress),
                         );
                     }
+                }
+                if launch_htop {
+                    spawn_htop();
                 }
                 let mut card_rects: Vec<Rect> =
                     closing_rects.iter().map(|(_, rect, _)| *rect).collect();
@@ -2278,6 +2303,36 @@ fn dock_hover_index(
         let left = dock_icon_left(rect, index, icon_size, pinned, separator);
         pos.x >= left && pos.x < left + icon_size
     })
+}
+
+fn spawn_htop() {
+    std::thread::spawn(|| {
+        for (terminal, args) in [
+            ("gnome-terminal", &["--", "htop"][..]),
+            ("x-terminal-emulator", &["-e", "htop"][..]),
+        ] {
+            let mut command = Command::new(terminal);
+            command
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::setsid() < 0 {
+                        Err(std::io::Error::last_os_error())
+                    } else {
+                        Ok(())
+                    }
+                });
+            }
+            if let Ok(mut child) = command.spawn() {
+                let _ = child.wait();
+                return;
+            }
+        }
+        eprintln!("khoai-bar: could not launch htop terminal");
+    });
 }
 
 fn open_app_grid() {

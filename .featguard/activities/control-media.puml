@@ -18,7 +18,7 @@ if (Any valid source available?) then (yes)
   :Crossfade previous and new thumbnails under the dark scrim for 280 milliseconds;
   :Fade old title and artist, then fade and slide new text inside clips;
   :Request repaint only while the media transition is active;
-  :Paint per-source volume and supported playback controls;
+  :Paint per-source volume with a centered measured 100% percentage cell and supported playback controls;
   if (Matched sink input?) then (yes)
     :Queue exact pactl or wpctl volume command;
   else (no)

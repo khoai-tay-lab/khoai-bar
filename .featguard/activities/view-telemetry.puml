@@ -1,13 +1,26 @@
 @startuml
-title Expand CPU and RAM Card
+title Inspect CPU, RAM, and Top Processes
 start
-:Receive bounded CPU history and RAM snapshots from worker;
+:Receive bounded CPU history, RAM, and cached top-five process snapshots from the system worker;
+:Refresh process rankings about every two seconds independently of configurable system samples;
 :Click telemetry pill and expand using shared card lifecycle;
-:Paint CPU history in an elevated graph surface;
-:Show CPU percentage and RAM used and total GB in fixed-width cells;
-:Paint compact RAM utilization bar;
-:Omit top processes because current backend provides none;
-:Keep stable content height and uniform padding;
+:Show CPU percentage at the right inner edge and history in an elevated graph surface;
+:Show RAM percentage at the right inner edge, used and total GB, and utilization bar;
+:Reserve the active font width of 100% for percentage cells;
+:Keep overview content height and uniform padding stable;
+if (CPU section clicked?) then (yes)
+  :Show Top CPU list with up to five truncated names and percentages;
+else (no)
+  if (RAM section clicked?) then (yes)
+    :Show Top RAM list with up to five truncated names and MB or GB usage;
+  endif
+endif
+if (Back control clicked?) then (yes)
+  :Return to CPU and RAM Overview;
+endif
+if (htop button clicked?) then (yes)
+  :Spawn detached terminal running htop with null standard streams on a background thread;
+endif
 :Scroll only on a monitor too short to fit the card;
 stop
 @enduml

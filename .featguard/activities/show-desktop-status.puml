@@ -8,6 +8,7 @@ start
 :Use 16-point padding, two 62-point tiles with an 8-point gap and 17-point corners;
 :Use configured accent for enabled tiles;
 :Queue Wi-Fi radio or Bluetooth power actions from tiles;
+:Center the inline slider percentage in a measured 100% width cell;
 :Queue mute and clamped absolute volume from audio controls;
 :Keep collapsed volume wheel adjustment;
 :Show UPower battery summary or absence;

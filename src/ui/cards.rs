@@ -7,7 +7,7 @@ use std::sync::mpsc::Sender;
 
 pub fn height(id: &str) -> f32 {
     let content = match id {
-        "system_stats" => 206.0,
+        "system_stats" | "telemetry" => 206.0,
         "media" => 130.0,
         _ => 164.0,
     };
@@ -22,8 +22,18 @@ pub struct Data<'a> {
     pub media_text: Option<MediaTextTransition<'a>>,
     pub art: &'a HashMap<String, Option<egui::TextureHandle>>,
     pub system: &'a system::Snapshot,
+    pub telemetry_view: &'a mut TelemetryView,
+    pub launch_htop: &'a mut bool,
     pub status_commands: &'a Sender<status::Request>,
     pub media_commands: &'a Sender<media::Command>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum TelemetryView {
+    #[default]
+    Overview,
+    TopCpu,
+    TopRam,
 }
 
 #[derive(Clone, Copy)]
@@ -86,7 +96,7 @@ pub fn show(
         match id {
             "system_stats" => quick(ui, r, p, &data),
             "media" => media_card(ui, r, p, &mut data),
-            _ => telemetry(ui, r, p, data.system),
+            _ => telemetry(ui, r, p, &mut data),
         }
     };
     // Only constrained monitors scroll; opening animation reveals clipped content.
@@ -244,10 +254,27 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>) {
         let mut value = ui
             .data(|d| d.get_temp::<f32>(key))
             .unwrap_or(volume.percent as f32);
-        ui.spacing_mut().slider_width = (audio.width() - 136.0).max(20.0);
+        let percent_width = percentage_width(ui, theme::BODY, p.text);
+        let percent_rect = Rect::from_min_size(
+            Pos2::new(audio.right() - percent_width, audio.top()),
+            Vec2::new(percent_width, audio.height()),
+        );
+        let slider_rect = Rect::from_min_max(
+            button.right_top() + Vec2::new(10.0, 0.0),
+            Pos2::new(percent_rect.left() - 8.0, audio.bottom()),
+        );
+        ui.spacing_mut().slider_width = slider_rect.width().max(20.0);
         let slider = ui.put(
-            Rect::from_min_max(button.right_top() + Vec2::new(10.0, 0.0), audio.max),
-            egui::Slider::new(&mut value, 0.0..=150.0).suffix("%"),
+            slider_rect,
+            egui::Slider::new(&mut value, 0.0..=150.0).show_value(false),
+        );
+        percentage(
+            ui,
+            percent_rect,
+            &format!("{:.0}%", value),
+            theme::BODY,
+            p.text,
+            false,
         );
         if slider.dragged() {
             ui.data_mut(|d| d.insert_temp(key, value));
@@ -259,25 +286,32 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>) {
             ui.data_mut(|d| d.remove::<f32>(key));
         }
     });
-    let battery = data
-        .battery
-        .map(|b| {
-            format!(
-                "Battery  {:.0}%  ·  {}",
-                b.percentage,
-                if b.charging { "Charging" } else { "On battery" }
-            )
-        })
-        .unwrap_or_else(|| "No battery present".into());
     let summary = row(r, 170.0, 36.0);
     ui.painter().rect_filled(summary, 14.0, p.card);
-    label(
-        ui,
-        summary.shrink2(Vec2::new(12.0, 0.0)),
-        &battery,
-        theme::BODY,
-        p.dim,
-    );
+    let inner = summary.shrink2(Vec2::new(12.0, 0.0));
+    if let Some(battery) = data.battery {
+        label(
+            ui,
+            inner,
+            if battery.charging {
+                "Battery · Charging"
+            } else {
+                "Battery · On battery"
+            },
+            theme::BODY,
+            p.dim,
+        );
+        percentage(
+            ui,
+            inner,
+            &format!("{:.0}%", battery.percentage),
+            theme::BODY,
+            p.text,
+            true,
+        );
+    } else {
+        label(ui, inner, "No battery present", theme::BODY, p.dim);
+    }
 }
 
 pub fn media_content_height(count: usize, list: bool) -> f32 {
@@ -561,16 +595,21 @@ fn media_card(ui: &mut egui::Ui, r: Rect, p: Palette, data: &mut Data<'_>) {
             p.faint
         },
     );
-    ui.painter().text(
-        Pos2::new(volume.right() - 2.0, volume.center().y),
-        Align2::RIGHT_CENTER,
-        if track.volume_percent.is_some() || response.dragged() {
-            format!("{:>3}%", value.round() as u8)
+    let width = percentage_width(ui, theme::BODY, p.text);
+    percentage(
+        ui,
+        Rect::from_min_size(
+            Pos2::new(volume.right() - width, volume.top()),
+            Vec2::new(width, volume.height()),
+        ),
+        &if track.volume_percent.is_some() || response.dragged() {
+            format!("{}%", value.round() as u8)
         } else {
-            "  —%".into()
+            "—%".into()
         },
-        FontId::monospace(theme::BODY),
+        theme::BODY,
         p.text,
+        false,
     );
     let center_x = r.center().x;
     let controls = [
@@ -675,13 +714,193 @@ fn paint_control_icon(
     }
 }
 
-fn telemetry(ui: &mut egui::Ui, r: Rect, p: Palette, stats: &system::Snapshot) {
+fn percentage_width(ui: &egui::Ui, size: f32, color: egui::Color32) -> f32 {
+    ui.painter()
+        .layout_no_wrap("100%".into(), FontId::proportional(size), color)
+        .size()
+        .x
+}
+
+fn truncated_name(ui: &egui::Ui, name: &str, max_width: f32, color: egui::Color32) -> String {
+    let font = FontId::proportional(theme::BODY);
+    let width = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.into(), font.clone(), color)
+            .size()
+            .x
+    };
+    if width(name) <= max_width {
+        return name.to_owned();
+    }
+    for (end, _) in name.char_indices().rev() {
+        let candidate = format!("{}…", &name[..end]);
+        if width(&candidate) <= max_width {
+            return candidate;
+        }
+    }
+    String::new()
+}
+
+fn percentage(ui: &egui::Ui, r: Rect, value: &str, size: f32, color: egui::Color32, right: bool) {
+    let width = percentage_width(ui, size, color);
+    ui.painter().text(
+        Pos2::new(
+            if right {
+                r.right()
+            } else {
+                r.left() + width / 2.0
+            },
+            r.center().y,
+        ),
+        if right {
+            Align2::RIGHT_CENTER
+        } else {
+            Align2::CENTER_CENTER
+        },
+        value,
+        FontId::proportional(size),
+        color,
+    );
+}
+
+fn htop_button(ui: &mut egui::Ui, r: Rect, p: Palette) -> bool {
+    let response = ui.interact(r, ui.id().with("telemetry-htop"), Sense::click());
+    ui.painter().rect_filled(
+        r,
+        10.0,
+        if response.hovered() {
+            p.raised
+        } else {
+            p.track
+        },
+    );
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        "htop",
+        FontId::proportional(theme::CAPTION),
+        p.dim,
+    );
+    response.clicked()
+}
+
+fn telemetry(ui: &mut egui::Ui, r: Rect, p: Palette, data: &mut Data<'_>) {
+    let stats = data.system;
+    if *data.telemetry_view != TelemetryView::Overview {
+        let back = Rect::from_min_size(r.min, Vec2::new(26.0, 30.0));
+        let response = ui.interact(back, ui.id().with("telemetry-back"), Sense::click());
+        if response.hovered() {
+            ui.painter().rect_filled(back, 9.0, p.raised);
+        }
+        ui.painter().text(
+            back.center(),
+            Align2::CENTER_CENTER,
+            "<",
+            FontId::proportional(theme::HEADER),
+            p.text,
+        );
+        if response.clicked() {
+            *data.telemetry_view = TelemetryView::Overview;
+        }
+        label(
+            ui,
+            Rect::from_min_max(
+                r.min + Vec2::new(32.0, 0.0),
+                Pos2::new(r.right() - 72.0, r.top() + 30.0),
+            ),
+            if *data.telemetry_view == TelemetryView::TopRam {
+                "Top RAM"
+            } else {
+                "Top CPU"
+            },
+            theme::HEADER,
+            p.text,
+        );
+        let button = Rect::from_min_size(
+            Pos2::new(r.right() - 62.0, r.top() + 3.0),
+            Vec2::new(62.0, 25.0),
+        );
+        *data.launch_htop |= htop_button(ui, button, p);
+        let processes = if *data.telemetry_view == TelemetryView::TopRam {
+            &stats.top_ram
+        } else {
+            &stats.top_cpu
+        };
+        if processes.is_empty() {
+            label(
+                ui,
+                row(r, 48.0, 24.0),
+                "Collecting process data",
+                theme::BODY,
+                p.dim,
+            );
+        }
+        for (index, process) in processes.iter().take(5).enumerate() {
+            let line = row(r, 42.0 + index as f32 * 31.0, 27.0);
+            if index % 2 == 0 {
+                ui.painter().rect_filled(line, 9.0, p.card);
+            }
+            let value = if *data.telemetry_view == TelemetryView::TopRam {
+                if process.memory_bytes >= 1_000_000_000 {
+                    format!("{:.1} GB", process.memory_bytes as f64 / 1e9)
+                } else {
+                    format!("{:.0} MB", process.memory_bytes as f64 / 1e6)
+                }
+            } else {
+                format!("{:.0}%", process.cpu_percent)
+            };
+            let value_width = if *data.telemetry_view == TelemetryView::TopRam {
+                ui.painter()
+                    .layout_no_wrap("999.9 GB".into(), FontId::proportional(theme::BODY), p.text)
+                    .size()
+                    .x
+            } else {
+                percentage_width(ui, theme::BODY, p.text)
+            };
+            let name_rect = Rect::from_min_max(
+                line.min + Vec2::new(8.0, 0.0),
+                Pos2::new(line.right() - value_width - 15.0, line.bottom()),
+            );
+            label(
+                ui,
+                name_rect,
+                &truncated_name(ui, &process.name, name_rect.width(), p.text),
+                theme::BODY,
+                p.text,
+            );
+            let value_rect = Rect::from_min_max(
+                Pos2::new(line.right() - value_width - 8.0, line.top()),
+                line.max - Vec2::new(8.0, 0.0),
+            );
+            if *data.telemetry_view == TelemetryView::TopCpu {
+                percentage(ui, value_rect, &value, theme::BODY, p.dim, true);
+            } else {
+                ui.painter().text(
+                    value_rect.right_center(),
+                    Align2::RIGHT_CENTER,
+                    value,
+                    FontId::proportional(theme::BODY),
+                    p.dim,
+                );
+            }
+        }
+        return;
+    }
+
+    let cpu_section = row(r, 0.0, 116.0);
+    let cpu_response = ui.interact(cpu_section, ui.id().with("telemetry-cpu"), Sense::click());
+    if cpu_response.hovered() {
+        ui.painter()
+            .rect_filled(cpu_section, 14.0, egui::Color32::from_white_alpha(8));
+    }
     label(ui, row(r, 0.0, 24.0), "CPU", theme::HEADER, p.text);
-    number(
+    percentage(
         ui,
         row(r, 0.0, 24.0),
-        &format!("{:3.0}%", stats.cpu_percent),
+        &format!("{:.0}%", stats.cpu_percent),
+        theme::BODY,
         p.text,
+        true,
     );
     let graph = row(r, 32.0, 80.0);
     ui.painter().rect_filled(graph, 14.0, p.card);
@@ -701,42 +920,55 @@ fn telemetry(ui: &mut egui::Ui, r: Rect, p: Palette, stats: &system::Snapshot) {
         ui.painter()
             .add(egui::Shape::line(points, Stroke::new(1.5_f32, p.accent)));
     }
+    let ram_section = row(r, 120.0, 58.0);
+    let ram_response = ui.interact(ram_section, ui.id().with("telemetry-ram"), Sense::click());
+    if ram_response.hovered() {
+        ui.painter()
+            .rect_filled(ram_section, 12.0, egui::Color32::from_white_alpha(8));
+    }
     label(ui, row(r, 124.0, 22.0), "RAM", theme::BODY, p.text);
-    number(
-        ui,
-        row(r, 124.0, 22.0),
-        &format!(
-            "{:5.1} / {:5.1} GB",
-            stats.ram_used_bytes as f64 / 1e9,
-            stats.ram_total_bytes as f64 / 1e9
-        ),
-        p.dim,
-    );
-    let bar = row(r, 154.0, 10.0);
-    ui.painter().rect_filled(bar, 5.0, p.track);
     let fraction = if stats.ram_total_bytes == 0 {
         0.0
     } else {
         stats.ram_used_bytes as f32 / stats.ram_total_bytes as f32
     }
     .clamp(0.0, 1.0);
+    percentage(
+        ui,
+        row(r, 124.0, 22.0),
+        &format!("{:.0}%", fraction * 100.0),
+        theme::BODY,
+        p.text,
+        true,
+    );
+    ui.painter().text(
+        Pos2::new(r.left(), r.top() + 154.0),
+        Align2::LEFT_CENTER,
+        format!(
+            "{:5.1} / {:5.1} GB",
+            stats.ram_used_bytes as f64 / 1e9,
+            stats.ram_total_bytes as f64 / 1e9
+        ),
+        FontId::monospace(theme::CAPTION),
+        p.dim,
+    );
+    let bar = row(r, 165.0, 8.0);
+    ui.painter().rect_filled(bar, 4.0, p.track);
     ui.painter().rect_filled(
         Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction, bar.height())),
-        5.0,
+        4.0,
         p.accent,
     );
-}
-
-fn number(ui: &egui::Ui, r: Rect, value: &str, color: egui::Color32) {
-    // Fixed cells remain tabular even when the Vietnamese fallback is proportional.
-    for (i, ch) in value.chars().rev().enumerate() {
-        ui.painter().text(
-            Pos2::new(r.right() - 4.0 - i as f32 * 8.0, r.center().y),
-            Align2::CENTER_CENTER,
-            ch,
-            FontId::monospace(theme::BODY),
-            color,
-        );
+    let button = Rect::from_min_size(
+        Pos2::new(r.right() - 62.0, r.top() + 181.0),
+        Vec2::new(62.0, 25.0),
+    );
+    *data.launch_htop |= htop_button(ui, button, p);
+    if cpu_response.clicked() {
+        *data.telemetry_view = TelemetryView::TopCpu;
+    }
+    if ram_response.clicked() {
+        *data.telemetry_view = TelemetryView::TopRam;
     }
 }
 
@@ -776,6 +1008,8 @@ mod tests {
         let media = [track()];
         let mut selected = Some(media[0].player.clone());
         let art = HashMap::new();
+        let mut telemetry_view = TelemetryView::Overview;
+        let mut launch_htop = false;
         let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
@@ -797,6 +1031,8 @@ mod tests {
                             media_text: None,
                             art: &art,
                             system: &system::Snapshot::default(),
+                            telemetry_view: &mut telemetry_view,
+                            launch_htop: &mut launch_htop,
                             status_commands: &status_tx,
                             media_commands: &media_tx,
                         },
@@ -835,6 +1071,8 @@ mod tests {
         let media = [source];
         let mut selected = Some(media[0].player.clone());
         let art = HashMap::new();
+        let mut telemetry_view = TelemetryView::Overview;
+        let mut launch_htop = false;
         let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
@@ -856,6 +1094,8 @@ mod tests {
                             media_text: None,
                             art: &art,
                             system: &system::Snapshot::default(),
+                            telemetry_view: &mut telemetry_view,
+                            launch_htop: &mut launch_htop,
                             status_commands: &status_tx,
                             media_commands: &media_tx,
                         },
@@ -896,6 +1136,8 @@ mod tests {
         let media = [track()];
         let mut selected = Some(media[0].player.clone());
         let art = HashMap::new();
+        let mut telemetry_view = TelemetryView::Overview;
+        let mut launch_htop = false;
         let pos = card.min + Vec2::new(180.0, 95.0);
         for pressed in [None, Some(true), Some(false), None] {
             let mut events = vec![egui::Event::PointerMoved(pos)];
@@ -929,6 +1171,8 @@ mod tests {
                                 media_text: None,
                                 art: &art,
                                 system: &system::Snapshot::default(),
+                                telemetry_view: &mut telemetry_view,
+                                launch_htop: &mut launch_htop,
                                 status_commands: &status_tx,
                                 media_commands: &media_tx,
                             },
@@ -961,6 +1205,8 @@ mod tests {
             let media = [track()];
             let mut selected = Some(media[0].player.clone());
             let art = HashMap::new();
+            let mut telemetry_view = TelemetryView::Overview;
+            let mut launch_htop = false;
             for pressed in [None, Some(true), Some(false), None] {
                 let mut events = vec![egui::Event::PointerMoved(pos)];
                 if let Some(pressed) = pressed {
@@ -993,6 +1239,8 @@ mod tests {
                                     media_text: None,
                                     art: &art,
                                     system: &system::Snapshot::default(),
+                                    telemetry_view: &mut telemetry_view,
+                                    launch_htop: &mut launch_htop,
                                     status_commands: &status_tx,
                                     media_commands: &media_tx,
                                 },
@@ -1016,5 +1264,121 @@ mod tests {
                 assert!(status_rx.try_recv().is_err());
             }
         }
+    }
+
+    #[test]
+    fn telemetry_sections_open_process_views_and_return() {
+        fn frame(
+            ctx: &egui::Context,
+            card: Rect,
+            stats: &system::Snapshot,
+            view: &mut TelemetryView,
+            launch: &mut bool,
+            pos: Pos2,
+            pressed: Option<bool>,
+        ) {
+            let (status_tx, _) = std::sync::mpsc::channel();
+            let (media_tx, _) = std::sync::mpsc::channel();
+            let mut selected = None;
+            let art = HashMap::new();
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        show(
+                            ui,
+                            "telemetry",
+                            card,
+                            384.0,
+                            Palette::for_appearance(&Appearance::default(), 1.0),
+                            Data {
+                                status: &status::Snapshot::default(),
+                                battery: None,
+                                media: &[],
+                                media_selected: &mut selected,
+                                media_text: None,
+                                art: &art,
+                                system: stats,
+                                telemetry_view: view,
+                                launch_htop: launch,
+                                status_commands: &status_tx,
+                                media_commands: &media_tx,
+                            },
+                            true,
+                        );
+                    });
+                },
+            );
+        }
+
+        fn click(
+            ctx: &egui::Context,
+            card: Rect,
+            stats: &system::Snapshot,
+            view: &mut TelemetryView,
+            launch: &mut bool,
+            pos: Pos2,
+        ) {
+            for pressed in [None, Some(true), Some(false)] {
+                frame(ctx, card, stats, view, launch, pos, pressed);
+            }
+        }
+
+        let ctx = egui::Context::default();
+        let card =
+            Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(384.0, height("telemetry")));
+        let stats = system::Snapshot::default();
+        let mut view = TelemetryView::Overview;
+        let mut launch = false;
+        let content = card.min + Vec2::splat(theme::PANEL_INSET);
+        click(
+            &ctx,
+            card,
+            &stats,
+            &mut view,
+            &mut launch,
+            content + Vec2::new(60.0, 70.0),
+        );
+        assert!(view == TelemetryView::TopCpu);
+        click(
+            &ctx,
+            card,
+            &stats,
+            &mut view,
+            &mut launch,
+            content + Vec2::new(13.0, 15.0),
+        );
+        assert!(view == TelemetryView::Overview);
+        click(
+            &ctx,
+            card,
+            &stats,
+            &mut view,
+            &mut launch,
+            content + Vec2::new(60.0, 140.0),
+        );
+        assert!(view == TelemetryView::TopRam);
+        click(
+            &ctx,
+            card,
+            &stats,
+            &mut view,
+            &mut launch,
+            content + Vec2::new(325.0, 15.0),
+        );
+        assert!(launch);
     }
 }

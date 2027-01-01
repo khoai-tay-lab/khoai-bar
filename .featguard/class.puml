@@ -97,6 +97,13 @@ class Snapshot {
   +cpu_history: VecDeque<f32>
   +ram_used_bytes: u64
   +ram_total_bytes: u64
+  +top_cpu: Vec<ProcessSnapshot>
+  +top_ram: Vec<ProcessSnapshot>
+}
+class ProcessSnapshot {
+  +name: String
+  +cpu_percent: f32
+  +memory_bytes: u64
 }
 class MediaSnapshot {
   +player: String
@@ -193,6 +200,7 @@ class BarApp {
   +media_pill_visual: MediaSwitch
   +media_card_visual: MediaSwitch
   +media_selected: Option<String>
+  +telemetry_view: TelemetryView
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval)
   +update(context, frame)
@@ -209,6 +217,11 @@ class MediaVisual {
   +title: String
   +artist: String
   +texture: TextureHandle
+}
+enum TelemetryView {
+  Overview
+  TopCpu
+  TopRam
 }
 class ClosingCard {
   +id: String
@@ -282,6 +295,7 @@ X11Platform ..> PointerZones
 X11Platform ..> AppWindow
 Monitor ..> PointerZones
 Collector ..> Snapshot
+Snapshot *-- ProcessSnapshot
 Mpris ..> MediaSnapshot
 ArtWorker ..> MediaSnapshot
 BarApp ..> ArtWorker
@@ -301,6 +315,7 @@ BarApp --> App
 BarApp --> ConfigStore
 BarApp --> X11Platform
 BarApp --> Snapshot
+BarApp --> TelemetryView
 BarApp --> MediaSnapshot
 BarApp --> BatterySnapshot
 BarApp --> DesktopStatusSnapshot
@@ -370,9 +385,12 @@ class CardData {
   +media_selected: Option<String>
   +media_text: Option<MediaTextTransition>
   +system: Snapshot
+  +telemetry_view: TelemetryView
+  +launch_htop: bool
 }
 BarApp ..> Cards
 Cards --> CardData
+CardData --> TelemetryView
 CardData --> MediaTextTransition
 MediaSwitch ..> MediaEase
 Cards ..> DesktopStatus
