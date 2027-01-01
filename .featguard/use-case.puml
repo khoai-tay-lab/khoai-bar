@@ -28,6 +28,7 @@ rectangle "khoai-bar" {
   usecase "Control audio volume" as Volume
   usecase "Toggle Khoai Fish" as ToggleFish
   usecase "Expand Date and Time card" as Dashboard
+  usecase "Switch between expanded cards" as Switch
   usecase "Use focus timer" as Timer
   usecase "Browse monthly calendar" as Calendar
   usecase "Use App Dock" as AppDock
@@ -75,6 +76,11 @@ Settings ..> AppDock : <<include>>
 Gtk ..> Settings : <<extend>>
 Dashboard ..> Timer : <<include>>
 Dashboard ..> Calendar : <<include>>
+User --> Switch
+Switch ..> Dashboard : <<extend>>
+Switch ..> Quick : <<extend>>
+Switch ..> Media : <<extend>>
+Switch ..> Telemetry : <<extend>>
 User --> Quick
 Quick ..> Wifi : <<include>>
 Quick ..> Bluetooth : <<include>>

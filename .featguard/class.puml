@@ -170,6 +170,8 @@ class BarApp {
   +manual_hide_pending: bool
   +card_progress: f32
   +card_morph: Option<Morph>
+  +closing_cards: Vec<ClosingCard>
+  +opening_start_rect: Option<Rect>
   +outside_dismiss_armed: bool
   +card_release_suppressed: bool
   +feedback: HashMap<String, Animated>
@@ -179,6 +181,11 @@ class BarApp {
   +update(context, frame)
   +process_panel(context)
 }
+class ClosingCard {
+  +id: String
+  +morph: Morph
+}
+BarApp *-- ClosingCard
 class PanelState {
   +config: Config
   +revision: u64

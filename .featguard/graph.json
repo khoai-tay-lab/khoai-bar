@@ -164,7 +164,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and single-task Date and Time, Quick Settings, Media, and CPU/RAM cards using shared five-channel spring geometry, directional neighbor displacement, and X11 input shapes. Whole status and media pill clicks open cards, with actions inside. Cards use bounded content, full-opacity clipped content, no expanded hover tint, and a narrow bottom dismissal strip. Outside raw presses suppress their matching release. New cards use fixed content allocations and scroll only on constrained monitors.",
+      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. Direct pill clicks switch cards in one gesture: the previous card closes on its retained five-channel spring while the new card opens from its visible pill, and rapid reversals reuse the closing spring. Directional neighbor displacement, all animating X11 input shapes, scoped hover feedback, and the unified outside-click release guard preserve the fixed bar geometry.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -223,11 +223,13 @@
         "Ordinary island radii cap at 24 points, while Hide/Pin and Settings retain half-height circular radii.",
         "One clock or bottom-strip gesture changes card open state at most once; an outside XInput dismissal cannot reopen the card on its matching egui release.",
         "Quick Settings, Media, and CPU/RAM share the Date and Time spring, input-mask, baseline, opacity, and single-dismissal rules.",
-        "Only one card is open at a time; changing card owners starts from its own collapsed geometry after the previous card settles.",
         "Quick Settings opens from the status pill and dispatches Wi-Fi, Bluetooth, mute, and absolute volume actions to workers.",
         "Media titles and artists are ellipsized within fixed width; timing is optional and seeking requires player support and a track identifier.",
         "CPU and RAM numbers use fixed-width cells and no process summary is fabricated when backend data is absent.",
-        "Expanded content replaces collapsed graphics from opening through closing; only inner controls receive hover feedback."
+        "Expanded content replaces collapsed graphics from opening through closing; only inner controls receive hover feedback.",
+        "A different expandable pill switches cards with one click, including during opening or closing; the former card keeps its closing spring until settled.",
+        "Raw outside presses ignore every visible island pill and each animating card rectangle; the matching release is suppressed only for a true outside dismissal.",
+        "Reversing to a still-closing card reuses its five-channel spring state; input shapes include every animating card while the collapsed strut and row baseline remain fixed."
       ]
     },
     "media-playback": {

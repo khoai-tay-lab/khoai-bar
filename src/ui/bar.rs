@@ -30,6 +30,11 @@ struct Island {
     rect: Rect,
 }
 
+struct ClosingCard {
+    id: &'static str,
+    morph: Morph,
+}
+
 enum Icon {
     Play,
     Pause,
@@ -96,6 +101,8 @@ pub struct BarApp {
     active_card: &'static str,
     card_progress: f32,
     card_morph: Option<Morph>,
+    closing_cards: Vec<ClosingCard>,
+    opening_start_rect: Option<Rect>,
     outside_dismiss_armed: bool,
     card_release_suppressed: bool,
     feedback: HashMap<String, Animated>,
@@ -158,6 +165,8 @@ impl BarApp {
             active_card: "clock",
             card_progress: 0.0,
             card_morph: None,
+            closing_cards: Vec::new(),
+            opening_start_rect: None,
             outside_dismiss_armed: false,
             card_release_suppressed: false,
             feedback: HashMap::new(),
@@ -783,7 +792,7 @@ impl BarApp {
         &mut self,
         ctx: &egui::Context,
         islands: &[Island],
-        card: Option<Rect>,
+        cards: &[Rect],
         slide_y: f32,
         viewport_height: f32,
     ) {
@@ -797,7 +806,7 @@ impl BarApp {
             islands
                 .iter()
                 .map(|island| island.rect)
-                .chain(card)
+                .chain(cards.iter().copied())
                 .filter_map(|rect| {
                     let stationary = rect.translate(Vec2::new(0.0, -slide_y));
                     let clipped = stationary.intersect(viewport);
@@ -1106,8 +1115,46 @@ impl eframe::App for BarApp {
                         .open = false;
                     self.card_progress = 0.0;
                     self.card_morph = None;
+                    self.closing_cards.clear();
                 }
                 let appearance = self.config.current.appearance.clone();
+                let mut closing_rects = Vec::new();
+                self.closing_cards.retain_mut(|closing| {
+                    let Some(anchor) = islands
+                        .iter()
+                        .find(|island| island.id == closing.id)
+                        .map(|island| island.rect)
+                    else {
+                        return false;
+                    };
+                    let radius = appearance
+                        .corner_radius
+                        .min(anchor.height() / 2.0)
+                        .min(24.0);
+                    closing.morph.go(
+                        now,
+                        [0.0, 0.0, anchor.width(), anchor.height(), radius],
+                        Some(motion::RETREAT),
+                    );
+                    if closing.morph.settled(now) {
+                        return false;
+                    }
+                    let [x, y, w, h, r] = closing.morph.sample(now);
+                    let rect = Rect::from_min_size(
+                        anchor.min + Vec2::new(x, y),
+                        Vec2::new(w.max(1.0), h.max(1.0)),
+                    )
+                    .intersect(Rect::from_min_max(
+                        Pos2::new(appearance.edge_margin, 0.0),
+                        Pos2::new(screen_width - appearance.edge_margin, anchor.bottom()),
+                    ));
+                    closing_rects.push((
+                        closing.id,
+                        rect,
+                        r.max(0.0).min(rect.width().min(rect.height()) / 2.0),
+                    ));
+                    true
+                });
                 let mut card_radius = theme::PANEL_RADIUS;
                 let card = islands
                     .iter()
@@ -1144,7 +1191,16 @@ impl eframe::App for BarApp {
                         } else {
                             collapsed
                         };
-                        let morph = self.card_morph.get_or_insert_with(|| Morph::new(collapsed));
+                        let morph = self.card_morph.get_or_insert_with(|| {
+                            let start = self.opening_start_rect.take().unwrap_or(anchor);
+                            Morph::new([
+                                start.left() - anchor.left(),
+                                start.top() - anchor.top(),
+                                start.width(),
+                                start.height(),
+                                collapsed_radius,
+                            ])
+                        });
                         morph.go(
                             now,
                             target,
@@ -1177,6 +1233,7 @@ impl eframe::App for BarApp {
                         };
                         rect
                     });
+                let base_islands = islands.clone();
                 if let Some(card) = card {
                     move_card_neighbors(
                         &mut islands,
@@ -1186,10 +1243,31 @@ impl eframe::App for BarApp {
                         appearance.island_gap,
                     );
                 }
+                for (closing_id, closing_rect, _) in &closing_rects {
+                    let mut displaced = base_islands.clone();
+                    move_card_neighbors(
+                        &mut displaced,
+                        closing_id,
+                        *closing_rect,
+                        screen_width,
+                        appearance.island_gap,
+                    );
+                    for (island, (base, candidate)) in islands
+                        .iter_mut()
+                        .zip(base_islands.iter().zip(displaced.iter()))
+                    {
+                        if island.id == active_card || island.id == *closing_id {
+                            continue;
+                        }
+                        let current_shift = island.rect.left() - base.rect.left();
+                        let closing_shift = candidate.rect.left() - base.rect.left();
+                        if closing_shift.abs() > current_shift.abs() {
+                            island.rect = candidate.rect;
+                        }
+                    }
+                }
                 let mut dismissed_by_raw = false;
-                if let (Some(card), Some(clock)) =
-                    (card, islands.iter().find(|island| island.id == active_card))
-                {
+                if let Some(card) = card {
                     let mut dashboard = self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
                     if dashboard.open && self.outside_dismiss_armed {
                         let root_left = self.platform.monitor.x as f32 / scale;
@@ -1202,7 +1280,7 @@ impl eframe::App for BarApp {
                                 *x as f32 / scale - root_left,
                                 *y as f32 / scale - root_top,
                             );
-                            outside_card(point, card, clock.rect)
+                            outside_all_cards(point, card, &islands, &closing_rects)
                         }) {
                             dashboard.open = false;
                             self.outside_dismiss_armed = false;
@@ -1220,6 +1298,42 @@ impl eframe::App for BarApp {
                 let palette = Palette::for_appearance(&appearance, 0.0);
                 let text = palette.text;
                 let accent = palette.accent;
+                for (id, rect, radius) in &closing_rects {
+                    let surface = Palette::for_appearance(&appearance, 1.0);
+                    glass::shadow(ui.painter(), *rect, *radius);
+                    glass::fill(ui.painter(), *rect, *radius, &surface);
+                    if dashboard::content_rect(*rect).is_some() {
+                        if *id == "clock" {
+                            ui.add_enabled_ui(false, |ui| {
+                                dashboard::show(ui, &self.dashboard, &appearance, *rect, false)
+                            });
+                        } else {
+                            cards::show(
+                                ui,
+                                id,
+                                *rect,
+                                theme::POPUP_WIDTH,
+                                surface,
+                                cards::Data {
+                                    status: &self.status_snapshot,
+                                    battery: self.battery_snapshot.as_ref(),
+                                    media: self.media_snapshot.as_ref(),
+                                    system: &self.snapshot,
+                                    status_commands: &self.status_commands,
+                                    media_commands: &self.media_commands,
+                                },
+                                false,
+                            );
+                        }
+                    }
+                    glass::rim(
+                        ui.painter(),
+                        *rect,
+                        *radius,
+                        appearance.border_width,
+                        &surface,
+                    );
+                }
                 for island in &islands {
                     let rect = if island.id == active_card {
                         card.unwrap_or(island.rect)
@@ -1243,7 +1357,17 @@ impl eframe::App for BarApp {
                         && active_card != "clock"
                         && (card_open || self.card_progress > 0.0)
                     {
-                        Rect::NOTHING
+                        card.and_then(dashboard::content_rect)
+                            .map_or(island.rect, |content| {
+                                let strip_top = bottom_strip.map_or(
+                                    card.unwrap().bottom() - dashboard::BOTTOM_CLICK_STRIP,
+                                    |strip| strip.top(),
+                                );
+                                Rect::from_min_max(
+                                    Pos2::new(island.rect.left(), content.bottom()),
+                                    Pos2::new(island.rect.right(), strip_top),
+                                )
+                            })
                     } else {
                         card_pill_click_rect(island.rect, bottom_strip)
                     };
@@ -1507,23 +1631,45 @@ impl eframe::App for BarApp {
                     } else if matches!(
                         island.id.as_str(),
                         "clock" | "system_stats" | "media" | "telemetry"
-                    ) && (self.card_progress <= 0.0 || island.id == active_card)
-                        && !dismissed_by_raw
+                    ) && !dismissed_by_raw
                         && !self.card_release_suppressed
                         && (response.clicked() || bottom_clicked)
                     {
                         let mut dashboard =
                             self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
                         if island.id != active_card {
-                            self.active_card = match island.id.as_str() {
+                            if self.card_progress > 0.0 {
+                                if let Some(morph) = self.card_morph.take() {
+                                    self.closing_cards
+                                        .retain(|closing| closing.id != active_card);
+                                    self.closing_cards.push(ClosingCard {
+                                        id: active_card,
+                                        morph,
+                                    });
+                                }
+                            }
+                            let next_card = match island.id.as_str() {
                                 "media" => "media",
                                 "telemetry" => "telemetry",
                                 "system_stats" => "system_stats",
                                 _ => "clock",
                             };
-                            self.card_morph = None;
+                            if let Some(index) = self
+                                .closing_cards
+                                .iter()
+                                .position(|closing| closing.id == next_card)
+                            {
+                                self.card_morph = Some(self.closing_cards.remove(index).morph);
+                                self.opening_start_rect = None;
+                            } else {
+                                self.card_morph = None;
+                                self.opening_start_rect = Some(island.rect);
+                            }
+                            self.active_card = next_card;
+                            dashboard.open = true;
+                        } else {
+                            dashboard.open = !dashboard.open;
                         }
-                        dashboard.open = !dashboard.open;
                         self.outside_dismiss_armed = false;
                         ctx.request_repaint();
                     } else if island.id == "khoai_fish" && response.clicked() {
@@ -1603,10 +1749,13 @@ impl eframe::App for BarApp {
                         );
                     }
                 }
+                let mut card_rects: Vec<Rect> =
+                    closing_rects.iter().map(|(_, rect, _)| *rect).collect();
+                card_rects.extend(card.filter(|_| self.card_progress > 0.0));
                 self.update_input_shape(
                     ctx,
                     &islands,
-                    card.filter(|_| self.card_progress > 0.0),
+                    &card_rects,
                     eased * height,
                     viewport_height,
                 );
@@ -1634,6 +1783,7 @@ impl eframe::App for BarApp {
             if should_hide
                 || card_open
                 || self.hidden != target
+                || !self.closing_cards.is_empty()
                 || self
                     .card_morph
                     .as_ref()
@@ -1806,8 +1956,15 @@ fn move_card_neighbors(islands: &mut [Island], id: &str, card: Rect, screen_widt
     }
 }
 
-fn outside_card(point: Pos2, card: Rect, anchor: Rect) -> bool {
-    !card.contains(point) && !anchor.contains(point)
+fn outside_all_cards(
+    point: Pos2,
+    card: Rect,
+    islands: &[Island],
+    closing: &[(&str, Rect, f32)],
+) -> bool {
+    !card.contains(point)
+        && islands.iter().all(|island| !island.rect.contains(point))
+        && closing.iter().all(|(_, rect, _)| !rect.contains(point))
 }
 
 fn dock_width_for(icon_size: f32, count: usize, separator: f32) -> f32 {
@@ -2296,7 +2453,16 @@ mod tests {
         let strip = dashboard::bottom_click_rect(card);
         let strip_point = Pos2::new(pill.center().x, pill.bottom() - 6.0);
         assert!(strip.contains(strip_point));
-        assert!(!outside_card(strip_point, card, pill));
+        assert!(!outside_all_cards(
+            strip_point,
+            card,
+            &[Island {
+                id: "clock".into(),
+                text: String::new(),
+                rect: pill,
+            }],
+            &[]
+        ));
         assert!(!card_pill_click_rect(pill, Some(strip)).contains(strip_point));
         let mut open = true;
         for (index, (point, pressed)) in [
@@ -2580,12 +2746,44 @@ mod tests {
     }
 
     #[test]
-    fn outside_click_excludes_card_and_anchor() {
+    fn outside_press_preserves_other_pill_during_switch() {
         let card = Rect::from_min_size(Pos2::new(900.0, 10.0), Vec2::new(340.0, 600.0));
-        let anchor = Rect::from_min_size(Pos2::new(1040.0, 554.0), Vec2::new(180.0, 56.0));
-        assert!(!outside_card(Pos2::new(1000.0, 100.0), card, anchor));
-        assert!(!outside_card(Pos2::new(1100.0, 580.0), card, anchor));
-        assert!(outside_card(Pos2::new(500.0, 100.0), card, anchor));
+        let islands = vec![
+            Island {
+                id: "clock".into(),
+                text: String::new(),
+                rect: Rect::from_min_size(Pos2::new(1040.0, 554.0), Vec2::new(180.0, 56.0)),
+            },
+            Island {
+                id: "media".into(),
+                text: String::new(),
+                rect: Rect::from_min_size(Pos2::new(40.0, 554.0), Vec2::new(180.0, 56.0)),
+            },
+        ];
+        assert!(!outside_all_cards(
+            Pos2::new(1000.0, 100.0),
+            card,
+            &islands,
+            &[]
+        ));
+        assert!(!outside_all_cards(
+            Pos2::new(1100.0, 580.0),
+            card,
+            &islands,
+            &[]
+        ));
+        assert!(!outside_all_cards(
+            Pos2::new(100.0, 580.0),
+            card,
+            &islands,
+            &[]
+        ));
+        assert!(outside_all_cards(
+            Pos2::new(500.0, 100.0),
+            card,
+            &islands,
+            &[]
+        ));
     }
 
     #[test]

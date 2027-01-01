@@ -1,19 +1,28 @@
 @startuml
-title Expand and Dismiss a Task Card
+title Expand, Switch, and Dismiss a Task Card
 start
-:Click a collapsed card pill;
-:Replace collapsed graphics and omit whole-card hover tint;
-:Keep one card open and retain closing content until springs settle;
-:Use five interruptible springs with shared frame time for position, size, and radius;
-:Hold right-half anchors at the right edge and push left neighbors;
-:Hold left-half anchors at the left edge and push right neighbors;
-:Keep the bar baseline, collapsed strut, dock icon centers, and manual visibility behavior;
-:Clip full-opacity content inside the current card and paint the rim above it;
-:Update X11 Shape Input from the same animated rectangle;
-:Keep transparent gaps and shadows click-through;
-:Resolve bottom strip clicks on release;
-:Observe outside left and right presses without consuming them;
-:Suppress matching releases after outside dismissal;
-:Close on Escape or dismissal and restore neighbors;
+:Click a collapsed Clock, Status, Media, or CPU/RAM pill;
+:Open only the selected task card with five interruptible springs;
+:Keep card fill, clipped content, rim, and input shape on the sampled rectangle;
+:Keep the bottom baseline and collapsed strut fixed;
+if (Different expandable pill clicked?) then (yes)
+  :Keep the previous card morph and target its collapsed bounds;
+  :Start the new card at its currently visible pill bounds;
+  :Open the new card immediately on the same click;
+  :Displace neighbors from both moving card bounds;
+  :Include both animated cards and all pills in X11 Shape Input;
+  if (New card was still closing?) then (yes)
+    :Reverse its retained spring position and velocity;
+  endif
+else (no)
+  if (Own pill or bottom strip clicked?) then (yes)
+    :Close the active card once;
+  endif
+endif
+:Ignore raw outside presses on every pill or animated card;
+if (Raw press outside all pills and cards, or Escape?) then (yes)
+  :Close the active card and suppress its matching release;
+endif
+:Retire each closing card after its spring settles;
 stop
 @enduml

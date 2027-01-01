@@ -30,12 +30,13 @@ else (no)
   :Paint card content directly without a ScrollArea;
 endif
 :Observe global left and right button presses without grabbing clicks;
-:Dismiss on global presses only outside the card and clock anchor;
-:Ignore the matching egui release after a global dismissal;
+:Dismiss on global presses only outside every visible pill and animating card;
+:Ignore the matching egui release only after a true outside dismissal;
 :Arm outside dismissal after the opening press has cleared;
 if (Escape, bottom strip or clock click, or outside click?) then (yes)
   :Morph card back to its pill, return neighbors, and restore collapsed content;
 endif
+:A click on another expandable pill closes this card and opens the selected card immediately;
 :Let outside clicks reach their original windows;
 stop
 @enduml
