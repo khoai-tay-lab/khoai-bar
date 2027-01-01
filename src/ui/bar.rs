@@ -36,6 +36,12 @@ struct ClosingCard {
     morph: Morph,
 }
 
+#[derive(Clone, Copy)]
+struct VolumeOsd {
+    percent: u8,
+    changed_at: Instant,
+}
+
 fn wake_receiver<T: Send + 'static>(
     source: mpsc::Receiver<T>,
     ctx: egui::Context,
@@ -226,12 +232,15 @@ pub struct BarApp {
     status_commands: mpsc::Sender<status::Request>,
     status_snapshot: status::Snapshot,
     status_card_open: bool,
+    volume_osd: Option<VolumeOsd>,
     fish_receiver: mpsc::Receiver<bool>,
     fish_request: mpsc::Sender<fish::Request>,
     fish_running: bool,
     app_catalog: apps::Catalog,
     dock_apps: Vec<apps::App>,
     icon_cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
+    symbol_receiver: mpsc::Receiver<cards::SymbolicImage>,
+    symbols: HashMap<&'static str, egui::TextureHandle>,
     dashboard: Arc<Mutex<DashboardState>>,
     attached: bool,
     last_config_poll: Instant,
@@ -280,6 +289,7 @@ impl BarApp {
             config.current.modules.khoai_fish.enabled,
         );
         let app_catalog = apps::Catalog::load();
+        let symbol_receiver = cards::spawn_symbols();
         Self {
             panel: Arc::new(Mutex::new(PanelState::new(config.current.clone()))),
             panel_revision: 0,
@@ -307,12 +317,15 @@ impl BarApp {
             status_commands,
             status_snapshot: status::Snapshot::default(),
             status_card_open: false,
-            fish_receiver: wake_receiver(fish_receiver, ctx),
+            volume_osd: None,
+            fish_receiver: wake_receiver(fish_receiver, ctx.clone()),
             fish_request,
             fish_running: false,
             app_catalog,
             dock_apps: Vec::new(),
             icon_cache: HashMap::new(),
+            symbol_receiver: wake_receiver(symbol_receiver, ctx),
+            symbols: HashMap::new(),
             attached: false,
             last_config_poll: now,
             last_window_poll: now,
@@ -341,6 +354,15 @@ impl BarApp {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(icon) = self.symbol_receiver.try_recv() {
+            let image = egui::ColorImage::from_rgba_unmultiplied(icon.size, &icon.rgba);
+            let texture = ctx.load_texture(
+                format!("quick-symbol-{}", icon.name),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.symbols.insert(icon.name, texture);
+        }
         while let Ok(snapshot) = self.stats_receiver.try_recv() {
             self.snapshot = snapshot;
         }
@@ -666,47 +688,22 @@ impl BarApp {
                 .x
         };
         let mut content = 0.0;
-        if self.battery_data().is_some() {
-            content += BATTERY_ADVANCE + width("100%");
-            content += STATUS_SPACING;
-        }
         if self.status_snapshot.wifi.connected {
             content += STATUS_ICON_WIDTH + STATUS_SPACING;
         }
         if self.status_snapshot.bluetooth.device.is_some() {
             content += STATUS_ICON_WIDTH + STATUS_SPACING;
         }
-        content += 16.0 + 3.0 + width("100%");
+        content += STATUS_ICON_WIDTH;
+        if self.battery_data().is_some() {
+            content += STATUS_SPACING + BATTERY_ADVANCE + width("100%");
+        }
         content + STATUS_INSET * 2.0
     }
 
-    fn volume_label(&self) -> String {
-        if self.status_snapshot.volume.available {
-            format!("{}%", self.status_snapshot.volume.percent)
-        } else {
-            "--".into()
-        }
-    }
-
-    fn status_controls(&self, ui: &egui::Ui, rect: Rect) -> Vec<(StatusControl, Rect)> {
-        let label_width = ui
-            .painter()
-            .layout_no_wrap(
-                "100%".into(),
-                FontId::proportional(STATUS_FONT_SIZE),
-                Color32::WHITE,
-            )
-            .size()
-            .x;
-        let volume_width = 16.0 + 3.0 + label_width;
+    fn status_controls(&self, rect: Rect) -> Vec<(StatusControl, Rect)> {
         let mut controls = Vec::with_capacity(3);
-        let mut x = rect.right() - STATUS_INSET - volume_width;
-        if self.status_snapshot.wifi.connected {
-            x -= STATUS_ICON_WIDTH + STATUS_SPACING;
-        }
-        if self.status_snapshot.bluetooth.device.is_some() {
-            x -= STATUS_ICON_WIDTH + STATUS_SPACING;
-        }
+        let mut x = rect.left() + STATUS_INSET;
         if self.status_snapshot.wifi.connected {
             controls.push((
                 StatusControl::Wifi,
@@ -731,7 +728,7 @@ impl BarApp {
             StatusControl::Volume,
             Rect::from_min_size(
                 Pos2::new(x, rect.top()),
-                Vec2::new(volume_width, rect.height()),
+                Vec2::new(STATUS_ICON_WIDTH, rect.height()),
             ),
         ));
         controls
@@ -835,29 +832,117 @@ impl BarApp {
         let painter = ui.painter();
         let center_y = rect.center().y;
         let font = FontId::proportional(STATUS_FONT_SIZE);
+        let controls = self.status_controls(rect);
+        for (kind, area) in &controls {
+            let center = area.center();
+            match kind {
+                StatusControl::Wifi => {
+                    let icon = match self.status_snapshot.wifi.signal {
+                        0..=24 => "wifi-weak",
+                        25..=49 => "wifi-ok",
+                        50..=74 => "wifi-good",
+                        _ => "wifi",
+                    };
+                    if !cards::paint_symbol(
+                        painter,
+                        &self.symbols,
+                        icon,
+                        Rect::from_center_size(center, Vec2::splat(15.0)),
+                        text_color,
+                    ) {
+                        paint_wifi(
+                            painter,
+                            center,
+                            &self.status_snapshot.wifi,
+                            text_color,
+                            accent,
+                        );
+                    }
+                }
+                StatusControl::Bluetooth => {
+                    if !cards::paint_symbol(
+                        painter,
+                        &self.symbols,
+                        "bluetooth",
+                        Rect::from_center_size(center, Vec2::splat(15.0)),
+                        text_color,
+                    ) {
+                        paint_bluetooth(
+                            painter,
+                            center,
+                            &self.status_snapshot.bluetooth,
+                            text_color,
+                            accent,
+                        );
+                    }
+                }
+                StatusControl::Volume => {
+                    let icon = if self.status_snapshot.volume.muted {
+                        "muted"
+                    } else {
+                        "speaker"
+                    };
+                    if !cards::paint_symbol(
+                        painter,
+                        &self.symbols,
+                        icon,
+                        Rect::from_center_size(center, Vec2::splat(15.0)),
+                        text_color,
+                    ) {
+                        paint_speaker(
+                            painter,
+                            center,
+                            &self.status_snapshot.volume,
+                            text_color,
+                            accent,
+                        );
+                    }
+                }
+            }
+        }
         if let Some(battery) = self.battery_data() {
-            let mut x = rect.left() + STATUS_INSET;
-            let outline = Rect::from_min_size(Pos2::new(x, center_y - 7.5), Vec2::new(21.0, 15.0));
-            painter.rect_stroke(
-                outline,
-                2.5,
-                Stroke::new(1.5_f32, text_color),
-                StrokeKind::Inside,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(x + 21.0, center_y - 2.5), Vec2::new(2.5, 5.0)),
-                0.5,
+            let x = controls
+                .last()
+                .map_or(rect.left() + STATUS_INSET, |(_, area)| area.right())
+                + STATUS_SPACING;
+            let icon = if battery.charging {
+                "battery-charging"
+            } else {
+                "battery"
+            };
+            let center = Pos2::new(x + STATUS_ICON_WIDTH / 2.0, center_y);
+            if !cards::paint_symbol(
+                painter,
+                &self.symbols,
+                icon,
+                Rect::from_center_size(center, Vec2::splat(15.0)),
                 text_color,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(
-                    Pos2::new(x + 2.5, center_y - 5.0),
-                    Vec2::new(16.0 * (battery.percentage as f32 / 100.0), 10.0),
-                ),
-                1.0,
-                accent,
-            );
-            x += BATTERY_ADVANCE;
+            ) {
+                let outline = Rect::from_center_size(center, Vec2::new(15.0, 10.0));
+                painter.rect_stroke(
+                    outline,
+                    2.0,
+                    Stroke::new(1.2_f32, text_color),
+                    StrokeKind::Inside,
+                );
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(outline.right(), center_y - 2.0),
+                        Vec2::new(2.0, 4.0),
+                    ),
+                    0.5,
+                    text_color,
+                );
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        outline.min + Vec2::new(2.0, 2.0),
+                        Vec2::new(11.0 * battery.percentage as f32 / 100.0, 6.0),
+                    ),
+                    1.0,
+                    accent,
+                );
+            }
+            let x = x + BATTERY_ADVANCE;
             let width = painter
                 .layout_no_wrap("100%".into(), font.clone(), text_color)
                 .size()
@@ -866,47 +951,74 @@ impl BarApp {
                 Pos2::new(x + width / 2.0, center_y),
                 egui::Align2::CENTER_CENTER,
                 format!("{:.0}%", battery.percentage),
-                font.clone(),
+                font,
                 text_color,
             );
-            if battery.charging {
-                painter.circle_filled(Pos2::new(x - 22.0, center_y), 1.8, text_color);
-            }
         }
-        for (kind, area) in self.status_controls(ui, rect) {
-            match kind {
-                StatusControl::Wifi => paint_wifi(
-                    painter,
-                    area.center(),
-                    &self.status_snapshot.wifi,
-                    text_color,
-                    accent,
-                ),
-                StatusControl::Bluetooth => paint_bluetooth(
-                    painter,
-                    area.center(),
-                    &self.status_snapshot.bluetooth,
-                    text_color,
-                    accent,
-                ),
-                StatusControl::Volume => {
-                    let center = Pos2::new(area.left() + 7.0, center_y);
-                    paint_speaker(
-                        painter,
-                        center,
-                        &self.status_snapshot.volume,
-                        text_color,
-                        accent,
-                    );
-                    painter.text(
-                        Pos2::new((area.left() + 19.0 + area.right()) / 2.0, center_y),
-                        egui::Align2::CENTER_CENTER,
-                        self.volume_label(),
-                        font.clone(),
-                        text_color,
-                    );
-                }
-            }
+    }
+
+    fn paint_volume_osd(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        osd: VolumeOsd,
+        now: Instant,
+        text: Color32,
+        accent: Color32,
+    ) {
+        let age = now.saturating_duration_since(osd.changed_at).as_secs_f32();
+        let opacity = if age <= 1.1 { 1.0 } else { (1.5 - age) / 0.4 }.clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return;
+        }
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            rect.height() / 2.0,
+            with_alpha(Color32::from_rgb(0x25, 0x26, 0x2c), opacity),
+        );
+        painter.rect_stroke(
+            rect,
+            rect.height() / 2.0,
+            Stroke::new(
+                1.0_f32,
+                with_alpha(Color32::from_rgb(0x54, 0x56, 0x60), opacity * 0.7),
+            ),
+            StrokeKind::Inside,
+        );
+        let icon = if osd.percent == 0 { "muted" } else { "speaker" };
+        let center = Pos2::new(rect.left() + 23.0, rect.center().y);
+        if !cards::paint_symbol(
+            painter,
+            &self.symbols,
+            icon,
+            Rect::from_center_size(center, Vec2::splat(16.0)),
+            with_alpha(text, opacity),
+        ) {
+            paint_speaker(
+                painter,
+                center,
+                &self.status_snapshot.volume,
+                with_alpha(text, opacity),
+                with_alpha(accent, opacity),
+            );
+        }
+        let track = Rect::from_center_size(
+            Pos2::new(rect.left() + 98.0, rect.center().y),
+            Vec2::new(105.0, 5.0),
+        );
+        painter.rect_filled(
+            track,
+            2.5,
+            with_alpha(Color32::from_rgb(0x54, 0x56, 0x60), opacity),
+        );
+        let fill = track.width() * osd.percent as f32 / 100.0;
+        if fill > 0.0 {
+            painter.rect_filled(
+                Rect::from_min_size(track.min, Vec2::new(fill, track.height())),
+                2.5,
+                with_alpha(accent, opacity),
+            );
         }
     }
 
@@ -1275,6 +1387,16 @@ impl eframe::App for BarApp {
             }
             dashboard.open
         };
+        if (card_open && active_card == "system_stats")
+            || self.volume_osd.is_some_and(|osd| {
+                now.saturating_duration_since(osd.changed_at) >= Duration::from_millis(1500)
+            })
+        {
+            self.volume_osd = None;
+        }
+        if active_card != "system_stats" || !card_open {
+            cards::reset_quick_view(ctx);
+        }
         if !card_open {
             self.outside_dismiss_armed = false;
         }
@@ -1369,7 +1491,11 @@ impl eframe::App for BarApp {
                                 self.media_selected.is_none(),
                             )
                         } else {
-                            cards::height(active_card)
+                            if active_card == "system_stats" {
+                                cards::quick_height(ctx, &self.status_snapshot)
+                            } else {
+                                cards::height(active_card)
+                            }
                         }
                     }
                 } else {
@@ -1608,7 +1734,9 @@ impl eframe::App for BarApp {
                                     launch_htop: &mut launch_htop,
                                     status_commands: &self.status_commands,
                                     media_commands: &self.media_commands,
+                                    symbols: &self.symbols,
                                 },
+                                false,
                                 false,
                             );
                         }
@@ -1693,7 +1821,7 @@ impl eframe::App for BarApp {
                         }
                     } else if island.id == "system_stats" {
                         let hovered = response.hover_pos().and_then(|pos| {
-                            self.status_controls(ui, island.rect)
+                            self.status_controls(island.rect)
                                 .into_iter()
                                 .find(|(_, area)| area.contains(pos))
                                 .map(|(kind, _)| kind)
@@ -1722,6 +1850,33 @@ impl eframe::App for BarApp {
                     } else {
                         response
                     };
+                    if island.id == "system_stats"
+                        && (island.id != active_card || (!card_open && self.card_progress <= 0.0))
+                        && response.hovered()
+                        && self.status_snapshot.volume.available
+                    {
+                        let scroll = ui.input(|input| input.raw_scroll_delta.y);
+                        if scroll.abs() >= 1.0 {
+                            let current = self
+                                .volume_osd
+                                .map_or(self.status_snapshot.volume.percent.min(100), |osd| {
+                                    osd.percent
+                                });
+                            let percent = if scroll > 0.0 {
+                                current.saturating_add(5).min(100)
+                            } else {
+                                current.saturating_sub(5)
+                            };
+                            self.volume_osd = Some(VolumeOsd {
+                                percent,
+                                changed_at: now,
+                            });
+                            let _ = self.status_commands.send(status::Request::AdjustVolume(
+                                if scroll > 0.0 { 5 } else { -5 },
+                            ));
+                            ctx.request_repaint();
+                        }
+                    }
                     let dock_hover = if island.id == "dock" {
                         dock_hover_index(
                             response.hover_pos(),
@@ -2011,21 +2166,6 @@ impl eframe::App for BarApp {
                         ) {
                             self.activate_app(index);
                         }
-                    } else if island.id == "system_stats" {
-                        let hovered = response.hover_pos().and_then(|pos| {
-                            self.status_controls(ui, island.rect)
-                                .into_iter()
-                                .find(|(_, area)| area.contains(pos))
-                                .map(|(kind, _)| kind)
-                        });
-                        if hovered == Some(StatusControl::Volume) {
-                            let scroll = ui.input(|input| input.raw_scroll_delta.y);
-                            if scroll.abs() >= 1.0 {
-                                let _ = self.status_commands.send(status::Request::AdjustVolume(
-                                    if scroll > 0.0 { 5 } else { -5 },
-                                ));
-                            }
-                        }
                     }
                 }
                 if self.card_progress > 0.0 {
@@ -2040,6 +2180,8 @@ impl eframe::App for BarApp {
                                     content_height > card_height + 0.5,
                                 );
                             } else {
+                                let settled =
+                                    self.card_morph.as_ref().is_some_and(|m| m.settled(now));
                                 cards::show(
                                     ui,
                                     active_card,
@@ -2058,10 +2200,12 @@ impl eframe::App for BarApp {
                                         launch_htop: &mut launch_htop,
                                         status_commands: &self.status_commands,
                                         media_commands: &self.media_commands,
+                                        symbols: &self.symbols,
                                     },
                                     card_open
                                         && !dismissed_by_raw
-                                        && self.card_morph.as_ref().is_some_and(|m| m.settled(now)),
+                                        && (active_card == "system_stats" || settled),
+                                    settled,
                                 );
                             }
                         }
@@ -2076,6 +2220,28 @@ impl eframe::App for BarApp {
                 }
                 if launch_htop {
                     spawn_htop();
+                }
+                if let Some(osd) = self.volume_osd {
+                    if let Some(status) = islands.iter().find(|island| island.id == "system_stats")
+                    {
+                        let center_x = if screen_width >= 168.0 + 2.0 * appearance.edge_margin {
+                            status.rect.center().x.clamp(
+                                appearance.edge_margin + 84.0,
+                                screen_width - appearance.edge_margin - 84.0,
+                            )
+                        } else {
+                            screen_width / 2.0
+                        };
+                        let center = Pos2::new(center_x, status.rect.top() - 29.0);
+                        self.paint_volume_osd(
+                            ui,
+                            Rect::from_center_size(center, Vec2::new(168.0, 34.0)),
+                            osd,
+                            now,
+                            text,
+                            accent,
+                        );
+                    }
                 }
                 let mut card_rects: Vec<Rect> =
                     closing_rects.iter().map(|(_, rect, _)| *rect).collect();
@@ -2146,6 +2312,15 @@ impl eframe::App for BarApp {
                     .saturating_sub(now.saturating_duration_since(left_at));
                 next_repaint = next_repaint.min(hide_delay);
             }
+        }
+        if let Some(osd) = self.volume_osd {
+            let age = now.saturating_duration_since(osd.changed_at);
+            let osd_delay = if age < Duration::from_millis(1100) {
+                Duration::from_millis(1100) - age
+            } else {
+                Duration::from_millis(16)
+            };
+            next_repaint = next_repaint.min(osd_delay);
         }
         ctx.request_repaint_after(if animation_active {
             Duration::from_millis(16)

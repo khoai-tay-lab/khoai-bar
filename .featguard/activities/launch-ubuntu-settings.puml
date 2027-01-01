@@ -13,5 +13,8 @@ endif
 if (Quick Settings Settings button clicked?) then (yes)
   :Queue gnome-control-center launch on desktop status worker;
 endif
+if (Wi-Fi, Bluetooth, or Power drawer footer clicked?) then (yes)
+  :Launch the matching gnome-control-center panel on the desktop status worker;
+endif
 stop
 @enduml

@@ -5,6 +5,9 @@ start
 :Open only the selected task card with five interruptible springs;
 :Keep card fill, clipped content, rim, and input shape on the sampled rectangle;
 :Keep the bottom baseline and collapsed strut fixed;
+:Retarget Quick Settings card height when an inline drawer opens or closes;
+:Keep the current visible drawer and other taskbar pills in Shape Input while height springs move;
+:Allow visible Quick Settings controls to receive clicks during the morph and enable outer scrolling after settling;
 if (Different expandable pill clicked?) then (yes)
   :Keep the previous card morph and target its collapsed bounds;
   :Start the new card at its currently visible pill bounds;

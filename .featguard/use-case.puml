@@ -9,6 +9,7 @@ actor "NetworkManager" as NM
 actor "BlueZ" as BlueZ
 actor "Audio server" as Audio
 actor "Brightness hardware" as Backlight
+actor "X11 RandR" as RandR
 actor "Power Profiles" as Profiles
 actor "GNOME settings and session" as Gnome
 actor "Terminal emulator" as Terminal
@@ -21,6 +22,7 @@ rectangle "khoai-bar" {
   usecase "Inspect top CPU and RAM processes" as Processes
   usecase "Launch htop" as Htop
   usecase "Expand Quick Settings card" as Quick
+  usecase "Open drawer settings panels" as DrawerPanels
   usecase "Adjust screen brightness" as Brightness
   usecase "Control keyboard backlight" as Keyboard
   usecase "Select power mode" as PowerMode
@@ -40,6 +42,7 @@ rectangle "khoai-bar" {
   usecase "Inspect and toggle Wi-Fi" as Wifi
   usecase "Control Bluetooth" as Bluetooth
   usecase "Control audio volume" as Volume
+  usecase "Show Volume OSD" as VolumeOsd
   usecase "Toggle Khoai Fish" as ToggleFish
   usecase "Expand Date and Time card" as Dashboard
   usecase "Switch between expanded cards" as Switch
@@ -62,6 +65,7 @@ User --> Media
 User --> Wifi
 User --> Bluetooth
 User --> Volume
+User --> VolumeOsd
 User --> ToggleFish
 User --> Dashboard
 User --> Timer
@@ -75,11 +79,15 @@ WM --> Applications
 NM --> Wifi
 BlueZ --> Bluetooth
 Audio --> Volume
+VolumeOsd ..> Volume : <<extend>>
 Backlight --> Brightness
+Gnome --> Brightness
+RandR --> Brightness
 Backlight --> Keyboard
 Profiles --> PowerMode
 Gnome --> DesktopToggles
 Gnome --> SessionActions
+Gnome --> DrawerPanels
 Players --> Media
 UPower --> Battery
 Fish --> ToggleFish
@@ -106,6 +114,7 @@ Switch ..> Quick : <<extend>>
 Switch ..> Media : <<extend>>
 Switch ..> Telemetry : <<extend>>
 User --> Quick
+User --> DrawerPanels
 Quick ..> Wifi : <<include>>
 Quick ..> Bluetooth : <<include>>
 Quick ..> Volume : <<include>>
@@ -115,6 +124,7 @@ Quick ..> Keyboard : <<include>>
 Quick ..> PowerMode : <<include>>
 Quick ..> DesktopToggles : <<include>>
 Quick ..> Connections : <<include>>
+DrawerPanels ..> Quick : <<extend>>
 Quick ..> SessionActions : <<include>>
 BrowseMedia ..> Media : <<extend>>
 SourceVolume ..> Media : <<extend>>

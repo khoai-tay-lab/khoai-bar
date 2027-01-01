@@ -117,7 +117,7 @@
     "desktop-status": {
       "id": "desktop-status",
       "name": "Desktop network, Bluetooth, and audio status",
-      "description": "Polls NetworkManager, BlueZ, the default audio sink, screen and keyboard brightness, GNOME settings, and power profiles on a worker. Publishes nearby Wi-Fi networks and paired Bluetooth devices; handles all Quick Settings controls and desktop actions without blocking the UI. Idle desktop status probes run every ten seconds. Opening Quick Settings refreshes immediately and polls every five seconds; detailed controls and device lists are probed only while open.",
+      "description": "Polls NetworkManager, BlueZ, the default audio sink, screen and keyboard brightness, GNOME settings, and power profiles on a worker. Publishes nearby Wi-Fi networks and paired Bluetooth devices; handles all Quick Settings controls and desktop actions without blocking the UI. Idle desktop status probes run every ten seconds. Opening Quick Settings refreshes immediately and polls every five seconds; detailed controls and device lists are probed only while open. Brightness reads sysfs with GNOME Power Screen and XRandR fallbacks, and writes through direct sysfs, brightnessctl, light, GNOME D-Bus, or release-only pkexec before software fallback. Drag changes are coalesced on the worker. Quick Settings drawer footer actions launch the Wi-Fi, Bluetooth, or Power panel through the worker. Wi-Fi scan and connect commands use bounded worker requests. Bluetooth power-on checks rfkill, clears soft blocks, reports failures, and publishes refreshed power state before device enumeration. Worker-side wheel volume changes clamp to zero through one hundred percent.",
       "files": [
         "src/collectors/status.rs"
       ],
@@ -128,7 +128,13 @@
         "Wi-Fi signal remains within zero to one hundred and displayed volume remains within zero to one hundred fifty.",
         "All Quick Settings subprocess calls, scans, and device actions run on the background worker.",
         "Unsupported brightness, keyboard backlight, power profile, or GNOME settings services produce disabled controls without panicking.",
-        "Closed Quick Settings does not poll expanded-only controls or device lists."
+        "Closed Quick Settings does not poll expanded-only controls or device lists.",
+        "Screen brightness reads sysfs first, then GNOME Power Screen, and uses XRandR only when no hardware backlight interface exists.",
+        "Brightness writes and subprocesses run on the worker; drag requests are throttled and coalesced, and privileged fallback is attempted only on release.",
+        "Quick Settings footer panel launches run on the background worker and accept only supported GNOME panels.",
+        "Wi-Fi scans and connections run only on the status worker, use bounded NetworkManager waits, and publish snapshots through the channel without UI-thread subprocesses or subprocess-held mutexes.",
+        "Bluetooth power-on unblocks a soft rfkill block before using bluetoothctl; failures are logged concisely and refreshed power state is published before device enumeration.",
+        "Status pill wheel volume changes are processed on the worker and clamp to zero through one hundred percent."
       ]
     },
     "fish-control": {
@@ -168,7 +174,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Date and Time, Ubuntu-style Quick Settings, Media, and CPU/RAM cards. The Status pill hides disconnected Wi-Fi and Bluetooth icons, while Quick Settings has a battery header, painted controls, thin sliders, an eight-tile grid, and inline device drawers. Media selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry. Settled cards repaint on the next clock tick or worker state; active morphs, media transitions, feedback, visibility slides, and connection spinners retain animation frames. Background snapshots wake the root viewport. Quick Settings stays in its detailed polling mode through the closing morph.",
+      "description": "Renders the fixed-bottom island row and Date and Time, Ubuntu-style Quick Settings, Media, and CPU/RAM cards. The Status pill hides disconnected Wi-Fi and Bluetooth icons, while Quick Settings has a battery header, painted controls, thin sliders, an eight-tile grid, and inline device drawers. Media selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry. Settled cards repaint on the next clock tick or worker state; active morphs, media transitions, feedback, visibility slides, and connection spinners retain animation frames. Background snapshots wake the root viewport. Quick Settings stays in its detailed polling mode through the closing morph. Quick Settings tiles are compact unified split pills with concise labels, and brightness provides immediate thumb feedback with throttled worker updates. Quick Settings drawers open below their tile row while all eight tiles remain visible. A worker loads native Yaru or Adwaita symbolic SVGs into cached tinted textures with painter fallbacks. The collapsed Status pill uses the shared cached symbolic icons in Wi-Fi, Bluetooth, Volume, Battery order and shows a timed Volume OSD after worker-side wheel changes. Quick Settings uses darker active tiles, exact pill hover radii, and interactive inline drawers during height morphs.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -205,7 +211,7 @@
         "Media controls, status icons and text, clock, and Hide/Pin graphics align to each island midpoint.",
         "Pills are centered inside a vertical band with equal configured margins above and below.",
         "The telemetry island shows CPU and RAM separately from the system status island, which shows battery and volume plus only actively connected Wi-Fi and Bluetooth icons; status actions are dispatched to a worker.",
-        "CPU, RAM, battery, and volume percentage labels reserve the rendered width of 100% in the active font; collapsed and inline values are centered in that width.",
+        "CPU, RAM, and battery percentage labels reserve the rendered width of 100% in the active font; expanded volume values use the same measured cell, while the collapsed Status pill shows no volume percentage.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
         "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the opening or expanded Clock card has no whole-surface feedback overlay.",
         "A readable installed system font with Vietnamese coverage precedes egui default fonts when available.",
@@ -248,7 +254,15 @@
         "Quick Settings drawers retain the shared card morph, dismissal, input shape, and fixed baseline.",
         "A settled open card does not request continuous frames.",
         "Worker snapshots wake the root viewport for fresh state.",
-        "Quick Settings retains detailed status while its card is closing."
+        "Quick Settings retains detailed status while its card is closing.",
+        "Quick Settings split tiles share one rounded outline with touching segments, a one-pixel divider, and accent fill across both active segments.",
+        "Single-state Quick Settings tiles omit redundant On and Off subtitles; only connected or profile details use a second line.",
+        "The brightness thumb follows dragging immediately while worker updates are rate limited; speaker mute remains clickable beside its bare icon.",
+        "Quick Settings drawers open directly below their tile row, keep every tile row visible, and retarget card height through the shared five-channel morph.",
+        "Quick Settings uses cached native symbolic icons when available, transparent drawer rows, and footer links dispatched to the status worker.",
+        "The collapsed Status pill orders connected Wi-Fi, connected Bluetooth, volume, and battery symbols with only a measured battery percentage; the same cached symbolic textures appear in Quick Settings.",
+        "Scrolling anywhere over the collapsed Status pill sends five-percent worker volume steps and shows a noninteractive Volume OSD that fades after about one and a half seconds without idle continuous repaint.",
+        "Quick Settings inactive hover fills match full or split pill corner geometry, and visible drawer controls remain interactive while the card height spring moves without trapping other taskbar clicks."
       ]
     },
     "media-playback": {

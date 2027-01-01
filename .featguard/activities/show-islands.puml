@@ -5,10 +5,10 @@ start
 :Format compact date beside configured time and truncate media title;
 :Load Vietnamese-capable system font when available;
 :Measure telemetry and system status separately with text, graphics, and insets;
-:Measure the active font width of 100% for CPU, RAM, battery, and volume cells;
-:Center shorter collapsed percentages inside their fixed cells;
+:Measure the active font width of 100% for CPU, RAM, battery, and expanded volume cells;
+:Center shorter percentages inside their fixed cells and omit the collapsed volume percentage;
 :Place media and telemetry on the left by default;
-:Place battery and volume on the right with Wi-Fi and Bluetooth icons only when connected;
+:Place connected Wi-Fi, connected Bluetooth, volume, then battery at the Status pill right edge using shared native symbols;
 :Place App Dock at the selected monitor midpoint when card is collapsed;
 :Keep every collapsed island at fixed bar height and viewport bottom baseline;
 :Expand right-half cards toward the left and left-half cards toward the right;
@@ -28,6 +28,7 @@ start
 :Paint vertically centered dock icons with rounded alpha corners and distinct running highlights;
 :Overlay running indicators at the dock pill bottom without moving icon centers;
 :Apply stationary island, active card, and closing card rectangles to X11 Shape Input only when the rectangles change;
+:Keep the noninteractive Volume OSD outside the Shape Input mask;
 :Switch cards on one pill click and keep each closing spring until settled;
 :Measure Date and Time height from content and use stable content-fitted allocations for the taller Quick Settings grid, Media, and CPU/RAM;
 :Keep the viewport height stable while the card morphs;

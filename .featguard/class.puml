@@ -201,22 +201,30 @@ class KeyboardStatus {
   +level: u8
   +max: u8
 }
+class "Brightness fallback" as BrightnessFallback {
+  +read(): Option<u8>
+  +set(level, allow_auth): bool
+}
 class "Desktop status worker" as DesktopStatus {
   +spawn()
   +set_open(open)
   +set_wifi(enabled)
   +set_volume(percent)
   +toggle_bluetooth()
+  +check_rfkill_soft_block()
+  +publish_bluetooth_state()
   +toggle_mute()
   +adjust_volume()
   +scan_wifi()
   +connect_wifi(ssid)
   +toggle_device(address)
   +set_brightness(level)
+  +commit_brightness(level)
   +set_keyboard(device, level)
   +set_power_mode(mode)
   +set_desktop_setting(key, value)
   +launch_session_action(action)
+  +launch_settings_panel(panel)
 }
 class BarApp {
   +active_card: String
@@ -239,6 +247,9 @@ class BarApp {
   +telemetry_view: TelemetryView
   +process_view_active: AtomicBool
   +status_card_open: bool
+  +volume_osd: Option<VolumeOsd>
+  +symbol_receiver: Receiver<SymbolicImage>
+  +symbols: HashMap<String, TextureHandle>
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)
   +update(context, frame)
@@ -261,11 +272,16 @@ enum TelemetryView {
   TopCpu
   TopRam
 }
+class VolumeOsd {
+  +percent: u8
+  +changed_at: Instant
+}
 class ClosingCard {
   +id: String
   +morph: Morph
 }
 BarApp *-- ClosingCard
+BarApp *-- VolumeOsd
 BarApp *-- MediaSwitch
 MediaSwitch *-- MediaVisual
 class PanelState {
@@ -357,6 +373,7 @@ Fish ..> KhoaiFishConfig
 Catalog ..> AppWindow
 Catalog ..> App
 DesktopStatus ..> DesktopStatusSnapshot
+DesktopStatus ..> BrightnessFallback
 DesktopStatusSnapshot *-- WifiStatus
 DesktopStatusSnapshot *-- BluetoothStatus
 DesktopStatusSnapshot *-- VolumeStatus
@@ -424,7 +441,15 @@ GlassPainter --> Palette
 Palette ..> Appearance
 class "Expanded cards renderer" as Cards {
   +height(id): f32
-  +show(ui, id, card, width, palette, data, interactive)
+  +quick_height(context, status): f32
+  +spawn_symbols(): Receiver<SymbolicImage>
+  +paint_symbol(painter, symbols, name, rect, color): bool
+  +show(ui, id, card, width, palette, data, interactive, scroll_ready)
+}
+class SymbolicImage {
+  +name: String
+  +size: [usize; 2]
+  +rgba: Vec<u8>
 }
 class MediaTextTransition {
   +old_title: Option<String>
@@ -449,6 +474,8 @@ class CardData {
   +launch_htop: bool
 }
 BarApp ..> Cards
+BarApp *-- SymbolicImage
+Cards ..> SymbolicImage
 Cards --> CardData
 Cards --> QuickView
 CardData --> TelemetryView

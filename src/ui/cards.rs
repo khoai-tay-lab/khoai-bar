@@ -3,11 +3,118 @@ use crate::theme::{self, palette::Palette};
 use crate::ui::dashboard;
 use egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::HashMap;
-use std::sync::mpsc::Sender;
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver, Sender};
+
+const QUICK_BODY: f32 = 12.25;
+const QUICK_CAPTION: f32 = 10.75;
+const QUICK_HEADER: f32 = 13.5;
+const QUICK_BASE_HEIGHT: f32 = 352.0;
+const QUICK_VIEW_ID: &str = "quick-view";
+
+pub struct SymbolicImage {
+    pub name: &'static str,
+    pub size: [usize; 2],
+    pub rgba: Vec<u8>,
+}
+
+const SYMBOLS: &[(&str, &str)] = &[
+    ("wifi", "network-wireless-signal-excellent-symbolic.svg"),
+    ("wifi-good", "network-wireless-signal-good-symbolic.svg"),
+    ("wifi-ok", "network-wireless-signal-ok-symbolic.svg"),
+    ("wifi-weak", "network-wireless-signal-weak-symbolic.svg"),
+    ("bluetooth", "bluetooth-active-symbolic.svg"),
+    ("speaker", "audio-volume-high-symbolic.svg"),
+    ("muted", "audio-volume-muted-symbolic.svg"),
+    ("sun", "display-brightness-symbolic.svg"),
+    ("screenshot", "screenshot-app-symbolic.svg"),
+    ("settings", "preferences-system-symbolic.svg"),
+    ("lock", "system-lock-screen-symbolic.svg"),
+    ("power", "system-shutdown-symbolic.svg"),
+    ("battery", "battery-level-100-symbolic.svg"),
+    (
+        "battery-charging",
+        "battery-level-100-charging-symbolic.svg",
+    ),
+    ("mode", "power-profile-balanced-symbolic.svg"),
+    ("performance", "power-profile-performance-symbolic.svg"),
+    ("power-saver", "power-profile-power-saver-symbolic.svg"),
+    ("night", "night-light-symbolic.svg"),
+    ("dark", "weather-clear-night-symbolic.svg"),
+    ("keyboard", "keyboard-brightness-symbolic.svg"),
+    ("airplane", "airplane-mode-symbolic.svg"),
+    ("rotate", "rotation-allowed-symbolic.svg"),
+    ("secure", "network-wireless-encrypted-symbolic.svg"),
+    ("check", "object-select-symbolic.svg"),
+];
+
+pub fn spawn_symbols() -> Receiver<SymbolicImage> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        const ROOTS: [&str; 2] = [
+            "/usr/share/icons/Yaru/scalable",
+            "/usr/share/icons/Adwaita/symbolic",
+        ];
+        const FOLDERS: [&str; 6] = [
+            "status",
+            "actions",
+            "devices",
+            "apps",
+            "categories",
+            "emblems",
+        ];
+        for &(name, file) in SYMBOLS {
+            let path = ROOTS
+                .iter()
+                .flat_map(|root| {
+                    FOLDERS
+                        .iter()
+                        .map(move |folder| Path::new(root).join(folder).join(file))
+                })
+                .find(|path| path.is_file());
+            let Some(path) = path else { continue };
+            let output = Command::new("convert")
+                .arg("-background")
+                .arg("none")
+                .arg("-density")
+                .arg("192")
+                .arg(&path)
+                .arg("-resize")
+                .arg("64x64")
+                .arg("PNG32:-")
+                .output();
+            let Ok(output) = output else { continue };
+            if !output.status.success() {
+                continue;
+            }
+            let Ok(image) = image::load_from_memory(&output.stdout) else {
+                continue;
+            };
+            let mut rgba = image.into_rgba8();
+            for pixel in rgba.pixels_mut() {
+                pixel.0[0] = 255;
+                pixel.0[1] = 255;
+                pixel.0[2] = 255;
+            }
+            if sender
+                .send(SymbolicImage {
+                    name,
+                    size: [rgba.width() as usize, rgba.height() as usize],
+                    rgba: rgba.into_raw(),
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    receiver
+}
 
 pub fn height(id: &str) -> f32 {
     let content = match id {
-        "system_stats" => 420.0,
+        "system_stats" => QUICK_BASE_HEIGHT,
         "telemetry" => 206.0,
         "media" => 130.0,
         _ => 164.0,
@@ -27,6 +134,7 @@ pub struct Data<'a> {
     pub launch_htop: &'a mut bool,
     pub status_commands: &'a Sender<status::Request>,
     pub media_commands: &'a Sender<media::Command>,
+    pub symbols: &'a HashMap<&'static str, egui::TextureHandle>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -55,6 +163,7 @@ pub fn show(
     p: Palette,
     mut data: Data<'_>,
     interactive: bool,
+    scroll_ready: bool,
 ) {
     let Some(clip) = dashboard::content_rect(card) else {
         return;
@@ -86,7 +195,11 @@ pub fn show(
     widgets.hovered.bg_fill = p.raised;
     widgets.hovered.weak_bg_fill = p.raised;
     widgets.active.bg_fill = p.accent;
-    let content_height = if id == "media" {
+    let content_height = if id == "system_stats" {
+        quick_height(ui.ctx(), data.status)
+            - 2.0 * theme::PANEL_INSET
+            - dashboard::BOTTOM_CLICK_STRIP
+    } else if id == "media" {
         media_content_height(data.media.len(), data.media_selected.is_none())
     } else {
         height(id) - 2.0 * theme::PANEL_INSET - dashboard::BOTTOM_CLICK_STRIP
@@ -104,6 +217,7 @@ pub fn show(
     if card.height() + 0.5
         < content_height + 2.0 * theme::PANEL_INSET + dashboard::BOTTOM_CLICK_STRIP
         && interactive
+        && scroll_ready
         && allow_outer_scroll
     {
         egui::ScrollArea::vertical()
@@ -157,7 +271,75 @@ enum QuickView {
     Keyboard,
 }
 
-fn glyph(ui: &egui::Ui, name: &str, c: Pos2, color: egui::Color32) {
+fn drawer_height(view: QuickView, status: &status::Snapshot) -> f32 {
+    let rows = match view {
+        QuickView::Wifi if status.wifi.enabled => status.networks.len().min(4).max(1),
+        QuickView::Bluetooth if status.bluetooth.enabled => status.devices.len().min(4).max(1),
+        QuickView::Power => status.power_modes.len().min(3).max(1),
+        QuickView::Keyboard => return 112.0,
+        QuickView::Overview => return 0.0,
+        _ => 1,
+    };
+    91.0 + 38.0 * rows as f32
+}
+
+pub fn quick_height(ctx: &egui::Context, status: &status::Snapshot) -> f32 {
+    let view = ctx
+        .data(|d| d.get_temp::<QuickView>(egui::Id::new(QUICK_VIEW_ID)))
+        .unwrap_or_default();
+    QUICK_BASE_HEIGHT
+        + drawer_height(view, status)
+        + 2.0 * theme::PANEL_INSET
+        + dashboard::BOTTOM_CLICK_STRIP
+}
+
+pub fn reset_quick_view(ctx: &egui::Context) {
+    let id = egui::Id::new(QUICK_VIEW_ID);
+    ctx.data_mut(|data| {
+        data.remove::<QuickView>(id);
+        data.remove::<(String, f64)>(id.with("pending"));
+    });
+}
+
+fn quick_accent(p: Palette) -> egui::Color32 {
+    p.accent.gamma_multiply(0.66)
+}
+
+pub fn paint_symbol(
+    painter: &egui::Painter,
+    symbols: &HashMap<&'static str, egui::TextureHandle>,
+    name: &str,
+    rect: Rect,
+    color: egui::Color32,
+) -> bool {
+    let Some(texture) = symbols.get(name) else {
+        return false;
+    };
+    painter.image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        color,
+    );
+    true
+}
+
+fn glyph(
+    ui: &egui::Ui,
+    symbols: &HashMap<&'static str, egui::TextureHandle>,
+    name: &str,
+    c: Pos2,
+    color: egui::Color32,
+) {
+    if paint_symbol(
+        ui.painter(),
+        symbols,
+        name,
+        Rect::from_center_size(c, Vec2::splat(16.0)),
+        color,
+    ) {
+        return;
+    }
     let painter = ui.painter();
     let s = Stroke::new(1.65_f32, color);
     let line = |a: Vec2, b: Vec2| painter.line_segment([c + a, c + b], s);
@@ -324,11 +506,52 @@ fn glyph(ui: &egui::Ui, name: &str, c: Pos2, color: egui::Color32) {
             line(Vec2::new(6.0, -5.0), Vec2::new(9.0, -5.0));
             line(Vec2::new(9.0, -5.0), Vec2::new(8.0, -2.0));
         }
+        "battery" | "battery-charging" => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, Vec2::new(15.0, 10.0)),
+                2.0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(c + Vec2::new(8.0, -2.0), Vec2::new(2.0, 4.0)),
+                0.5,
+                color,
+            );
+        }
+        "check" => {
+            line(Vec2::new(-5.0, 0.0), Vec2::new(-1.0, 4.0));
+            line(Vec2::new(-1.0, 4.0), Vec2::new(6.0, -5.0));
+        }
+        "secure" => {
+            painter.rect_stroke(
+                Rect::from_center_size(c + Vec2::new(0.0, 2.0), Vec2::new(8.0, 7.0)),
+                1.0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            painter.add(egui::Shape::line(
+                (0..=8)
+                    .map(|i| {
+                        let angle = std::f32::consts::PI + i as f32 * std::f32::consts::PI / 8.0;
+                        c + Vec2::new(angle.cos() * 3.0, -2.0 + angle.sin() * 3.0)
+                    })
+                    .collect(),
+                s,
+            ));
+        }
         _ => {}
     }
 }
 
-fn circle_button(ui: &mut egui::Ui, r: Rect, id: &str, tooltip: &str, p: Palette) -> bool {
+fn circle_button(
+    ui: &mut egui::Ui,
+    r: Rect,
+    id: &str,
+    tooltip: &str,
+    p: Palette,
+    symbols: &HashMap<&'static str, egui::TextureHandle>,
+) -> bool {
     let response = ui
         .interact(r, ui.id().with(id), Sense::click())
         .on_hover_text(tooltip)
@@ -337,13 +560,21 @@ fn circle_button(ui: &mut egui::Ui, r: Rect, id: &str, tooltip: &str, p: Palette
         r.center(),
         r.width() / 2.0,
         if response.hovered() {
-            p.raised
+            egui::Color32::from_rgb(0x3a, 0x3b, 0x40)
         } else {
-            p.track
+            egui::Color32::from_rgb(0x2b, 0x2c, 0x31)
         },
     );
-    glyph(ui, id, r.center(), p.text);
+    glyph(ui, symbols, id, r.center(), p.text);
     response.clicked()
+}
+
+#[derive(Clone, Copy)]
+struct SliderValue {
+    value: f32,
+    last_sent: f64,
+    last_sent_value: Option<u8>,
+    pending_until: f64,
 }
 
 fn thin_slider(
@@ -353,13 +584,19 @@ fn thin_slider(
     current: u8,
     max: u8,
     enabled: bool,
+    live: bool,
     p: Palette,
-) -> Option<u8> {
+) -> (f32, Option<(u8, bool)>) {
     let key = ui.id().with(id);
-    let mut value = ui
-        .data(|d| d.get_temp::<f32>(key))
-        .unwrap_or(current as f32)
-        .clamp(0.0, max as f32);
+    let now = ui.input(|i| i.time);
+    let mut state = ui
+        .data(|d| d.get_temp::<SliderValue>(key))
+        .unwrap_or(SliderValue {
+            value: current as f32,
+            last_sent: -1.0,
+            last_sent_value: None,
+            pending_until: 0.0,
+        });
     let track = Rect::from_center_size(r.center(), Vec2::new(r.width(), 5.0));
     let response = ui.interact(
         track.expand2(Vec2::new(5.0, 13.0)),
@@ -370,14 +607,33 @@ fn thin_slider(
             Sense::hover()
         },
     );
+    if !response.dragged()
+        && (now > state.pending_until || (state.value - current as f32).abs() <= 1.0)
+    {
+        state.value = current as f32;
+    }
     if enabled && (response.dragged() || response.drag_stopped() || response.clicked()) {
         if let Some(pos) = response.interact_pointer_pos() {
-            value = ((pos.x - track.left()) / track.width() * max as f32).clamp(0.0, max as f32);
-            ui.data_mut(|d| d.insert_temp(key, value));
+            state.value =
+                ((pos.x - track.left()) / track.width() * max as f32).clamp(0.0, max as f32);
+            state.pending_until = now + 2.0;
         }
     }
+    let rounded = state.value.round() as u8;
+    let send = enabled
+        && (response.drag_stopped()
+            || response.clicked()
+            || (live
+                && response.dragged()
+                && state.last_sent_value != Some(rounded)
+                && now - state.last_sent >= 0.10));
+    if send {
+        state.last_sent = now;
+        state.last_sent_value = Some(rounded);
+    }
+    ui.data_mut(|d| d.insert_temp(key, state));
     ui.painter().rect_filled(track, 2.5, p.track);
-    let fill = track.width() * value / max.max(1) as f32;
+    let fill = track.width() * state.value / max.max(1) as f32;
     if fill > 0.0 {
         ui.painter().rect_filled(
             Rect::from_min_size(track.min, Vec2::new(fill, 5.0)),
@@ -390,24 +646,23 @@ fn thin_slider(
         if response.hovered() { 6.0 } else { 5.0 },
         if enabled { p.text } else { p.faint },
     );
-    if response.drag_stopped() || response.clicked() {
-        ui.data_mut(|d| d.remove::<f32>(key));
-        Some(value.round() as u8)
-    } else {
-        None
-    }
+    (
+        state.value,
+        send.then_some((rounded, response.drag_stopped() || response.clicked())),
+    )
 }
 
 fn quick_tile(
     ui: &mut egui::Ui,
     r: Rect,
     name: &str,
-    subtitle: &str,
+    subtitle: Option<&str>,
     icon: &str,
     active: bool,
     available: bool,
     drawer: bool,
     p: Palette,
+    symbols: &HashMap<&'static str, egui::TextureHandle>,
 ) -> (bool, bool) {
     let main = if drawer {
         Rect::from_min_max(r.min, Pos2::new(r.right() - 34.0, r.bottom()))
@@ -426,44 +681,72 @@ fn quick_tile(
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let fill = if active {
-        p.accent
-    } else if response.hovered() && available {
-        p.raised
+        quick_accent(p)
     } else {
-        p.track
+        egui::Color32::from_rgb(0x2b, 0x2c, 0x31)
     };
-    ui.painter().rect_filled(main, 17.0, fill);
+    let radius = (r.height() * 0.5) as u8;
+    ui.painter().rect_filled(r, radius, fill);
+    if response.hovered() && available && !active {
+        ui.painter().rect_filled(
+            main,
+            if drawer {
+                egui::CornerRadius {
+                    nw: radius,
+                    sw: radius,
+                    ne: 0,
+                    se: 0,
+                }
+            } else {
+                egui::CornerRadius::same(radius)
+            },
+            egui::Color32::from_rgb(0x36, 0x37, 0x3d),
+        );
+    }
     let fg = if !available {
         p.faint
     } else if active {
-        p.on_accent
+        egui::Color32::WHITE
     } else {
         p.text
     };
-    glyph(ui, icon, Pos2::new(main.left() + 19.0, main.center().y), fg);
-    label(
+    glyph(
         ui,
-        Rect::from_min_max(
-            Pos2::new(main.left() + 36.0, main.top() + 8.0),
-            Pos2::new(main.right() - 4.0, main.top() + 32.0),
-        ),
-        name,
-        theme::BODY,
+        symbols,
+        icon,
+        Pos2::new(main.left() + 18.0, main.center().y),
         fg,
     );
+    let text_top = if subtitle.is_some() {
+        main.top() + 5.0
+    } else {
+        main.top() + 11.0
+    };
     label(
         ui,
         Rect::from_min_max(
-            Pos2::new(main.left() + 36.0, main.top() + 32.0),
-            Pos2::new(main.right() - 4.0, main.bottom() - 5.0),
+            Pos2::new(main.left() + 33.0, text_top),
+            Pos2::new(main.right() - 4.0, text_top + 21.0),
         ),
-        subtitle,
-        theme::CAPTION,
-        if active { fg } else { p.dim },
+        name,
+        QUICK_BODY,
+        fg,
     );
+    if let Some(subtitle) = subtitle {
+        label(
+            ui,
+            Rect::from_min_max(
+                Pos2::new(main.left() + 33.0, main.top() + 25.0),
+                Pos2::new(main.right() - 4.0, main.bottom() - 3.0),
+            ),
+            subtitle,
+            QUICK_CAPTION,
+            if active { fg } else { p.dim },
+        );
+    }
     let mut open = false;
     if drawer {
-        let side = Rect::from_min_max(Pos2::new(main.right() + 3.0, r.top()), r.max);
+        let side = Rect::from_min_max(Pos2::new(main.right(), r.top()), r.max);
         let hit = ui
             .interact(
                 side,
@@ -475,13 +758,25 @@ fn quick_tile(
                 },
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        ui.painter().rect_filled(
-            side,
-            side.width() / 2.0,
-            if hit.hovered() { p.raised } else { p.track },
+        if hit.hovered() && available && !active {
+            ui.painter().rect_filled(
+                side,
+                egui::CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: radius,
+                    se: radius,
+                },
+                egui::Color32::from_rgb(0x36, 0x37, 0x3d),
+            );
+        }
+        ui.painter().vline(
+            side.left(),
+            side.top() + 7.0..=side.bottom() - 7.0,
+            Stroke::new(1.0_f32, theme::palette::alpha(fg, 0.34)),
         );
         let c = side.center();
-        let s = Stroke::new(1.8_f32, if available { p.text } else { p.faint });
+        let s = Stroke::new(1.8_f32, fg);
         ui.painter()
             .line_segment([c + Vec2::new(-2.0, -5.0), c + Vec2::new(3.0, 0.0)], s);
         ui.painter()
@@ -491,82 +786,37 @@ fn quick_tile(
     (available && response.clicked(), open)
 }
 
-fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: bool) {
-    let view_id = ui.id().with("quick-view");
-    if !interactive {
-        ui.data_mut(|d| d.remove::<QuickView>(view_id));
-    }
+fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: bool) {
+    let view_id = egui::Id::new(QUICK_VIEW_ID);
     let view = ui
         .data(|d| d.get_temp::<QuickView>(view_id))
         .unwrap_or_default();
-    let transition = ui.ctx().animate_bool_with_time(
-        view_id.with("transition"),
-        view != QuickView::Overview,
-        0.18,
-    );
-    if view != QuickView::Overview {
-        ui.set_opacity(0.25 + 0.75 * transition);
-        quick_drawer(
-            ui,
-            r.translate(Vec2::new((1.0 - transition) * 10.0, 0.0)),
-            p,
-            data,
-            view,
-            view_id,
-        );
-        return;
-    }
-    ui.set_opacity(1.0 - 0.75 * transition);
     if let Some(b) = data.battery {
         let pill = Rect::from_min_size(r.min + Vec2::new(0.0, 2.0), Vec2::new(92.0, 34.0));
-        ui.painter().rect_filled(pill, 17.0, p.track);
-        let icon = Rect::from_min_size(pill.min + Vec2::new(10.0, 10.0), Vec2::new(19.0, 13.0));
-        ui.painter().rect_stroke(
-            icon,
-            2.0,
-            Stroke::new(1.4_f32, p.text),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().rect_filled(
-            Rect::from_min_size(icon.right_top() + Vec2::new(0.0, 4.0), Vec2::new(2.0, 5.0)),
-            0.5,
+        ui.painter()
+            .rect_filled(pill, 17.0, egui::Color32::from_rgb(0x2b, 0x2c, 0x31));
+        glyph(
+            ui,
+            data.symbols,
+            if b.charging {
+                "battery-charging"
+            } else {
+                "battery"
+            },
+            pill.min + Vec2::new(20.0, 17.0),
             p.text,
         );
-        ui.painter().rect_filled(
-            Rect::from_min_size(
-                icon.min + Vec2::new(2.0, 2.0),
-                Vec2::new(15.0 * (b.percentage as f32 / 100.0), 9.0),
-            ),
-            1.0,
-            p.accent,
-        );
-        if b.charging {
-            ui.painter().line_segment(
-                [
-                    icon.center() + Vec2::new(1.0, -5.0),
-                    icon.center() + Vec2::new(-2.0, 1.0),
-                ],
-                Stroke::new(1.5_f32, p.text),
-            );
-            ui.painter().line_segment(
-                [
-                    icon.center() + Vec2::new(-2.0, 1.0),
-                    icon.center() + Vec2::new(1.0, 4.0),
-                ],
-                Stroke::new(1.5_f32, p.text),
-            );
-        }
         percentage(
             ui,
             Rect::from_min_size(
                 Pos2::new(
-                    pill.right() - percentage_width(ui, theme::BODY, p.text) - 9.0,
+                    pill.right() - percentage_width(ui, QUICK_BODY, p.text) - 9.0,
                     pill.top(),
                 ),
-                Vec2::new(percentage_width(ui, theme::BODY, p.text), pill.height()),
+                Vec2::new(percentage_width(ui, QUICK_BODY, p.text), pill.height()),
             ),
             &format!("{:.0}%", b.percentage),
-            theme::BODY,
+            QUICK_BODY,
             p.text,
             false,
         );
@@ -585,18 +835,18 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
     .enumerate()
     {
         let area = Rect::from_min_size(
-            Pos2::new(r.right() - 4.0 - (4 - i) as f32 * 36.0, r.top() + 3.0),
-            Vec2::splat(30.0),
+            Pos2::new(r.right() - 152.0 + i as f32 * 40.0, r.top() + 3.0),
+            Vec2::splat(32.0),
         );
-        if circle_button(ui, area, id, tip, p) {
+        if circle_button(ui, area, id, tip, p, data.symbols) {
             let _ = data.status_commands.send(request);
         }
     }
     let volume = &data.status.volume;
-    let pct_width = percentage_width(ui, theme::BODY, p.text);
+    let pct_width = percentage_width(ui, QUICK_BODY, p.text);
     for (y, id, icon, current, max, enabled) in [
         (
-            49.0,
+            47.0,
             "volume",
             if volume.muted { "muted" } else { "speaker" },
             volume.percent,
@@ -604,7 +854,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
             volume.available,
         ),
         (
-            95.0,
+            89.0,
             "brightness",
             "sun",
             data.status.brightness.unwrap_or(0),
@@ -612,8 +862,8 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
             data.status.brightness.is_some(),
         ),
     ] {
-        let row = Rect::from_min_size(r.min + Vec2::new(0.0, y), Vec2::new(r.width(), 36.0));
-        let button = Rect::from_min_size(row.min, Vec2::splat(34.0));
+        let row = Rect::from_min_size(r.min + Vec2::new(0.0, y), Vec2::new(r.width(), 30.0));
+        let button = Rect::from_min_size(row.min, Vec2::splat(28.0));
         let hit = ui
             .interact(
                 button,
@@ -629,13 +879,9 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
             } else {
                 "Screen brightness"
             });
-        ui.painter().circle_filled(
-            button.center(),
-            17.0,
-            if hit.hovered() { p.raised } else { p.track },
-        );
         glyph(
             ui,
+            data.symbols,
             icon,
             button.center(),
             if enabled { p.text } else { p.faint },
@@ -644,20 +890,21 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
             let _ = data.status_commands.send(status::Request::ToggleMute);
         }
         let track = Rect::from_min_max(
-            Pos2::new(button.right() + 12.0, row.top()),
+            Pos2::new(button.right() + 13.0, row.top()),
             Pos2::new(row.right() - pct_width - 12.0, row.bottom()),
         );
-        if let Some(value) = thin_slider(ui, track, id, current, max, enabled, p) {
+        let (value, changed) =
+            thin_slider(ui, track, id, current, max, enabled, id == "brightness", p);
+        if let Some((value, final_change)) = changed {
             let request = if id == "volume" {
                 status::Request::SetVolume(value)
+            } else if final_change {
+                status::Request::CommitBrightness(value)
             } else {
                 status::Request::SetBrightness(value)
             };
             let _ = data.status_commands.send(request);
         }
-        let value = ui
-            .data(|d| d.get_temp::<f32>(ui.id().with(id)))
-            .unwrap_or(current as f32);
         let value_label = if enabled {
             format!("{:.0}%", value)
         } else {
@@ -670,7 +917,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
                 Vec2::new(pct_width, row.height()),
             ),
             &value_label,
-            theme::BODY,
+            QUICK_BODY,
             if enabled { p.text } else { p.faint },
             false,
         );
@@ -682,13 +929,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
     let tiles = [
         (
             "Wi-Fi",
-            if wifi.connected {
-                wifi.ssid.as_str()
-            } else if wifi.enabled {
-                "Not connected"
-            } else {
-                "Off"
-            },
+            wifi.connected.then_some(wifi.ssid.as_str()),
             "wifi",
             wifi.enabled,
             wifi.available,
@@ -697,9 +938,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
         (
             "Bluetooth",
-            bt.device
-                .as_deref()
-                .unwrap_or(if bt.enabled { "On" } else { "Off" }),
+            bt.device.as_deref(),
             "bluetooth",
             bt.enabled,
             true,
@@ -708,12 +947,12 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
         (
             "Power Mode",
-            match mode {
+            Some(match mode {
                 "performance" => "Performance",
                 "power-saver" => "Power Saver",
                 "balanced" => "Balanced",
                 _ => "Unavailable",
-            },
+            }),
             "mode",
             mode == "performance",
             data.status.power_mode.is_some(),
@@ -722,11 +961,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
         (
             "Night Light",
-            if data.status.night_light == Some(true) {
-                "On"
-            } else {
-                "Off"
-            },
+            None,
             "night",
             data.status.night_light == Some(true),
             data.status.night_light.is_some(),
@@ -735,11 +970,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
         (
             "Dark Style",
-            if data.status.dark_style == Some(true) {
-                "On"
-            } else {
-                "Off"
-            },
+            None,
             "dark",
             data.status.dark_style == Some(true),
             data.status.dark_style.is_some(),
@@ -748,15 +979,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
         (
             "Keyboard",
-            if let Some(k) = keyboard {
-                if k.level > 0 {
-                    "On"
-                } else {
-                    "Off"
-                }
-            } else {
-                "Unavailable"
-            },
+            None,
             "keyboard",
             keyboard.is_some_and(|k| k.level > 0),
             keyboard.is_some(),
@@ -765,11 +988,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
         (
             "Airplane Mode",
-            if data.status.airplane == Some(true) {
-                "On"
-            } else {
-                "Off"
-            },
+            None,
             "airplane",
             data.status.airplane == Some(true),
             data.status.airplane.is_some(),
@@ -778,11 +997,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
         (
             "Auto Rotate",
-            if data.status.auto_rotate == Some(true) {
-                "On"
-            } else {
-                "Off"
-            },
+            None,
             "rotate",
             data.status.auto_rotate == Some(true),
             data.status.auto_rotate.is_some(),
@@ -791,19 +1006,60 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
         ),
     ];
     let w = (r.width() - 8.0) / 2.0;
+    let drawer_row = match view {
+        QuickView::Wifi | QuickView::Bluetooth => Some(0),
+        QuickView::Power => Some(1),
+        QuickView::Keyboard => Some(2),
+        QuickView::Overview => None,
+    };
+    let extra = drawer_height(view, data.status);
     for (i, (name, subtitle, icon, active, available, drawer, target)) in
         tiles.into_iter().enumerate()
     {
+        let tile_row = i / 2;
+        let offset = if drawer_row.is_some_and(|row| tile_row > row) {
+            extra
+        } else {
+            0.0
+        };
         let tile = Rect::from_min_size(
-            r.min + Vec2::new((i % 2) as f32 * (w + 8.0), 145.0 + (i / 2) as f32 * 69.0),
-            Vec2::new(w, 62.0),
+            r.min
+                + Vec2::new(
+                    (i % 2) as f32 * (w + 8.0),
+                    132.0 + tile_row as f32 * 55.0 + offset,
+                ),
+            Vec2::new(w, 48.0),
         );
-        let (clicked, open) =
-            quick_tile(ui, tile, name, subtitle, icon, active, available, drawer, p);
+        let (clicked, open) = quick_tile(
+            ui,
+            tile,
+            name,
+            subtitle,
+            icon,
+            active,
+            available,
+            drawer,
+            p,
+            data.symbols,
+        );
         if open {
-            ui.data_mut(|d| d.insert_temp(view_id, target));
-            if target == QuickView::Wifi {
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    view_id,
+                    if target == view {
+                        QuickView::Overview
+                    } else {
+                        target
+                    },
+                )
+            });
+            ui.ctx().request_repaint();
+            if target == QuickView::Wifi && view != QuickView::Wifi {
                 let _ = data.status_commands.send(status::Request::ScanWifi);
+                let now = ui.input(|i| i.time);
+                ui.data_mut(|d| d.insert_temp(view_id.with("pending"), ("scan".to_owned(), now)));
+            } else {
+                ui.data_mut(|d| d.remove::<(String, f64)>(view_id.with("pending")));
             }
         }
         if clicked {
@@ -822,6 +1078,13 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: b
             };
             let _ = data.status_commands.send(request);
         }
+        if i % 2 == 1 && drawer_row == Some(tile_row) {
+            let drawer = Rect::from_min_size(
+                r.min + Vec2::new(0.0, 132.0 + (tile_row + 1) as f32 * 55.0),
+                Vec2::new(r.width(), extra - 7.0),
+            );
+            quick_drawer(ui, drawer, p, data, view, view_id);
+        }
     }
 }
 
@@ -833,54 +1096,94 @@ fn quick_drawer(
     view: QuickView,
     view_id: egui::Id,
 ) {
-    let title = match view {
-        QuickView::Wifi => "Wi-Fi",
-        QuickView::Bluetooth => "Bluetooth",
-        QuickView::Power => "Power Mode",
-        QuickView::Keyboard => "Keyboard",
-        QuickView::Overview => "",
+    let (title, icon, footer) = match view {
+        QuickView::Wifi => ("Wi-Fi", "wifi", Some(("All Networks", "wifi"))),
+        QuickView::Bluetooth => (
+            "Bluetooth",
+            "bluetooth",
+            Some(("Bluetooth Settings", "bluetooth")),
+        ),
+        QuickView::Power => ("Power Mode", "mode", Some(("Power Settings", "power"))),
+        QuickView::Keyboard => ("Keyboard", "keyboard", None),
+        QuickView::Overview => return,
     };
-    if back_button(ui, r.min, "quick-back", p.text) {
-        ui.data_mut(|d| d.insert_temp(view_id, QuickView::Overview));
-    }
+    ui.painter()
+        .rect_filled(r, 18.0, egui::Color32::from_rgb(0x24, 0x25, 0x2a));
+    let badge = Pos2::new(r.left() + 27.0, r.top() + 24.0);
+    ui.painter()
+        .circle_filled(badge, 15.0, egui::Color32::from_rgb(0x34, 0x35, 0x3b));
+    glyph(ui, data.symbols, icon, badge, p.text);
     label(
         ui,
         Rect::from_min_size(
-            r.min + Vec2::new(34.0, 0.0),
-            Vec2::new(r.width() - 34.0, 34.0),
+            r.min + Vec2::new(50.0, 6.0),
+            Vec2::new(r.width() - 90.0, 36.0),
         ),
         title,
-        theme::HEADER,
+        QUICK_HEADER,
         p.text,
     );
-    let mut entries: Vec<(String, String, bool, String)> = Vec::new();
-    match view {
-        QuickView::Wifi => {
-            for n in &data.status.networks {
-                entries.push((
-                    n.ssid.clone(),
-                    if n.security.is_empty() {
-                        "Open".into()
-                    } else {
-                        n.security.clone()
-                    },
-                    n.active,
-                    n.signal.to_string(),
-                ));
+
+    if view == QuickView::Keyboard {
+        if let Some(k) = &data.status.keyboard {
+            let slider =
+                Rect::from_min_max(r.min + Vec2::new(25.0, 58.0), r.max - Vec2::new(25.0, 18.0));
+            let (_value, changed) = thin_slider(
+                ui,
+                slider,
+                "keyboard-backlight",
+                k.level,
+                k.max,
+                k.max > 0,
+                true,
+                p,
+            );
+            if let Some((level, _)) = changed {
+                let _ = data.status_commands.send(status::Request::SetKeyboard {
+                    device: k.device.clone(),
+                    level,
+                });
             }
         }
-        QuickView::Bluetooth => {
-            for d in &data.status.devices {
-                entries.push((
-                    d.name.clone(),
-                    if d.connected {
+        return;
+    }
+
+    struct Entry {
+        name: String,
+        subtitle: String,
+        id: String,
+        active: bool,
+        signal: u8,
+        secured: bool,
+    }
+    let mut entries = Vec::new();
+    match view {
+        QuickView::Wifi if data.status.wifi.enabled => {
+            for network in &data.status.networks {
+                entries.push(Entry {
+                    name: network.ssid.clone(),
+                    subtitle: String::new(),
+                    id: network.ssid.clone(),
+                    active: network.active,
+                    signal: network.signal,
+                    secured: !network.security.is_empty() && network.security != "--",
+                });
+            }
+        }
+        QuickView::Bluetooth if data.status.bluetooth.enabled => {
+            for device in &data.status.devices {
+                entries.push(Entry {
+                    name: device.name.clone(),
+                    subtitle: if device.connected {
                         "Connected".into()
                     } else {
                         "Paired".into()
                     },
-                    d.connected,
-                    d.address.clone(),
-                ));
+                    id: device.address.clone(),
+                    active: device.connected,
+                    signal: 0,
+                    secured: false,
+                });
             }
         }
         QuickView::Power => {
@@ -889,154 +1192,235 @@ fn quick_drawer(
                 ("Balanced", "balanced"),
                 ("Power Saver", "power-saver"),
             ] {
-                if !data.status.power_modes.iter().any(|mode| mode == id) {
-                    continue;
-                }
-                entries.push((
-                    name.into(),
-                    String::new(),
-                    data.status.power_mode.as_deref() == Some(id),
-                    id.into(),
-                ));
-            }
-        }
-        QuickView::Keyboard => {
-            if let Some(k) = &data.status.keyboard {
-                let mut levels =
-                    [0, k.max / 4, k.max / 2, (k.max as u16 * 3 / 4) as u8, k.max].to_vec();
-                levels.dedup();
-                for (step, level) in levels.into_iter().enumerate() {
-                    entries.push((
-                        if level == 0 {
-                            "Off".into()
-                        } else {
-                            format!("Level {step}")
-                        },
-                        String::new(),
-                        k.level == level,
-                        level.to_string(),
-                    ));
+                if data.status.power_modes.iter().any(|mode| mode == id) {
+                    entries.push(Entry {
+                        name: name.into(),
+                        subtitle: String::new(),
+                        id: id.into(),
+                        active: data.status.power_mode.as_deref() == Some(id),
+                        signal: 0,
+                        secured: false,
+                    });
                 }
             }
         }
-        QuickView::Overview => {}
+        _ => {}
     }
+    let list = Rect::from_min_max(r.min + Vec2::new(9.0, 45.0), r.max - Vec2::new(9.0, 39.0));
     if entries.is_empty() {
-        label(
-            ui,
-            row(r, 45.0, 40.0),
-            "No available items",
-            theme::BODY,
+        let message = if view == QuickView::Bluetooth && !data.status.bluetooth.enabled {
+            "Turn on Bluetooth to connect to devices"
+        } else if view == QuickView::Wifi {
+            "No networks available"
+        } else {
+            "No available items"
+        };
+        let galley = ui.painter().layout_no_wrap(
+            message.to_owned(),
+            FontId::proportional(QUICK_BODY),
             p.dim,
         );
-        return;
-    }
-    let list = Rect::from_min_max(r.min + Vec2::new(0.0, 42.0), r.max);
-    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("quick-list").max_rect(list));
-    egui::ScrollArea::vertical()
-        .max_height(list.height())
-        .show(&mut child, |ui| {
-            for (index, (name, subtitle, active, id)) in entries.iter().enumerate() {
-                let (_, area) = ui.allocate_space(Vec2::new(list.width() - 6.0, 51.0));
-                let hit = ui
-                    .interact(area, ui.id().with(("quick-entry", index)), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                ui.painter().rect_filled(
-                    area,
-                    13.0,
-                    if *active {
-                        p.accent
-                    } else if hit.hovered() {
-                        p.raised
-                    } else {
-                        p.track
-                    },
-                );
-                let fg = if *active { p.on_accent } else { p.text };
-                if view == QuickView::Wifi {
-                    let strength = id.parse::<f32>().unwrap_or(0.0) / 100.0;
-                    for bar in 0..4 {
-                        let x = area.left() + 13.0 + bar as f32 * 4.0;
-                        let h = 3.0 + bar as f32 * 2.4;
+        ui.painter().galley(
+            Pos2::new(
+                list.center().x - galley.size().x / 2.0,
+                list.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            p.dim,
+        );
+    } else {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("quick-list", title))
+                .max_rect(list),
+        );
+        child.set_clip_rect(list.intersect(ui.clip_rect()));
+        egui::ScrollArea::vertical()
+            .id_salt(("quick-list-scroll", title))
+            .max_height(list.height())
+            .show(&mut child, |ui| {
+                for (index, entry) in entries.iter().enumerate() {
+                    let (_, area) =
+                        ui.allocate_space(Vec2::new(ui.available_width().max(1.0), 38.0));
+                    let hit = ui
+                        .interact(area, ui.id().with(("quick-entry", index)), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if hit.hovered() {
                         ui.painter().rect_filled(
-                            Rect::from_min_size(
-                                Pos2::new(x, area.center().y + 5.0 - h),
-                                Vec2::new(2.5, h),
-                            ),
-                            0.5,
-                            if strength > bar as f32 / 4.0 {
-                                fg
-                            } else {
-                                p.faint
-                            },
+                            area.shrink(1.0),
+                            9.0,
+                            egui::Color32::from_rgb(0x36, 0x37, 0x3d),
                         );
                     }
-                } else {
+                    let icon_name = match view {
+                        QuickView::Wifi if entry.signal < 25 => "wifi-weak",
+                        QuickView::Wifi if entry.signal < 50 => "wifi-ok",
+                        QuickView::Wifi if entry.signal < 75 => "wifi-good",
+                        QuickView::Wifi => "wifi",
+                        QuickView::Bluetooth => "bluetooth",
+                        QuickView::Power if entry.id == "performance" => "performance",
+                        QuickView::Power if entry.id == "power-saver" => "power-saver",
+                        _ => "mode",
+                    };
                     glyph(
                         ui,
-                        match view {
-                            QuickView::Bluetooth => "bluetooth",
-                            QuickView::Power => "mode",
-                            _ => "keyboard",
-                        },
-                        Pos2::new(area.left() + 21.0, area.center().y),
-                        fg,
+                        data.symbols,
+                        icon_name,
+                        Pos2::new(area.left() + 17.0, area.center().y),
+                        p.text,
                     );
-                }
-                let text = Rect::from_min_max(
-                    Pos2::new(area.left() + 42.0, area.top() + 5.0),
-                    Pos2::new(area.right() - 8.0, area.bottom() - 5.0),
-                );
-                label(ui, row(text, 0.0, 22.0), name, theme::BODY, fg);
-                label(
-                    ui,
-                    row(text, 23.0, 15.0),
-                    subtitle,
-                    theme::CAPTION,
-                    if *active { fg } else { p.dim },
-                );
-                if hit.clicked() {
-                    let request = match view {
-                        QuickView::Wifi => status::Request::ConnectWifi(name.clone()),
-                        QuickView::Bluetooth => status::Request::ToggleDevice {
-                            address: id.clone(),
-                            connected: *active,
-                        },
-                        QuickView::Power => status::Request::SetPowerMode(id.clone()),
-                        QuickView::Keyboard => status::Request::SetKeyboard {
-                            device: data.status.keyboard.as_ref().unwrap().device.clone(),
-                            level: id.parse().unwrap_or(0),
-                        },
-                        QuickView::Overview => continue,
-                    };
-                    let _ = data.status_commands.send(request);
-                    if matches!(view, QuickView::Wifi | QuickView::Bluetooth) {
-                        ui.data_mut(|d| {
-                            d.insert_temp(
-                                view_id.with("pending"),
-                                (name.clone(), ui.input(|i| i.time)),
-                            )
-                        });
+                    if entry.secured {
+                        let lock = Pos2::new(area.left() + 37.0, area.center().y);
+                        if let Some(texture) = data.symbols.get("secure") {
+                            ui.painter().image(
+                                texture.id(),
+                                Rect::from_center_size(lock, Vec2::splat(11.0)),
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                p.dim,
+                            );
+                        } else {
+                            ui.painter().rect_stroke(
+                                Rect::from_center_size(
+                                    lock + Vec2::new(0.0, 2.0),
+                                    Vec2::new(7.0, 6.0),
+                                ),
+                                1.0,
+                                Stroke::new(1.0_f32, p.dim),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().line_segment(
+                                [lock + Vec2::new(-2.0, -1.0), lock + Vec2::new(-2.0, -4.0)],
+                                Stroke::new(1.0_f32, p.dim),
+                            );
+                            ui.painter().line_segment(
+                                [lock + Vec2::new(2.0, -1.0), lock + Vec2::new(2.0, -4.0)],
+                                Stroke::new(1.0_f32, p.dim),
+                            );
+                            ui.painter().hline(
+                                lock.x - 2.0..=lock.x + 2.0,
+                                lock.y - 4.0,
+                                Stroke::new(1.0_f32, p.dim),
+                            );
+                        }
+                    }
+                    let name_left = area.left() + if entry.secured { 49.0 } else { 38.0 };
+                    let name_right = area.right() - if entry.active { 30.0 } else { 8.0 };
+                    let name_rect = Rect::from_min_max(
+                        Pos2::new(name_left, area.top() + 2.0),
+                        Pos2::new(name_right, area.bottom() - 2.0),
+                    );
+                    if entry.subtitle.is_empty() {
+                        label(ui, name_rect, &entry.name, QUICK_BODY, p.text);
+                    } else {
+                        label(
+                            ui,
+                            Rect::from_min_max(
+                                name_rect.min,
+                                Pos2::new(name_rect.right(), name_rect.center().y + 1.0),
+                            ),
+                            &entry.name,
+                            QUICK_BODY,
+                            p.text,
+                        );
+                        label(
+                            ui,
+                            Rect::from_min_max(
+                                Pos2::new(name_left, name_rect.center().y),
+                                name_rect.max,
+                            ),
+                            &entry.subtitle,
+                            QUICK_CAPTION,
+                            p.dim,
+                        );
+                    }
+                    if entry.active {
+                        glyph(
+                            ui,
+                            data.symbols,
+                            "check",
+                            Pos2::new(area.right() - 17.0, area.center().y),
+                            p.text,
+                        );
+                    }
+                    if hit.clicked() {
+                        let request = match view {
+                            QuickView::Wifi => status::Request::ConnectWifi(entry.id.clone()),
+                            QuickView::Bluetooth => status::Request::ToggleDevice {
+                                address: entry.id.clone(),
+                                connected: entry.active,
+                            },
+                            QuickView::Power => status::Request::SetPowerMode(entry.id.clone()),
+                            _ => continue,
+                        };
+                        let _ = data.status_commands.send(request);
+                        if view == QuickView::Wifi || view == QuickView::Bluetooth {
+                            ui.data_mut(|d| {
+                                d.insert_temp(
+                                    view_id.with("pending"),
+                                    (entry.name.clone(), ui.input(|i| i.time)),
+                                )
+                            });
+                        }
                     }
                 }
-            }
-        });
+            });
+    }
+    if let Some((text, panel)) = footer {
+        let y = r.bottom() - 37.0;
+        ui.painter().hline(
+            r.left() + 13.0..=r.right() - 13.0,
+            y,
+            Stroke::new(1.0_f32, egui::Color32::from_rgb(0x44, 0x45, 0x4a)),
+        );
+        let link = Rect::from_min_max(
+            Pos2::new(r.left() + 14.0, y + 2.0),
+            Pos2::new(r.right() - 14.0, r.bottom() - 4.0),
+        );
+        let hit = ui
+            .interact(link, ui.id().with(("quick-footer", panel)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        label(
+            ui,
+            link,
+            text,
+            QUICK_BODY,
+            if hit.hovered() { p.text } else { p.dim },
+        );
+        if hit.clicked() {
+            let _ = data
+                .status_commands
+                .send(status::Request::LaunchSettingsPanel(panel));
+        }
+    }
     let pending_id = view_id.with("pending");
     if let Some((name, start)) = ui.data(|d| d.get_temp::<(String, f64)>(pending_id)) {
         let elapsed = ui.input(|i| i.time) - start;
-        if elapsed < 5.0 {
-            let center = Pos2::new(r.right() - 16.0, r.top() + 17.0);
+        let done = match view {
+            QuickView::Wifi => data
+                .status
+                .networks
+                .iter()
+                .any(|n| n.ssid == name && n.active),
+            QuickView::Bluetooth => data
+                .status
+                .devices
+                .iter()
+                .any(|d| d.name == name && d.connected),
+            _ => true,
+        };
+        if elapsed < 5.0 && !done {
+            let center = Pos2::new(r.right() - 21.0, r.top() + 24.0);
             let phase = elapsed as f32 * 7.0;
             for i in 0..8 {
-                let a = phase + i as f32 * std::f32::consts::TAU / 8.0;
+                let angle = phase + i as f32 * std::f32::consts::TAU / 8.0;
                 ui.painter().circle_filled(
-                    center + Vec2::angled(a) * 7.0,
-                    1.3,
+                    center + Vec2::angled(angle) * 6.0,
+                    1.15,
                     p.text.gamma_multiply((i as f32 + 1.0) / 8.0),
                 );
             }
-            ui.ctx().request_repaint();
-            let _ = name;
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
         } else {
             ui.data_mut(|d| d.remove::<(String, f64)>(pending_id));
         }
@@ -1729,6 +2113,55 @@ mod tests {
     use super::*;
     use crate::config::Appearance;
 
+    #[test]
+    fn bluetooth_split_tile_keeps_toggle_and_chevron_clicks_separate() {
+        let tile = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(160.0, 48.0));
+        let click = |pos: Pos2| {
+            let ctx = egui::Context::default();
+            let mut result = (false, false);
+            for pressed in [None, Some(true), Some(false)] {
+                let mut events = vec![egui::Event::PointerMoved(pos)];
+                if let Some(pressed) = pressed {
+                    events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let hit = quick_tile(
+                                ui,
+                                tile,
+                                "Bluetooth",
+                                None,
+                                "bluetooth",
+                                false,
+                                true,
+                                true,
+                                Palette::for_appearance(&Appearance::default(), 1.0),
+                                &HashMap::new(),
+                            );
+                            if pressed == Some(false) {
+                                result = hit;
+                            }
+                        });
+                    },
+                );
+            }
+            result
+        };
+        assert_eq!(click(Pos2::new(80.0, 44.0)), (true, false));
+        assert_eq!(click(Pos2::new(163.0, 44.0)), (false, true));
+    }
+
     fn track() -> media::Snapshot {
         media::Snapshot {
             player: "org.mpris.MediaPlayer2.test".into(),
@@ -1787,7 +2220,9 @@ mod tests {
                             launch_htop: &mut launch_htop,
                             status_commands: &status_tx,
                             media_commands: &media_tx,
+                            symbols: &HashMap::new(),
                         },
+                        true,
                         true,
                     );
                 });
@@ -1850,7 +2285,9 @@ mod tests {
                             launch_htop: &mut launch_htop,
                             status_commands: &status_tx,
                             media_commands: &media_tx,
+                            symbols: &HashMap::new(),
                         },
+                        true,
                         true,
                     );
                 });
@@ -1927,7 +2364,9 @@ mod tests {
                                 launch_htop: &mut launch_htop,
                                 status_commands: &status_tx,
                                 media_commands: &media_tx,
+                                symbols: &HashMap::new(),
                             },
+                            true,
                             true,
                         );
                     });
@@ -1995,7 +2434,9 @@ mod tests {
                                     launch_htop: &mut launch_htop,
                                     status_commands: &status_tx,
                                     media_commands: &media_tx,
+                                    symbols: &HashMap::new(),
                                 },
+                                true,
                                 true,
                             );
                         });
@@ -2068,7 +2509,9 @@ mod tests {
                                 launch_htop: launch,
                                 status_commands: &status_tx,
                                 media_commands: &media_tx,
+                                symbols: &HashMap::new(),
                             },
+                            true,
                             true,
                         );
                     });

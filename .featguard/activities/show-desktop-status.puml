@@ -4,30 +4,50 @@ start
 :Poll compact Wi-Fi, Bluetooth, and audio status on a worker every ten seconds while Quick Settings is closed;
 :Refresh immediately when Quick Settings opens, then poll detailed controls and device lists every five seconds;
 :Publish connected status, nearby networks, paired devices, and supported controls;
-:Paint battery and volume in the compact status pill;
+:Paint connected Wi-Fi, connected Bluetooth, volume, then battery in the compact Status pill using the shared native symbols;
 if (Wi-Fi connected?) then (yes)
   :Paint Wi-Fi icon;
 endif
 if (Bluetooth device connected?) then (yes)
   :Paint Bluetooth icon;
 endif
-:Center percentages in measured 100% cells;
+:Center the collapsed battery percentage and expanded percentages in measured 100% cells;
 :Click the status pill to expand the shared five-spring card;
-:Paint compact battery header and circular screenshot, settings, lock, and power buttons;
-:Paint speaker mute control, sun icon, and thin rounded volume and brightness sliders;
-:Paint eight split-pill tiles in a two-column, four-row grid using configured accent;
+:Paint compact battery header and circular screenshot, settings, lock, and power buttons with cached native symbolic icons;
+:Paint native speaker and brightness symbols beside thin rounded sliders;
+:Move the brightness thumb immediately and throttle drag requests;
+:Paint eight compact tiles in two equal columns with charcoal inactive fills, a darker active accent, and exact pill hover corners;
+:Join split-pill main and chevron segments with a one-pixel divider;
+:Show a second tile line only for connected devices or power profile details;
 if (Tile main area clicked?) then (yes)
   :Queue supported toggle or level action on worker;
 endif
 if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
-  :Fade to inline list with vector back control;
-  :Scan Wi-Fi or show paired devices, available profiles, or backlight levels;
-  if (List row clicked?) then (yes)
-    :Queue action on worker and show brief connection spinner for device actions;
+  :Open a rounded drawer below the selected tile row and retain all eight tiles;
+  :Keep visible drawer controls interactive during the height morph and reserve outer scrolling for the settled card;
+  :Retarget card height with the existing five springs;
+  :Show an icon badge, title, and spinner while scanning or connecting;
+  :Show transparent network, device, or profile rows with native symbols and active checkmarks;
+  if (Keyboard drawer?) then (yes)
+    :Show a horizontal backlight slider;
+  else (no)
+    :Show a divider and a plain-text link to the corresponding GNOME Settings panel;
+  endif
+  if (List row or backlight slider used?) then (yes)
+    :Queue action on the status worker;
+  endif
+  if (Footer link clicked?) then (yes)
+    :Launch the requested GNOME Settings panel on the status worker;
   endif
 endif
-:Keep volume wheel adjustment on collapsed pill;
+:Scroll anywhere over the collapsed Status pill to queue a five-percent worker volume change clamped to one hundred percent;
+:Show a click-through Volume OSD for about one and a half seconds and repaint only for its fade;
+:Bound Wi-Fi scan and connect commands on the status worker and publish snapshots by channel;
+:Before Bluetooth power-on, clear a soft rfkill block, report command failures, and publish refreshed power state;
 :Keep detailed status polling through the closing card morph;
+:Read brightness from sysfs, then GNOME Power Screen, then XRandR if no hardware backlight exists;
+:Coalesce brightness drag requests and write on the worker;
+:Attempt privileged hardware write only on release when other hardware paths fail;
 :Refresh snapshots without blocking UI;
 stop
 @enduml

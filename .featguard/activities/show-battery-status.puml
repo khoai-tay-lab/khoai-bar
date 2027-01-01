@@ -5,9 +5,8 @@ start
 if (Present battery found?) then (yes)
   :Read clamped percentage and charging state;
   if (Battery and system status enabled?) then (yes)
-    :Paint battery icon and percentage centered in a measured 100% cell in the Status pill;
-    :Paint compact battery header pill in Quick Settings;
-    :Paint charging indicator inside the header battery icon;
+    :Paint the native battery or charging icon after the volume icon and center its percentage in a measured 100% cell in the Status pill;
+    :Paint compact battery header pill with a cached native battery or charging symbol in Quick Settings;
   endif
 else (no)
   :Hide battery readout;

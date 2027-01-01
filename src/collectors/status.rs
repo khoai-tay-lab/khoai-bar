@@ -1,8 +1,11 @@
+use std::collections::VecDeque;
 use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
 pub struct WifiStatus {
@@ -73,6 +76,7 @@ pub enum Request {
     ToggleMute,
     AdjustVolume(i8),
     SetBrightness(u8),
+    CommitBrightness(u8),
     SetKeyboard { device: String, level: u8 },
     SetPowerMode(String),
     SetNightLight(bool),
@@ -84,6 +88,7 @@ pub enum Request {
     ToggleDevice { address: String, connected: bool },
     LaunchScreenshot,
     LaunchSettings,
+    LaunchSettingsPanel(&'static str),
     LockSession,
     PowerMenu,
 }
@@ -93,16 +98,73 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
     let (request_sender, request_receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut open = false;
+        let mut pending = VecDeque::new();
+        let mut snapshot = collect(open);
+        if snapshot_sender.send(snapshot.clone()).is_err() {
+            return;
+        }
+        let mut next_poll = Instant::now() + Duration::from_secs(10);
         loop {
-            if snapshot_sender.send(collect(open)).is_err() {
-                break;
-            }
-            let interval = if open { 5 } else { 10 };
-            match request_receiver.recv_timeout(Duration::from_secs(interval)) {
-                Ok(Request::SetOpen(next)) => open = next,
-                Ok(request) => handle(request),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            let request = pending.pop_front().map(Ok).unwrap_or_else(|| {
+                request_receiver.recv_timeout(next_poll.saturating_duration_since(Instant::now()))
+            });
+            match request {
+                Ok(Request::SetOpen(next)) => {
+                    open = next;
+                    snapshot = collect(open);
+                    next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
+                }
+                Ok(Request::SetBrightness(mut level)) => {
+                    while let Ok(request) = request_receiver.try_recv() {
+                        match request {
+                            Request::SetBrightness(next) => level = next,
+                            other => pending.push_back(other),
+                        }
+                    }
+                    let applied = set_brightness(level, false);
+                    snapshot.brightness = if applied {
+                        Some(level.min(100))
+                    } else {
+                        brightness()
+                    };
+                }
+                Ok(Request::CommitBrightness(level)) => {
+                    let applied = set_brightness(level, true);
+                    snapshot.brightness = if applied {
+                        Some(level.min(100))
+                    } else {
+                        brightness()
+                    };
+                }
+                Ok(Request::ToggleBluetooth(enabled)) => {
+                    toggle_bluetooth(enabled);
+                    snapshot.bluetooth = bluetooth();
+                    if snapshot.bluetooth.enabled == enabled {
+                        eprintln!("khoai-bar: Bluetooth power state did not change");
+                    }
+                    if snapshot_sender.send(snapshot.clone()).is_err() {
+                        break;
+                    }
+                    snapshot.devices = if open && snapshot.bluetooth.enabled {
+                        devices()
+                    } else {
+                        Vec::new()
+                    };
+                    next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
+                }
+                Ok(request) => {
+                    handle(request);
+                    snapshot = collect(open);
+                    next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    snapshot = collect(open);
+                    next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if snapshot_sender.send(snapshot.clone()).is_err() {
+                break;
             }
         }
     });
@@ -115,6 +177,62 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&result.stdout).into_owned())
+}
+
+fn bluetooth_command(program: &str, args: &[&str], action: &str) -> Option<String> {
+    match Command::new(program).args(args).output() {
+        Ok(result) => {
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            let detail = if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            };
+            if result.status.success()
+                && !detail.contains("Failed")
+                && !detail.contains("No default controller")
+            {
+                Some(stdout.into_owned())
+            } else {
+                eprintln!(
+                    "khoai-bar: Bluetooth {action} failed: {}",
+                    detail
+                        .lines()
+                        .find(|line| !line.trim().is_empty())
+                        .unwrap_or("command returned an error")
+                );
+                None
+            }
+        }
+        Err(error) => {
+            eprintln!("khoai-bar: Bluetooth {action} failed: {error}");
+            None
+        }
+    }
+}
+
+fn toggle_bluetooth(enabled: bool) {
+    let rfkill = if std::path::Path::new("/usr/sbin/rfkill").is_file() {
+        "/usr/sbin/rfkill"
+    } else {
+        "rfkill"
+    };
+    if !enabled {
+        if let Some(state) = bluetooth_command(rfkill, &["list", "bluetooth"], "block check") {
+            if bluetooth_soft_blocked(&state) {
+                let _ = bluetooth_command(rfkill, &["unblock", "bluetooth"], "unblock");
+            }
+        }
+    }
+    let target = if enabled { "off" } else { "on" };
+    let _ = bluetooth_command("bluetoothctl", &["power", target], "power change");
+}
+
+fn bluetooth_soft_blocked(state: &str) -> bool {
+    state
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("Soft blocked: yes"))
 }
 
 fn collect(open: bool) -> Snapshot {
@@ -190,13 +308,170 @@ fn power_modes() -> Vec<String> {
 }
 
 fn brightness() -> Option<u8> {
-    let text = output("brightnessctl", &["-c", "backlight", "-m"])?;
-    text.trim()
-        .split(',')
-        .nth(3)?
-        .trim_end_matches('%')
-        .parse()
+    if let Some((_, level, max)) = backlight() {
+        return Some(((level * 100 + max / 2) / max).min(100) as u8);
+    }
+    if let Some(level) = gnome_brightness() {
+        return Some(level);
+    }
+    (!has_backlight())
+        .then(xrandr_brightness)
+        .flatten()
+        .map(|(_, level)| level)
+}
+
+fn has_backlight() -> bool {
+    fs::read_dir("/sys/class/backlight")
         .ok()
+        .is_some_and(|mut entries| entries.next().is_some())
+}
+
+fn backlight() -> Option<(PathBuf, u64, u64)> {
+    fs::read_dir("/sys/class/backlight")
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let path = entry.path();
+            let max = fs::read_to_string(path.join("max_brightness"))
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()?;
+            let level = fs::read_to_string(path.join("brightness"))
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()?;
+            (max > 0).then_some((path, level, max))
+        })
+}
+
+fn gnome_brightness() -> Option<u8> {
+    let reply = output(
+        "gdbus",
+        &[
+            "call",
+            "--session",
+            "--dest",
+            "org.gnome.SettingsDaemon.Power",
+            "--object-path",
+            "/org/gnome/SettingsDaemon/Power",
+            "--method",
+            "org.freedesktop.DBus.Properties.Get",
+            "org.gnome.SettingsDaemon.Power.Screen",
+            "Brightness",
+        ],
+    )?;
+    let value = reply
+        .split("int32 ")
+        .nth(1)?
+        .split(|c: char| !c.is_ascii_digit() && c != '-')
+        .next()?
+        .parse::<i32>()
+        .ok()?;
+    (0..=100).contains(&value).then_some(value as u8)
+}
+
+fn parse_xrandr_brightness(reply: &str) -> Option<(String, u8)> {
+    let mut active = None;
+    for line in reply.lines() {
+        if !line.starts_with(' ') && !line.starts_with('\t') {
+            let mut parts = line.split_whitespace();
+            let name = parts.next()?;
+            active = (parts.next() == Some("connected")
+                && parts.any(|part| {
+                    part.split_once('x').is_some_and(|(width, rest)| {
+                        width.parse::<u32>().is_ok() && rest.split('+').count() >= 3
+                    })
+                }))
+            .then(|| name.to_owned());
+        } else if let (Some(name), Some(value)) =
+            (active.as_ref(), line.trim().strip_prefix("Brightness:"))
+        {
+            let level = value.trim().parse::<f32>().ok()?;
+            return Some((name.clone(), (level.clamp(0.1, 1.0) * 100.0).round() as u8));
+        }
+    }
+    None
+}
+
+fn xrandr_brightness() -> Option<(String, u8)> {
+    parse_xrandr_brightness(&output("xrandr", &["--verbose"])?)
+}
+
+fn set_brightness(level: u8, allow_auth: bool) -> bool {
+    let level = level.min(100);
+    if let Some((path, _, max)) = backlight() {
+        let raw = ((level as u64 * max + 50) / 100).max(1);
+        if fs::write(path.join("brightness"), raw.to_string()).is_ok() {
+            return true;
+        }
+        let value = format!("{level}%");
+        if let Some(device) = path.file_name().and_then(|name| name.to_str()) {
+            if output("brightnessctl", &["-d", device, "set", &value]).is_some() {
+                return true;
+            }
+        }
+        if output("light", &["-S", &level.to_string()]).is_some() {
+            return true;
+        }
+    }
+    let variant = format!("<int32 {level}>");
+    if output(
+        "gdbus",
+        &[
+            "call",
+            "--session",
+            "--dest",
+            "org.gnome.SettingsDaemon.Power",
+            "--object-path",
+            "/org/gnome/SettingsDaemon/Power",
+            "--method",
+            "org.freedesktop.DBus.Properties.Set",
+            "org.gnome.SettingsDaemon.Power.Screen",
+            "Brightness",
+            &variant,
+        ],
+    )
+    .is_some()
+    {
+        return true;
+    }
+    if allow_auth {
+        if let Some((path, _, max)) = backlight() {
+            let raw = ((level as u64 * max + 50) / 100).max(1).to_string();
+            if let Ok(mut child) = Command::new("pkexec")
+                .arg("/usr/bin/tee")
+                .arg(path.join("brightness"))
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(raw.as_bytes());
+                }
+                if child.wait().is_ok_and(|status| status.success()) {
+                    return true;
+                }
+            }
+        }
+    }
+    if !has_backlight() {
+        if let Some((output_name, _)) = xrandr_brightness() {
+            return output(
+                "xrandr",
+                &[
+                    "--output",
+                    &output_name,
+                    "--brightness",
+                    &format!("{:.3}", (level as f32 / 100.0).clamp(0.1, 1.0)),
+                ],
+            )
+            .is_some();
+        }
+    }
+    false
 }
 
 fn keyboard() -> Option<KeyboardStatus> {
@@ -245,6 +520,8 @@ fn networks() -> Vec<WifiNetwork> {
     let Some(text) = output(
         "nmcli",
         &[
+            "--wait",
+            "3",
             "-t",
             "-f",
             "SSID,SIGNAL,SECURITY,ACTIVE",
@@ -419,49 +696,22 @@ fn handle(request: Request) {
                 let _ = output("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &amount]);
             }
         }
-        Request::ToggleBluetooth(enabled) => {
-            let _ = output(
-                "bluetoothctl",
-                &["power", if enabled { "off" } else { "on" }],
-            );
-        }
+        Request::ToggleBluetooth(_) => {}
         Request::ToggleMute => {
             if output("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]).is_none() {
                 let _ = output("pactl", &["set-sink-mute", "@DEFAULT_SINK@", "toggle"]);
             }
         }
         Request::AdjustVolume(delta) => {
-            let wpctl_amount = format!(
-                "{}%{}",
-                delta.unsigned_abs(),
-                if delta < 0 { "-" } else { "+" }
-            );
-            let pactl_amount = format!(
-                "{}{}%",
-                if delta < 0 { "-" } else { "+" },
-                delta.unsigned_abs()
-            );
-            if output(
-                "wpctl",
-                &[
-                    "set-volume",
-                    "-l",
-                    "1.5",
-                    "@DEFAULT_AUDIO_SINK@",
-                    &wpctl_amount,
-                ],
-            )
-            .is_none()
-            {
-                let _ = output(
-                    "pactl",
-                    &["set-sink-volume", "@DEFAULT_SINK@", &pactl_amount],
-                );
-            }
+            let current = volume().percent.min(100) as i16;
+            let target = (current + delta as i16).clamp(0, 100) as u8;
+            handle(Request::SetVolume(target));
         }
         Request::SetBrightness(level) => {
-            let value = format!("{}%", level.min(100));
-            let _ = output("brightnessctl", &["-c", "backlight", "set", &value]);
+            let _ = set_brightness(level, false);
+        }
+        Request::CommitBrightness(level) => {
+            let _ = set_brightness(level, true);
         }
         Request::SetKeyboard { device, level } => {
             let value = level.to_string();
@@ -509,10 +759,10 @@ fn handle(request: Request) {
             );
         }
         Request::ConnectWifi(ssid) => {
-            let _ = output("nmcli", &["dev", "wifi", "connect", &ssid]);
+            let _ = output("nmcli", &["--wait", "15", "dev", "wifi", "connect", &ssid]);
         }
         Request::ScanWifi => {
-            let _ = output("nmcli", &["dev", "wifi", "rescan"]);
+            let _ = output("nmcli", &["--wait", "3", "dev", "wifi", "rescan"]);
         }
         Request::ToggleDevice { address, connected } => {
             let _ = output(
@@ -526,6 +776,11 @@ fn handle(request: Request) {
         Request::LaunchSettings => {
             let _ = launch("gnome-control-center", &[]);
         }
+        Request::LaunchSettingsPanel(panel) => {
+            if ["wifi", "bluetooth", "power"].contains(&panel) {
+                let _ = launch("gnome-control-center", &[panel]);
+            }
+        }
         Request::LockSession => {
             if !launch("loginctl", &["lock-session"]) {
                 let _ = launch("gnome-screensaver-command", &["-l"]);
@@ -534,5 +789,26 @@ fn handle(request: Request) {
         Request::PowerMenu => {
             let _ = launch("gnome-session-quit", &["--power-off"]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bluetooth_soft_blocked, parse_xrandr_brightness};
+
+    #[test]
+    fn detects_bluetooth_soft_block_without_matching_hard_block() {
+        assert!(bluetooth_soft_blocked(
+            "0: hci0: Bluetooth\n    Soft blocked: yes\n    Hard blocked: no\n"
+        ));
+        assert!(!bluetooth_soft_blocked(
+            "0: hci0: Bluetooth\n    Soft blocked: no\n    Hard blocked: yes\n"
+        ));
+    }
+
+    #[test]
+    fn finds_active_output_at_nonzero_origin() {
+        let report = "Screen 0: minimum 8 x 8\nHDMI-1 connected 1920x1080+1920+1080\n\tBrightness: 0.72\nDP-1 disconnected\n\tBrightness: 1.0\n";
+        assert_eq!(parse_xrandr_brightness(report), Some(("HDMI-1".into(), 72)));
     }
 }
