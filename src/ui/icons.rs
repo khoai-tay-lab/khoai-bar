@@ -5,6 +5,7 @@ use resvg::{tiny_skia, usvg};
 pub enum Glyph {
     Battery { charging: bool },
     BatteryBolt,
+    BatteryBoltCutout,
     Speaker { percent: u8, muted: bool },
     Sun,
     Screenshot,
@@ -73,6 +74,7 @@ impl Glyph {
                 charging: false, ..
             } => "battery",
             Self::BatteryBolt => "battery-bolt",
+            Self::BatteryBoltCutout => "battery-bolt-cutout",
             Self::Speaker { muted: true, .. } | Self::Speaker { percent: 0, .. } => "volume-x",
             Self::Speaker {
                 percent: 1..=33, ..
@@ -109,6 +111,7 @@ fn svg(name: &str) -> &'static [u8] {
         "battery" => include_bytes!("../../assets/icons/battery.svg"),
         "battery-charging" => include_bytes!("../../assets/icons/battery-charging.svg"),
         "battery-bolt" => include_bytes!("../../assets/icons/battery-bolt.svg"),
+        "battery-bolt-cutout" => include_bytes!("../../assets/icons/battery-bolt-cutout.svg"),
         "volume-x" => include_bytes!("../../assets/icons/volume-x.svg"),
         "volume" => include_bytes!("../../assets/icons/volume.svg"),
         "volume-1" => include_bytes!("../../assets/icons/volume-1.svg"),
@@ -154,11 +157,21 @@ fn rasterize(name: &str, pixels: u32) -> Option<ColorImage> {
     ))
 }
 
+fn icon_rect(painter: &Painter, center: Pos2, size: f32) -> (Rect, u32) {
+    let pixels_per_point = painter.ctx().pixels_per_point();
+    let pixels = (size * pixels_per_point).round().max(1.0) as u32;
+    let edge = pixels as f32 / pixels_per_point;
+    let min = Pos2::new(
+        ((center.x - edge / 2.0) * pixels_per_point).round() / pixels_per_point,
+        ((center.y - edge / 2.0) * pixels_per_point).round() / pixels_per_point,
+    );
+    (Rect::from_min_size(min, Vec2::splat(edge)), pixels)
+}
+
 pub fn paint(painter: &Painter, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
     let name = glyph.icon_name();
     let ctx = painter.ctx();
-    let pixels_per_point = ctx.pixels_per_point();
-    let pixels = (size * pixels_per_point).round().max(1.0) as u32;
+    let (rect, pixels) = icon_rect(painter, center, size);
     let key = Id::new(("lucide-svg", name, pixels));
     let texture = if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(key)) {
         texture
@@ -174,30 +187,16 @@ pub fn paint(painter: &Painter, glyph: Glyph, center: Pos2, size: f32, color: Co
         ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
         texture
     };
-    let edge = pixels as f32 / pixels_per_point;
-    let min = Pos2::new(
-        ((center.x - edge / 2.0) * pixels_per_point).round() / pixels_per_point,
-        ((center.y - edge / 2.0) * pixels_per_point).round() / pixels_per_point,
-    );
     painter.image(
         texture.id(),
-        Rect::from_min_size(min, Vec2::splat(edge)),
+        rect,
         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
         color,
     );
 }
 
 pub const BATTERY_SIZE: f32 = 18.0;
-const BATTERY_BOLT_SIZE: f32 = 12.0;
-const BATTERY_BOLT_GAP: f32 = 2.0;
-
-pub fn battery_leading_width(charging: bool) -> f32 {
-    if charging {
-        BATTERY_BOLT_SIZE + BATTERY_BOLT_GAP
-    } else {
-        0.0
-    }
-}
+const BATTERY_BOLT_SIZE: f32 = 9.0;
 
 pub fn paint_battery(painter: &Painter, center: Pos2, level: f32, charging: bool, color: Color32) {
     let level = if level.is_finite() {
@@ -206,13 +205,26 @@ pub fn paint_battery(painter: &Painter, center: Pos2, level: f32, charging: bool
         0.0
     };
     if level > 0.0 {
-        let scale = BATTERY_SIZE / 24.0;
-        let icon_min = center - Vec2::splat(BATTERY_SIZE / 2.0);
-        let fill_min = icon_min + Vec2::new(4.5 * scale, 8.5 * scale);
-        let fill_size = Vec2::new(11.0 * scale * level, 7.0 * scale);
+        let (outline, pixels) = icon_rect(painter, center, BATTERY_SIZE);
+        let pixels_per_point = painter.ctx().pixels_per_point();
+        let scale = pixels as f32 / 24.0;
+        let origin_x = (outline.left() * pixels_per_point).round();
+        let origin_y = (outline.top() * pixels_per_point).round();
+        let fill_min = Pos2::new(
+            (origin_x + (3.0 * scale + 1.0).ceil()) / pixels_per_point,
+            (origin_y + (7.0 * scale + 1.0).ceil()) / pixels_per_point,
+        );
+        let fill_max = Pos2::new(
+            (origin_x + (17.0 * scale - 1.0).floor()) / pixels_per_point,
+            (origin_y + (17.0 * scale - 1.0).floor()) / pixels_per_point,
+        );
+        let fill_size = Vec2::new(
+            (fill_max.x - fill_min.x).max(0.0) * level,
+            (fill_max.y - fill_min.y).max(0.0),
+        );
         painter.rect_filled(
             Rect::from_min_size(fill_min, fill_size),
-            1.2 * scale,
+            1.2 / pixels_per_point,
             Color32::WHITE,
         );
     }
@@ -224,17 +236,20 @@ pub fn paint_battery(painter: &Painter, center: Pos2, level: f32, charging: bool
         color,
     );
     if charging {
-        let bolt_center = center
-            - Vec2::new(
-                BATTERY_SIZE / 2.0 + BATTERY_BOLT_GAP + BATTERY_BOLT_SIZE / 2.0,
-                0.0,
-            );
+        let bolt_center = center - Vec2::new(BATTERY_SIZE * 2.0 / 24.0, 0.0);
+        paint(
+            painter,
+            Glyph::BatteryBoltCutout,
+            bolt_center,
+            BATTERY_BOLT_SIZE,
+            Color32::from_rgb(0x2b, 0x2c, 0x31),
+        );
         paint(
             painter,
             Glyph::BatteryBolt,
             bolt_center,
             BATTERY_BOLT_SIZE,
-            color,
+            Color32::WHITE,
         );
     }
 }

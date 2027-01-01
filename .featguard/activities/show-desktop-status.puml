@@ -18,7 +18,7 @@ if (Bluetooth device connected?) then (yes)
 endif
 :Center the collapsed battery percentage and expanded percentages in measured 100% cells;
 :Click the status pill to expand the shared five-spring card;
-:Paint the compact battery header with the same proportional battery outline and a separate left charging bolt when charging;
+:Paint the compact battery header with the same proportional outline and a centered white bolt over a dark cutout when charging;
 :Paint circular screenshot, settings, lock, and power buttons with cached Lucide SVG textures at physical pixel size;
 :Paint a level-selected Lucide speaker and Lucide sun beside thin rounded sliders;
 :Move the brightness thumb immediately and throttle drag requests;

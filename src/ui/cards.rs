@@ -461,7 +461,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             .rect_filled(pill, 17.0, egui::Color32::from_rgb(0x2b, 0x2c, 0x31));
         icons::paint_battery(
             ui.painter(),
-            pill.min + Vec2::new(20.0 + icons::battery_leading_width(b.charging), 17.0),
+            pill.min + Vec2::new(20.0, 17.0),
             (b.percentage / 100.0) as f32,
             b.charging,
             p.text,

@@ -505,7 +505,7 @@ Cards ..> Palette
 class "ui::icons" as LucideRenderer {
   +paint(painter, glyph, center, size, color)
   +paint_battery(painter, center, level, charging, color)
-  +battery_leading_width(charging): f32
+  -icon_rect(painter, center, size): (Rect, u32)
   -rasterize(name, physical_pixels)
   -svg(name): bundled bytes
 }
@@ -516,6 +516,7 @@ class "egui icon texture cache" as IconTextureCache {
 enum Glyph {
   Battery(charging)
   BatteryBolt
+  BatteryBoltCutout
   Speaker(percent, muted)
   Sun
   Screenshot
