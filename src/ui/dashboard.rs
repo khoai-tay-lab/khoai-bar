@@ -1,41 +1,58 @@
-use crate::collectors::media::{self, Command, PlaybackStatus, Snapshot};
 use crate::config::Appearance;
 use chrono::{Datelike, Local, NaiveDate};
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
-use std::sync::mpsc::Sender;
+use eframe::egui::{self, Color32, Rect, Sense, Stroke, Vec2};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub const WIDTH: f32 = 340.0;
 pub const MIN_WIDTH: f32 = 300.0;
-pub const MAX_WIDTH: f32 = 360.0;
-pub const HEIGHT: f32 = 600.0;
+pub const MAX_WIDTH: f32 = 460.0;
 const PANEL_INSET: f32 = 16.0;
+pub const BOTTOM_CLICK_STRIP: f32 = 12.0;
+const CALENDAR_SPACING: f32 = 8.0;
+const DAY_SIZE: f32 = 36.0;
+const CALENDAR_GRID_RESERVE: f32 = 24.0;
+const SCROLLBAR_RESERVE: f32 = 20.0;
 
-pub fn card_width(monitor_width: f32) -> f32 {
-    WIDTH
-        .clamp(MIN_WIDTH, MAX_WIDTH)
+pub fn card_width(ui: &egui::Ui, monitor_width: f32) -> f32 {
+    let measure = |label: &str, style: &egui::TextStyle| {
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), style.resolve(ui.style()), Color32::WHITE)
+            .size()
+            .x
+    };
+    let body = egui::TextStyle::Body;
+    let button = |label| measure(label, &body) + 16.0;
+    let calendar = 7.0 * DAY_SIZE + 6.0 * CALENDAR_SPACING + CALENDAR_GRID_RESERVE;
+    let timer = ["5", "15", "25", "Start", "Reset"]
+        .iter()
+        .map(|label| button(label))
+        .sum::<f32>()
+        + 4.0 * 8.0;
+    let date = Local::now().format("%A, %d %b %Y").to_string();
+    let inner_width = calendar.max(timer).max(measure(&date, &body));
+    (inner_width + 2.0 * PANEL_INSET + SCROLLBAR_RESERVE)
+        .max(MIN_WIDTH)
+        .min(MAX_WIDTH)
         .min((monitor_width - 16.0).max(1.0))
 }
 
 pub struct DashboardState {
     pub open: bool,
     pub content_height: f32,
-    pub media: Option<Snapshot>,
-    pub commands: Sender<Command>,
+    view_month: NaiveDate,
     preset: Duration,
     remaining: Duration,
     started_at: Option<Instant>,
 }
 
 impl DashboardState {
-    pub fn new(commands: Sender<Command>) -> Self {
+    pub fn new() -> Self {
         let preset = Duration::from_secs(25 * 60);
+        let today = Local::now().date_naive();
         Self {
             open: false,
-            content_height: HEIGHT,
-            media: None,
-            commands,
+            content_height: 0.0,
+            view_month: today.with_day(1).unwrap(),
             preset,
             remaining: preset,
             started_at: None,
@@ -60,248 +77,239 @@ impl DashboardState {
     }
 }
 
-pub fn show(
-    ctx: &egui::Context,
+pub fn measure_height(
+    ui: &mut egui::Ui,
     state: &Arc<Mutex<DashboardState>>,
     appearance: &Appearance,
-    card_rect: Rect,
-    bar_height: f32,
-) {
+    card_width: f32,
+) -> f32 {
+    let width = (card_width - 2.0 * PANEL_INSET).max(1.0);
+    let rect = Rect::from_min_size(ui.min_rect().min, Vec2::new(width, ui.max_rect().height()));
+    let mut measure_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("dashboard-measure")
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    measure_ui.set_invisible();
     let mut state = state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    content(&mut measure_ui, &mut state, appearance);
+    let height = measure_ui.min_rect().height() + 2.0 * PANEL_INSET + BOTTOM_CLICK_STRIP;
+    state.content_height = height;
+    height
+}
+
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &Arc<Mutex<DashboardState>>,
+    appearance: &Appearance,
+    card_rect: Rect,
+) {
+    let width = (card_rect.width() - 2.0 * PANEL_INSET).max(1.0);
+    let height = (card_rect.height() - 2.0 * PANEL_INSET - BOTTOM_CLICK_STRIP).max(1.0);
+    let content_rect = Rect::from_min_size(
+        card_rect.min + Vec2::splat(PANEL_INSET),
+        Vec2::new(width, height),
+    );
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("dashboard-card-content")
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    content_ui.set_clip_rect(content_rect.intersect(ui.clip_rect()));
+    content_ui.set_opacity(1.0);
+    let mut state = state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(1.0)
+        .show(&mut content_ui, |ui| content(ui, &mut state, appearance));
+    ui.ctx().request_repaint_after(Duration::from_millis(250));
+}
+
+fn content(ui: &mut egui::Ui, state: &mut DashboardState, appearance: &Appearance) {
     let text = color(&appearance.text_color, Color32::from_rgb(205, 214, 244));
     let accent = color(&appearance.accent_color, Color32::from_rgb(180, 190, 254));
-    let content = |ui: &mut egui::Ui, state: &mut DashboardState| {
-        ui.visuals_mut().override_text_color = Some(text);
-        ui.heading("Dashboard");
-        ui.add_space(6.0);
-        ui.separator();
-        ui.label(egui::RichText::new("NOW PLAYING").small().color(accent));
-        if let Some(track) = &state.media {
-            if track.title.is_empty() && track.status == PlaybackStatus::Stopped {
-                ui.label("No media playing");
+    let muted = text.gamma_multiply(0.55);
+    ui.visuals_mut().override_text_color = Some(text);
+    ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
+    let now = Local::now();
+    ui.label(
+        egui::RichText::new(now.format("%H:%M:%S").to_string())
+            .size(32.0)
+            .strong()
+            .color(text),
+    );
+    ui.label(
+        egui::RichText::new(now.format("%A, %d %b %Y").to_string())
+            .size(13.0)
+            .color(muted),
+    );
+    ui.add_space(12.0);
+    divider(ui, muted);
+    ui.add_space(10.0);
+    calendar(ui, state, accent, text, muted);
+    ui.add_space(12.0);
+    divider(ui, muted);
+    ui.add_space(10.0);
+    let remaining = state.remaining();
+    if remaining.is_zero() && state.started_at.is_some() {
+        state.pause();
+    }
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("FOCUS TIMER").size(11.0).color(muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{:02}:{:02}",
+                    remaining.as_secs() / 60,
+                    remaining.as_secs() % 60
+                ))
+                .size(18.0)
+                .strong()
+                .color(text),
+            );
+        });
+    });
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        for (minutes, label) in [(5, "5"), (15, "15"), (25, "25")] {
+            let selected = state.preset == Duration::from_secs(minutes * 60);
+            if small_button(ui, label, if selected { accent } else { muted }, selected) {
+                state.set_preset(minutes);
+            }
+        }
+        ui.add_space(4.0);
+        if small_button(
+            ui,
+            if state.started_at.is_some() {
+                "Pause"
             } else {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(if track.title.is_empty() {
-                            "Untitled track"
-                        } else {
-                            &track.title
-                        })
-                        .strong(),
-                    )
-                    .truncate(),
-                );
-                ui.add(
-                    egui::Label::new(if track.artist.is_empty() {
-                        "Unknown artist"
-                    } else {
-                        &track.artist
-                    })
-                    .truncate(),
-                );
-                ui.horizontal(|ui| {
-                    if icon_button(ui, Icon::Previous, text) {
-                        media::previous(&state.commands);
-                    }
-                    let icon = if track.status == PlaybackStatus::Playing {
-                        Icon::Pause
-                    } else {
-                        Icon::Play
-                    };
-                    if icon_button(ui, icon, accent) {
-                        media::play_pause(&state.commands);
-                    }
-                    if icon_button(ui, Icon::Next, text) {
-                        media::next(&state.commands);
-                    }
-                });
-            }
-        } else {
-            ui.label("No media playing");
-        }
-        ui.add_space(10.0);
-        ui.separator();
-        ui.label(egui::RichText::new("FOCUS TIMER").small().color(accent));
-        let remaining = state.remaining();
-        if remaining.is_zero() && state.started_at.is_some() {
-            state.pause();
-        }
-        ui.label(
-            egui::RichText::new(format!(
-                "{:02}:{:02}",
-                remaining.as_secs() / 60,
-                remaining.as_secs() % 60
-            ))
-            .size(30.0)
-            .strong(),
-        );
-        ui.horizontal(|ui| {
-            for (minutes, label) in [(5, "5 min"), (15, "15 min"), (25, "Focus 25")] {
-                if ui.button(label).clicked() {
-                    state.set_preset(minutes);
+                "Start"
+            },
+            text,
+            false,
+        ) {
+            if state.started_at.is_some() {
+                state.pause();
+            } else {
+                if state.remaining.is_zero() {
+                    state.remaining = state.preset;
                 }
+                state.started_at = Some(Instant::now());
             }
-        });
-        ui.horizontal(|ui| {
-            if ui
-                .button(if state.started_at.is_some() {
-                    "Pause"
-                } else {
-                    "Start"
-                })
-                .clicked()
-            {
-                if state.started_at.is_some() {
-                    state.pause();
-                } else {
-                    if state.remaining.is_zero() {
-                        state.remaining = state.preset;
-                    }
-                    state.started_at = Some(Instant::now());
-                }
-            }
-            if ui.button("Reset").clicked() {
-                state.remaining = state.preset;
-                state.started_at = None;
-            }
-        });
-        ui.add_space(10.0);
-        ui.separator();
-        calendar(ui, accent, text);
-    };
-    let scroll = egui::Area::new(egui::Id::new("dashboard-card-content"))
-        .fixed_pos(card_rect.min + Vec2::splat(PANEL_INSET))
-        .constrain(false)
-        .fade_in(false)
-        .show(ctx, |ui| {
-            ui.set_width((card_rect.width() - 2.0 * PANEL_INSET).max(1.0));
-            egui::ScrollArea::vertical()
-                .max_height((card_rect.height() - bar_height - 2.0 * PANEL_INSET).max(1.0))
-                .min_scrolled_height(1.0)
-                .show(ui, |ui| content(ui, &mut state))
-        })
-        .inner;
-    let needed_height = (scroll.content_size.y + bar_height + 2.0 * PANEL_INSET).max(HEIGHT);
-    if (state.content_height - needed_height).abs() > 1.0 {
-        state.content_height = needed_height;
-        ctx.request_repaint();
-    }
-    if state.started_at.is_some() {
-        ctx.request_repaint_after(Duration::from_millis(250));
-    }
-}
-
-pub enum Icon {
-    Play,
-    Pause,
-    Previous,
-    Next,
-}
-
-pub fn icon_button(ui: &mut egui::Ui, icon: Icon, color: Color32) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-    let painter = ui.painter();
-    if response.hovered() {
-        painter.rect_filled(rect, 8.0, color.gamma_multiply(0.15));
-    }
-    paint_icon(painter, rect, icon, color);
-    response.clicked()
-}
-
-pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
-    let c = rect.center();
-    let triangle = |left: f32, reverse: bool| {
-        let points = if reverse {
-            vec![
-                Pos2::new(left + 8.0, c.y - 6.0),
-                Pos2::new(left, c.y),
-                Pos2::new(left + 8.0, c.y + 6.0),
-            ]
-        } else {
-            vec![
-                Pos2::new(left, c.y - 6.0),
-                Pos2::new(left + 8.0, c.y),
-                Pos2::new(left, c.y + 6.0),
-            ]
-        };
-        painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
-    };
-    match icon {
-        Icon::Play => triangle(c.x - 4.0, false),
-        Icon::Pause => {
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(c.x - 5.0, c.y - 6.0), Vec2::new(3.0, 12.0)),
-                1.0,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(c.x + 2.0, c.y - 6.0), Vec2::new(3.0, 12.0)),
-                1.0,
-                color,
-            );
         }
-        Icon::Previous => {
-            triangle(c.x - 6.0, true);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x + 5.0, c.y - 6.0),
-                    Pos2::new(c.x + 5.0, c.y + 6.0),
-                ],
-                Stroke::new(2.0_f32, color),
-            );
+        if small_button(ui, "Reset", muted, false) {
+            state.remaining = state.preset;
+            state.started_at = None;
         }
-        Icon::Next => {
-            triangle(c.x - 2.0, false);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 5.0, c.y - 6.0),
-                    Pos2::new(c.x - 5.0, c.y + 6.0),
-                ],
-                Stroke::new(2.0_f32, color),
-            );
-        }
-    }
+    });
 }
 
-fn calendar(ui: &mut egui::Ui, accent: Color32, text: Color32) {
+fn divider(ui: &mut egui::Ui, muted: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [rect.left_center(), rect.right_center()],
+        Stroke::new(1.0_f32, muted.gamma_multiply(0.28)),
+    );
+}
+
+fn small_button(ui: &mut egui::Ui, label: &str, color: Color32, selected: bool) -> bool {
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).size(12.0).color(color))
+            .corner_radius(8.0)
+            .fill(if selected {
+                color.gamma_multiply(0.18)
+            } else {
+                Color32::TRANSPARENT
+            })
+            .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.24))),
+    )
+    .clicked()
+}
+
+fn calendar(
+    ui: &mut egui::Ui,
+    state: &mut DashboardState,
+    accent: Color32,
+    text: Color32,
+    muted: Color32,
+) {
     let today = Local::now().date_naive();
-    let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+    let first = state.view_month;
     let next = first.checked_add_months(chrono::Months::new(1)).unwrap();
     let days = next.pred_opt().unwrap().day();
-    ui.label(egui::RichText::new(format!("{} {}", today.format("%B"), today.year())).strong());
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(first.format("%B %Y").to_string())
+                .size(16.0)
+                .strong()
+                .color(text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if nav_button(ui, ">", muted) {
+                state.view_month = next;
+            }
+            if nav_button(ui, "<", muted) {
+                state.view_month = first.checked_sub_months(chrono::Months::new(1)).unwrap();
+            }
+        });
+    });
+    ui.add_space(8.0);
     egui::Grid::new("dashboard-calendar")
-        .spacing([14.0, 5.0])
+        .spacing([CALENDAR_SPACING, 4.0])
         .show(ui, |ui| {
             for day in ["M", "T", "W", "T", "F", "S", "S"] {
-                ui.label(egui::RichText::new(day).color(accent));
+                let (cell, _) = ui.allocate_exact_size(Vec2::splat(DAY_SIZE), Sense::hover());
+                ui.painter().text(
+                    cell.center(),
+                    egui::Align2::CENTER_CENTER,
+                    day,
+                    egui::FontId::proportional(12.0),
+                    muted,
+                );
             }
             ui.end_row();
             let offset = first.weekday().num_days_from_monday();
             for cell in 0..(offset + days).div_ceil(7) * 7 {
                 let day = cell as i32 - offset as i32 + 1;
-                if day < 1 || day > days as i32 {
-                    ui.label(" ");
-                } else {
-                    let rich = egui::RichText::new(format!("{day:2}")).color(
-                        if day as u32 == today.day() {
-                            bg_for(accent)
-                        } else {
-                            text
-                        },
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(DAY_SIZE), Sense::hover());
+                if (1..=days as i32).contains(&day) {
+                    let is_today = first.year() == today.year()
+                        && first.month() == today.month()
+                        && day as u32 == today.day();
+                    if is_today {
+                        ui.painter()
+                            .rect_filled(rect.shrink(2.0), (DAY_SIZE - 4.0) / 2.0, accent);
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        day.to_string(),
+                        egui::FontId::proportional(14.0),
+                        if is_today { bg_for(accent) } else { text },
                     );
-                    ui.label(if day as u32 == today.day() {
-                        rich.background_color(accent)
-                    } else {
-                        rich
-                    });
                 }
                 if cell % 7 == 6 {
                     ui.end_row();
                 }
             }
         });
+}
+
+fn nav_button(ui: &mut egui::Ui, label: &str, color: Color32) -> bool {
+    ui.add_sized(
+        [28.0, 28.0],
+        egui::Button::new(egui::RichText::new(label).size(15.0).color(color))
+            .corner_radius(8.0)
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.24))),
+    )
+    .clicked()
 }
 
 fn bg_for(accent: Color32) -> Color32 {
@@ -327,11 +335,89 @@ fn color(hex: &str, fallback: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Pos2;
 
     #[test]
     fn card_width_remains_bounded_by_monitor() {
-        assert_eq!(card_width(1920.0), WIDTH);
-        assert!(card_width(310.0) <= 310.0);
-        assert!(card_width(1920.0) <= MAX_WIDTH);
+        let context = egui::Context::default();
+        context.begin_pass(egui::RawInput::default());
+        egui::CentralPanel::default().show(&context, |ui| {
+            let width = card_width(ui, 1920.0);
+            assert!((MIN_WIDTH..=MAX_WIDTH).contains(&width));
+            assert!(card_width(ui, 310.0) <= 310.0);
+            let grid = egui::Grid::new("width-check")
+                .spacing([CALENDAR_SPACING, 4.0])
+                .show(ui, |ui| {
+                    for _ in 0..7 {
+                        ui.allocate_exact_size(Vec2::splat(DAY_SIZE), Sense::hover());
+                    }
+                    ui.end_row();
+                });
+            assert!(
+                grid.response.rect.width() + 2.0 * PANEL_INSET + SCROLLBAR_RESERVE <= width,
+                "grid width {} exceeds card width {}",
+                grid.response.rect.width(),
+                width
+            );
+        });
+        let _ = context.end_pass();
+    }
+
+    #[test]
+    fn expanded_card_content_has_visible_text_shapes() {
+        let context = egui::Context::default();
+        let state = Arc::new(Mutex::new(DashboardState::new()));
+        let card = Rect::from_min_size(Pos2::new(500.0, 300.0), Vec2::new(420.0, 600.0));
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0))),
+            ..Default::default()
+        };
+        let _ = context.run(input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.painter()
+                    .rect_filled(card, 18.0, Color32::from_rgb(12, 34, 56));
+                show(ui, &state, &Appearance::default(), card);
+            });
+        });
+        let output = context.run(input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.painter()
+                    .rect_filled(card, 18.0, Color32::from_rgb(12, 34, 56));
+                show(ui, &state, &Appearance::default(), card);
+            });
+        });
+        let background = output
+            .shapes
+            .iter()
+            .position(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect == card));
+        let clock = output.shapes.iter().position(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                text.galley.text().contains(':')
+                    && text.opacity_factor == 1.0
+                    && text.visual_bounding_rect().intersects(shape.clip_rect)
+                    && shape.clip_rect.intersects(card.shrink(PANEL_INSET))
+            } else {
+                false
+            }
+        });
+        assert!(background.is_some_and(|background| clock.is_some_and(|clock| clock > background)));
+        assert!(!output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if
+                text.galley.text() == "Dashboard" || text.galley.text() == "NOW PLAYING")
+        }));
+    }
+
+    #[test]
+    fn card_height_comes_from_content() {
+        let context = egui::Context::default();
+        let state = Arc::new(Mutex::new(DashboardState::new()));
+        let mut height = 0.0;
+        let _ = context.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                height = measure_height(ui, &state, &Appearance::default(), 340.0);
+            });
+        });
+        assert!(height > 300.0 && height < 600.0, "card height was {height}");
+        assert_eq!(state.lock().unwrap().content_height, height);
     }
 }

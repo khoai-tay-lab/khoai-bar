@@ -20,6 +20,7 @@ class Appearance {
   +bg_color: String
   +text_color: String
   +accent_color: String
+  +bg_alpha: f32
   +bar_height: f32
   +corner_radius: f32
   +bottom_margin: f32
@@ -160,7 +161,7 @@ class BarApp {
   +manual_hide_pending: bool
   +card_progress: f32
   +card_target_open: bool
-  +card_wait_started: Instant
+  +last_viewport_extra: f32
   +status_snapshot: DesktopStatusSnapshot
   +new(config, platform, receiver, interval)
   +update(context, frame)
@@ -175,7 +176,7 @@ class PanelState {
 class DashboardState {
   +open: bool
   +content_height: f32
-  +media: MediaSnapshot
+  +view_month: NaiveDate
   +remaining(): Duration
   +set_preset(minutes)
   +pause()
@@ -245,7 +246,5 @@ BarApp --> DashboardState
 BarApp ..> PointerZones
 BarApp ..> GtkTheme
 PanelState --> Config
-DashboardState --> MediaSnapshot
-DashboardState ..> Mpris
 GtkTheme ..> Appearance
 @enduml

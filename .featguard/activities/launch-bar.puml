@@ -12,6 +12,7 @@ endif
 :Start background system, MPRIS, UPower, Fish, and desktop status workers;
 :Load desktop catalog and GNOME favorites;
 :Create transparent dock viewport with a symmetric collapsed bar band;
+:Grow the viewport to the monitor height during the initial UI update;
 :Register non-grabbing XInput raw button observation when available;
 :Load installed Vietnamese-capable system font when available;
 :Apply X11 hints, pinned manual strut, and pill-only input shape;

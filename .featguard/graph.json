@@ -23,13 +23,14 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, including XInput support; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place Dashboard morph, centered App Dock, date and time, manual visibility, and existing system modules.",
+      "description": "Defines Rust dependencies and version, including XInput support; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place Date and Time card morph, centered App Dock, manual visibility, and existing system modules.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
         "src/main.rs",
         "README.md",
-        "docs/SPEC.md"
+        "docs/SPEC.md",
+        "docs/DESIGN.md"
       ],
       "dependsOn": [
         "configuration",
@@ -89,21 +90,24 @@
     },
     "dashboard": {
       "id": "dashboard",
-      "name": "Dashboard popup",
-      "description": "Renders a bounded-width Dashboard card inside the main bar viewport, replacing the clock's collapsed content while expanded, with truncated MPRIS text, a focus timer, and a full-month calendar that scrolls when monitor height is limited.",
+      "name": "Date and time card",
+      "description": "Renders a measured, bounded clock card in the main bar viewport with a live time and full date, navigable monthly calendar, rounded today highlight, and compact focus timer. The card scrolls on short monitors and keeps a narrow empty bottom click strip.",
       "files": [
         "src/ui/dashboard.rs"
       ],
       "dependsOn": [
-        "configuration",
-        "media-playback"
+        "configuration"
       ],
       "invariants": [
-        "Escape, a second clock click, and left or right clicks outside the card and anchor pill close the dashboard.",
+        "Escape, a second clock click, and left or right clicks outside the card and anchor pill close the card.",
         "Timer presets, pause, and reset keep countdown state consistent.",
-        "The card has a bounded width, truncates long media text, and provides access to every calendar row without horizontal runaway or vertical clipping.",
-        "Dashboard content stays inside the expanded card in the main bar viewport.",
-        "The collapsed clock content is absent while the Dashboard card is expanded and returns only after the card has collapsed."
+        "The card width accounts for the seven-column calendar grid, date, timer controls, scrollbar, and balanced horizontal padding.",
+        "The card height follows measured content plus balanced padding and a narrow bottom click strip, subject to monitor height.",
+        "Card content stays inside the expanded card in the main bar viewport.",
+        "The collapsed clock content is absent while the card is expanded and returns only after the card has collapsed.",
+        "The empty bottom strip closes the card on click and has no visible Close control.",
+        "Clock, timer, and calendar paint after the card fill on the same layer with full opacity and an inner clip rect contained by the animated card.",
+        "Media information and playback controls remain outside the clock card."
       ]
     },
     "desktop-status": {
@@ -155,7 +159,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders a bottom-anchored App Dock and fixed-height island row with media and telemetry on the left and status, clock, and circular manual control on the right; the clock morphs upward into an in-place Dashboard card that expands toward the left while neighboring islands move away.",
+      "description": "Renders a bottom-anchored App Dock and fixed-height island row; the clock morphs into a content-measured Date and Time card inside a stable X11 viewport while neighboring islands move away, the input shape follows the animated card, and the card uses a more opaque background.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs"
@@ -203,13 +207,18 @@
         "Manual hide and global-pointer hysteresis continue to work with the expanded card.",
         "Viewport growth never changes the collapsed island row height or its bottom baseline on the target monitor.",
         "Only the clicked island grows upward; every other island remains at its normal bar height and vertical baseline.",
-        "The expanded island replaces its collapsed text and graphics with card content until the morph closes."
+        "The expanded island replaces its collapsed text and graphics with card content until the morph closes.",
+        "The viewport remains at a stable monitor-height size during Dashboard open and close, and the X11 input shape follows the current animated card rect.",
+        "Expanded Dashboard content paints after the card background on the same layer.",
+        "The expanded card bottom strip is narrow, empty, and clickable across its full width.",
+        "The expanded card height follows measured content while preserving the collapsed row baseline and strut.",
+        "The expanded clock card becomes slightly more opaque than the collapsed islands."
       ]
     },
     "media-playback": {
       "id": "media-playback",
       "name": "MPRIS media playback",
-      "description": "Polls MPRIS players on the session D-Bus every second, reports track title, artist, and playback status, and sends playback commands from a background thread.",
+      "description": "Polls MPRIS players on the session D-Bus every second, reports track title, artist, and playback status, and sends playback commands from a background thread. The left Media pill displays media and owns its playback control.",
       "files": [
         "src/collectors/media.rs"
       ],
@@ -264,7 +273,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, maintains root-relative collapsed-height struts and X11 Shape input rectangles for pills and expanded cards, observes global XInput button presses without grabbing them, checks fixed pointer zones, and tracks or activates normal X11 application windows.",
+      "description": "Selects an XRandR monitor, applies dock and pager hints, maintains root-relative collapsed-height struts and X11 Shape input rectangles for pills and expanded cards in a stable viewport, observes global XInput button presses without grabbing them, checks fixed pointer zones, and tracks or activates normal X11 application windows.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -281,7 +290,7 @@
         "Visibility pointer checks use the X11 root pointer position and fixed target-monitor trigger and keep-open zones.",
         "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows.",
         "The Applications shortcut uses XTest key events and reports errors for fallback handling.",
-        "Expanding a card changes viewport size and input shape but never increases the collapsed bar strut reservation.",
+        "The viewport remains stable during card animation while the card input shape changes; expansion never increases the collapsed bar strut reservation.",
         "Global left and right button observation does not grab or consume clicks destined for other windows."
       ]
     }

@@ -1,25 +1,25 @@
 @startuml
-title Expand and Close Dashboard Card
+title Expand and Close Date and Time Card
 start
 :Left-click the clock island;
-if (Card opening?) then (yes)
-  :Choose a bounded width and enough height for the full calendar;
-  :Grow the main bar viewport upward before the morph, without increasing its strut;
-  :Keep every row island at the viewport bottom baseline and bar height;
-  :Morph the clock pill upward over about 180 milliseconds;
-  :For right-half anchors, hold the right edge and push left neighbors;
-  :For left-half anchors, hold the left edge and push right neighbors;
-  :Replace collapsed island content with card content and a Close footer;
-  :Include the card in X11 Shape Input and leave empty space click-through;
-  :Truncate long media text and show playback, timer, and calendar content;
-  if (Monitor is too short?) then (yes)
-    :Scroll card content to reach every calendar row;
-  endif
-  :Observe global left and right button presses without grabbing clicks;
-  if (Escape, clock click, or outside click?) then (yes)
-    :Morph card back to its pill, return neighbors, and restore collapsed content;
-  endif
-else (closing)
+:Measure live clock, full date, calendar grid, and timer at target card width;
+:Add balanced padding and a narrow bottom click strip to the measured content height;
+:Bound card width and height by monitor space;
+:Keep viewport height stable and leave the collapsed strut unchanged;
+:Keep every row island at the viewport bottom baseline and bar height;
+:Morph the clock pill upward over about 180 milliseconds;
+:For right-half anchors, hold the right edge and push left neighbors;
+:For left-half anchors, hold the left edge and push right neighbors;
+:Paint the more opaque card fill;
+:Paint live time, muted date, navigable calendar, and compact focus timer above the fill;
+:Clip content to an inner rect inside the current animated card;
+:Keep the bottom strip empty and clickable across the card width;
+:Update X11 Shape Input for the current card rect and leave empty space click-through;
+if (Monitor is too short?) then (yes)
+  :Scroll card content to reach every calendar row and timer control;
+endif
+:Observe global left and right button presses without grabbing clicks;
+if (Escape, bottom strip or clock click, or outside click?) then (yes)
   :Morph card back to its pill, return neighbors, and restore collapsed content;
 endif
 :Let outside clicks reach their original windows;

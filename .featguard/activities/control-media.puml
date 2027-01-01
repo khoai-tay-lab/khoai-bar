@@ -4,13 +4,14 @@ start
 :Poll session D-Bus for MPRIS players every second on worker;
 if (Player available?) then (yes)
   :Read title, artist, and playback status;
-  :Show title truncated to at most 20 characters with a clean ellipsis;
-  :Show track details and painted controls in Dashboard;
+  :Show title truncated to at most 20 characters in the left Media pill;
+  :Paint play or pause control in the Media pill;
   if (Control clicked?) then (yes)
-    :Queue PlayPause, Next, or Previous on worker;
+    :Queue PlayPause on worker;
   endif
 else (no)
-  :Hide media pill and show Dashboard idle message;
+  :Hide media pill;
 endif
+:Keep media controls out of the Date and Time card;
 stop
 @enduml

@@ -25,9 +25,9 @@ rectangle "khoai-bar" {
   usecase "Control Bluetooth" as Bluetooth
   usecase "Control audio volume" as Volume
   usecase "Toggle Khoai Fish" as ToggleFish
-  usecase "Expand Dashboard card" as Dashboard
+  usecase "Expand Date and Time card" as Dashboard
   usecase "Use focus timer" as Timer
-  usecase "View mini calendar" as Calendar
+  usecase "Browse monthly calendar" as Calendar
   usecase "Use App Dock" as AppDock
   usecase "Open GNOME Applications" as Applications
 }
@@ -71,7 +71,6 @@ Applications ..> AppDock : <<extend>>
 Settings ..> Display : <<include>>
 Settings ..> AppDock : <<include>>
 Gtk ..> Settings : <<extend>>
-Dashboard ..> Media : <<include>>
 Dashboard ..> Timer : <<include>>
 Dashboard ..> Calendar : <<include>>
 @enduml

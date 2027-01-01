@@ -23,7 +23,7 @@ Primary design goals:
 ### v0.2 (Media, System & Personal Ecosystem)
 - `zbus` background collectors poll MPRIS players on the session bus every second and the UPower display battery on the system bus every five seconds. Missing services and devices leave the corresponding UI empty.
 - A compact media pill shows a truncated title and painted play/pause control. The system stats island shows battery percentage and charge state when a battery is present.
-- Clicking the clock morphs its island into an in-place Dashboard card with MPRIS controls, a focus timer, and a current-month calendar. Escape, a second clock click, or a click outside closes it.
+- Clicking the clock morphs its island into an in-place Date/Time card with a live clock, navigable calendar, and focus timer. Media playback stays in the Media pill. Escape, a second clock click, or a click outside closes the card.
 - An optional `khoai-fish` pill checks the exact process name and toggles it with SIGTERM or a detached spawn.
 
 ## 3. Tech Stack
@@ -63,7 +63,7 @@ khoai-bar/
         ├── mod.rs
         ├── bar.rs              # Main islands rendering, hover feedback, hide/show slide animation
         ├── settings.rs         # Floating Settings Panel (tabs, live preview, save/reset)
-        └── dashboard.rs        # In-place media, timer, and calendar card
+        └── dashboard.rs        # In-place clock, timer, and calendar card
 
 ```
 
@@ -195,7 +195,7 @@ enabled = false
 * The App Dock combines pins with normal X11 windows, prefers high-resolution PNG icons and scalable SVG fallback, and scales them into larger, vertically centered square boxes with balanced padding and linear filtering. Icon pixels outside rounded corners are alpha masked. A separator sits at the exact midpoint between the last pinned app box and the first temporary running app box. Open unfocused apps have a subtle translucent background and a short muted underline; the focused running app has a stronger background and a wider brighter underline. Underlines are painted near the pill bottom without moving icon centers or adding layout space. Clicking an app focuses or launches it. Its 2x2 grid button sends the GNOME Applications shortcut through XTest, with command fallbacks. Its island participates in the Shape input mask.
 * The UI loads an installed system TTF with Vietnamese glyph coverage before painting text.
 * Battery appears inside system stats when the battery and system stats modules are enabled and UPower reports a present primary battery.
-* Clicking the clock morphs its pill into a Dashboard card in the bar viewport. Every collapsed row island keeps its configured `bar_height` and stays at `viewport_height - bottom_margin - bar_height` while the viewport grows upward. The expanded clock card keeps its right edge anchored and grows left and upward; a future left-half card keeps its left edge anchored and grows right. Only islands in the expansion direction slide outward, returning when it closes. The clock's collapsed date and time disappear during expansion, replaced by Dashboard content and a Close footer. Card width stays within 300 to 360 points when monitor space permits, and long media text truncates with an ellipsis. The morph takes about 180 ms. The X11 Shape input mask includes only the pills, card, and existing trigger strip; empty space remains click-through. The bottom strut still reserves only the collapsed bar height. Global X11 button observation closes the card on left or right clicks outside the card and clock pill without consuming the external click.
+* Clicking the clock morphs its pill into a Date/Time card in the bar viewport. Every collapsed row island keeps its configured `bar_height` and stays at `viewport_height - bottom_margin - bar_height` while the viewport grows upward. The expanded clock card keeps its right edge anchored and grows left and upward; a left-half card keeps its left edge anchored and grows right. Only islands in the expansion direction slide outward, returning when it closes. The clock's collapsed date and time disappear during expansion, replaced by a large live clock, full date, calendar, and timer. Card width stays within 300 to 460 points when monitor space permits, and card height follows measured content with a narrow empty bottom click strip. The card fill becomes slightly more opaque than the other islands. The morph takes about 180 ms. The X11 Shape input mask includes only the pills, card, and existing trigger strip; empty space remains click-through. The bottom strut still reserves only the collapsed bar height. Global X11 button observation closes the card on left or right clicks outside the card and clock pill without consuming the external click.
 
 ### Settings Panel (`src/ui/settings.rs`)
 
@@ -210,7 +210,7 @@ The panel code remains available for a future entry point; no island opens it by
 
 ### Dashboard (`src/ui/dashboard.rs`)
 
-The Dashboard is a rounded card drawn inside the main bar viewport with the active appearance colors and a one-pixel border. Its width stays within 300 to 360 points when the monitor permits, and its height expands to fit the full calendar; content scrolls on monitors too short for the full card. The collapsed clock text is hidden while expanded. Now Playing shows a truncated title and artist plus painted previous, play/pause, and next controls, or an idle message. The Focus Timer offers 5, 15, and 25 minute presets with Start/Pause and Reset. The mini calendar shows the current month and highlights today. Clicking the Close footer, pressing Escape, or clicking outside closes it.
+The Date/Time card is rounded and drawn inside the main bar viewport with the active appearance colors, a more opaque background, and a thin border. Its width is measured for the seven-column calendar and timer controls; its height follows the rendered content plus balanced padding and a narrow empty bottom strip. Content scrolls on monitors too short for the full card. The collapsed clock text is hidden while expanded. A large live clock and muted full date lead the card. The calendar has previous and next month buttons, muted weekday headers, and a rounded accent highlight for today. The compact Focus Timer offers 5, 15, and 25 minute presets with Start/Pause and Reset. Clicking the bottom strip, pressing Escape, clicking the clock again, or clicking outside closes the card.
 
 ## 8. Non-Functional Requirements
 
