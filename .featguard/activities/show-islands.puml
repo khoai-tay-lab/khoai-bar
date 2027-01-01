@@ -16,18 +16,18 @@ start
 :Resolve Smooth palette tokens with configured accent and appearance overrides;
 :Paint soft and contact shadows outside the input mask;
 :Paint rounded vertical tint and white rim gradients at the shared geometry;
-:Increase only the expanded clock card background opacity;
+:Increase only the expanded card background opacity;
 :Use omega 32 and damping 1 for subtle hover and press tint feedback on collapsed islands;
-:Skip whole-card feedback tint on the opening or expanded Clock card;
+:Skip whole-card feedback tint on the opening or expanded card;
 :Center media controls, telemetry, status icons and text, clock, and Hide or Pin graphics vertically;
 :Center the clock glyph bounds in its pill and clip to the full pill inset;
 :Hide expanded island collapsed content until its card closes;
-:Paint fully opaque Dashboard content above the expanded card fill;
+:Paint fully opaque task-specific card content above the expanded card fill;
 :Paint optional media, Fish, launcher, and Settings modules when enabled;
 :Paint vertically centered dock icons with rounded alpha corners and distinct running highlights;
 :Overlay running indicators at the dock pill bottom without moving icon centers;
 :Apply stationary island, current animated card, and control rectangles to X11 Shape Input;
-:Measure Date and Time card height from six calendar rows, other content, and padding;
+:Measure Date and Time height from content and use stable content-fitted allocations for Quick Settings, Media, and CPU/RAM;
 :Keep the viewport height stable while the card morphs;
 :Keep transparent empty space click-through;
 stop

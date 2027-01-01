@@ -117,7 +117,7 @@
     "desktop-status": {
       "id": "desktop-status",
       "name": "Desktop network, Bluetooth, and audio status",
-      "description": "Polls NetworkManager, BlueZ, and the default audio sink through command tools on a worker and handles Bluetooth power, mute, and volume requests.",
+      "description": "Polls NetworkManager, BlueZ, and the default audio sink on a worker. Reports Wi-Fi radio availability and enabled state separately from connectivity. Handles Wi-Fi radio power, Bluetooth power, mute, relative volume, and clamped absolute volume commands.",
       "files": [
         "src/collectors/status.rs"
       ],
@@ -164,10 +164,11 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row with Smooth gradient tints, rims, text hierarchy and subtle spring feedback. The clock uses five interruptible analytical spring channels to morph into a content-measured Date and Time card; actual card bounds drive directional neighbor displacement and X11 input shape. The clock pill and bottom strip retain independent click targets; delayed X11 opening presses cannot immediately dismiss the card. Clock and bottom-strip clicks resolve on pointer release; global XInput presses dismiss only outside and suppress the matching release. The opening and expanded Clock card omit the whole-surface hover and press tint.",
+      "description": "Renders the fixed-bottom island row and single-task Date and Time, Quick Settings, Media, and CPU/RAM cards using shared five-channel spring geometry, directional neighbor displacement, and X11 input shapes. Whole status and media pill clicks open cards, with actions inside. Cards use bounded content, full-opacity clipped content, no expanded hover tint, and a narrow bottom dismissal strip. Outside raw presses suppress their matching release. New cards use fixed content allocations and scroll only on constrained monitors.",
       "files": [
         "src/ui/mod.rs",
-        "src/ui/bar.rs"
+        "src/ui/bar.rs",
+        "src/ui/cards.rs"
       ],
       "dependsOn": [
         "configuration",
@@ -220,13 +221,19 @@
         "The expanded card height follows measured content while preserving the collapsed row baseline and strut.",
         "The expanded clock card becomes slightly more opaque than the collapsed islands.",
         "Ordinary island radii cap at 24 points, while Hide/Pin and Settings retain half-height circular radii.",
-        "One clock or bottom-strip gesture changes card open state at most once; an outside XInput dismissal cannot reopen the card on its matching egui release."
+        "One clock or bottom-strip gesture changes card open state at most once; an outside XInput dismissal cannot reopen the card on its matching egui release.",
+        "Quick Settings, Media, and CPU/RAM share the Date and Time spring, input-mask, baseline, opacity, and single-dismissal rules.",
+        "Only one card is open at a time; changing card owners starts from its own collapsed geometry after the previous card settles.",
+        "Quick Settings opens from the status pill and dispatches Wi-Fi, Bluetooth, mute, and absolute volume actions to workers.",
+        "Media titles and artists are ellipsized within fixed width; timing is optional and seeking requires player support and a track identifier.",
+        "CPU and RAM numbers use fixed-width cells and no process summary is fabricated when backend data is absent.",
+        "Expanded content replaces collapsed graphics from opening through closing; only inner controls receive hover feedback."
       ]
     },
     "media-playback": {
       "id": "media-playback",
       "name": "MPRIS media playback",
-      "description": "Polls MPRIS players on the session D-Bus every second, reports track title, artist, and playback status, and sends playback commands from a background thread. The left Media pill displays media and owns its playback control.",
+      "description": "Polls MPRIS players on the session D-Bus every second and reports title, artist, playback status, optional position and duration, track identifier, and seek capability. Worker commands handle PlayPause, Previous, Next, and capability-checked SetPosition bound to the displayed player and track. The Media pill opens its own playback card.",
       "files": [
         "src/collectors/media.rs"
       ],
@@ -234,7 +241,9 @@
       "invariants": [
         "D-Bus polling and playback commands never block the UI thread.",
         "Missing players or bus errors produce no media snapshot without panicking or repeated stderr output.",
-        "The selected playing player receives PlayPause, Next, and Previous commands."
+        "The selected playing player receives PlayPause, Next, and Previous commands.",
+        "Missing timing properties do not discard otherwise valid media metadata.",
+        "Seek requests retain the displayed player and track identifier and run only when CanSeek is true."
       ]
     },
     "settings-panel": {

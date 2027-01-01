@@ -6,6 +6,7 @@ if (Present battery found?) then (yes)
   :Read percentage and charging state;
   if (Battery and system status enabled?) then (yes)
     :Paint compact battery icon and percentage in the right system status island;
+    :Show battery percentage and charging state in the expanded Quick Settings summary;
   endif
 else (no)
   :Hide battery readout;

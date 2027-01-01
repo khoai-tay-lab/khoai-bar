@@ -5,6 +5,8 @@ use std::time::Duration;
 
 #[derive(Clone, Default)]
 pub struct WifiStatus {
+    pub available: bool,
+    pub enabled: bool,
     pub connected: bool,
     pub ssid: String,
     pub signal: u8,
@@ -31,6 +33,8 @@ pub struct Snapshot {
 }
 
 pub enum Request {
+    SetWifi(bool),
+    SetVolume(u8),
     ToggleBluetooth(bool),
     ToggleMute,
     AdjustVolume(i8),
@@ -69,6 +73,12 @@ fn collect() -> Snapshot {
 }
 
 fn wifi() -> WifiStatus {
+    let radio = output("nmcli", &["radio", "wifi"]);
+    let base = WifiStatus {
+        available: radio.is_some(),
+        enabled: radio.as_deref().is_some_and(|s| s.trim() == "enabled"),
+        ..WifiStatus::default()
+    };
     let Some(list) = output(
         "nmcli",
         &[
@@ -82,7 +92,7 @@ fn wifi() -> WifiStatus {
             "no",
         ],
     ) else {
-        return WifiStatus::default();
+        return base;
     };
     for line in list.lines() {
         if let Some(rest) = line.strip_prefix("*:") {
@@ -91,11 +101,12 @@ fn wifi() -> WifiStatus {
                     connected: true,
                     ssid: ssid.replace("\\:", ":"),
                     signal: signal.parse::<u8>().unwrap_or(0).min(100),
+                    ..base
                 };
             }
         }
     }
-    WifiStatus::default()
+    base
 }
 
 fn bluetooth() -> BluetoothStatus {
@@ -144,12 +155,29 @@ fn volume() -> VolumeStatus {
     VolumeStatus {
         available: true,
         muted,
-        percent,
+        percent: percent.min(150),
     }
 }
 
 fn handle(request: Request) {
     match request {
+        Request::SetWifi(enabled) => {
+            let _ = output(
+                "nmcli",
+                &["radio", "wifi", if enabled { "on" } else { "off" }],
+            );
+        }
+        Request::SetVolume(percent) => {
+            let amount = format!("{}%", percent.min(150));
+            if output(
+                "wpctl",
+                &["set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", &amount],
+            )
+            .is_none()
+            {
+                let _ = output("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &amount]);
+            }
+        }
         Request::ToggleBluetooth(enabled) => {
             let _ = output(
                 "bluetoothctl",

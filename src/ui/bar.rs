@@ -7,6 +7,7 @@ use crate::theme::{
     motion::{self, Animated, Morph},
     palette::Palette,
 };
+use crate::ui::cards;
 use crate::ui::dashboard::{self, DashboardState};
 use crate::ui::settings::{self, Action, PanelState};
 use chrono::Local;
@@ -92,10 +93,11 @@ pub struct BarApp {
     manual_hidden: bool,
     manual_hide_pending: bool,
     hidden: f32,
+    active_card: &'static str,
     card_progress: f32,
     card_morph: Option<Morph>,
     outside_dismiss_armed: bool,
-    clock_release_suppressed: bool,
+    card_release_suppressed: bool,
     feedback: HashMap<String, Animated>,
     last_viewport_extra: f32,
     last_frame: Instant,
@@ -153,10 +155,11 @@ impl BarApp {
             manual_hidden: false,
             manual_hide_pending: false,
             hidden: 0.0,
+            active_card: "clock",
             card_progress: 0.0,
             card_morph: None,
             outside_dismiss_armed: false,
-            clock_release_suppressed: false,
+            card_release_suppressed: false,
             feedback: HashMap::new(),
             last_viewport_extra: f32::NAN,
             last_frame: now,
@@ -990,8 +993,9 @@ impl eframe::App for BarApp {
         };
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if ctx.input(|input| input.pointer.any_pressed()) {
-            self.clock_release_suppressed = false;
+            self.card_release_suppressed = false;
         }
+        let active_card = self.active_card;
         let card_open = {
             let mut dashboard = self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
             if escape {
@@ -1070,27 +1074,44 @@ impl eframe::App for BarApp {
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
                 let screen_width = self.platform.monitor.width as f32 / scale;
-                let card_width = dashboard::card_width(ui, screen_width).min(
+                let preferred_width = if active_card == "clock" {
+                    dashboard::card_width(ui, screen_width)
+                } else {
+                    theme::POPUP_WIDTH
+                };
+                let card_width = preferred_width.min(
                     (screen_width - 2.0 * self.config.current.appearance.edge_margin).max(1.0),
                 );
                 let content_height = if card_open || self.card_progress > 0.0 {
-                    dashboard::measure_height(
-                        ui,
-                        &self.dashboard,
-                        &self.config.current.appearance,
-                        card_width,
-                    )
+                    if active_card == "clock" {
+                        dashboard::measure_height(
+                            ui,
+                            &self.dashboard,
+                            &self.config.current.appearance,
+                            card_width,
+                        )
+                    } else {
+                        cards::height(active_card)
+                    }
                 } else {
                     0.0
                 };
                 let card_height =
                     bounded_card_height(content_height, bar_height, monitor_height, bottom_margin);
                 let mut islands = self.islands(ui, y);
+                if !islands.iter().any(|island| island.id == active_card) {
+                    self.dashboard
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .open = false;
+                    self.card_progress = 0.0;
+                    self.card_morph = None;
+                }
                 let appearance = self.config.current.appearance.clone();
                 let mut card_radius = theme::PANEL_RADIUS;
                 let card = islands
                     .iter()
-                    .find(|island| island.id == "clock")
+                    .find(|island| island.id == active_card)
                     .map(|clock| {
                         let anchor = clock.rect;
                         let collapsed_radius = appearance
@@ -1102,7 +1123,7 @@ impl eframe::App for BarApp {
                         let mut target_islands = islands.clone();
                         let expanded = morph_islands(
                             &mut target_islands,
-                            "clock",
+                            active_card,
                             card_width,
                             card_height - bar_height,
                             1.0,
@@ -1111,7 +1132,7 @@ impl eframe::App for BarApp {
                             appearance.island_gap,
                         )
                         .unwrap_or(anchor);
-                        let target_rect = expanded_clock_target(anchor, expanded, card_height);
+                        let target_rect = expanded_card_target(anchor, expanded, card_height);
                         let target = if card_open {
                             [
                                 target_rect.left() - anchor.left(),
@@ -1159,7 +1180,7 @@ impl eframe::App for BarApp {
                 if let Some(card) = card {
                     move_card_neighbors(
                         &mut islands,
-                        "clock",
+                        active_card,
                         card,
                         screen_width,
                         appearance.island_gap,
@@ -1167,7 +1188,7 @@ impl eframe::App for BarApp {
                 }
                 let mut dismissed_by_raw = false;
                 if let (Some(card), Some(clock)) =
-                    (card, islands.iter().find(|island| island.id == "clock"))
+                    (card, islands.iter().find(|island| island.id == active_card))
                 {
                     let mut dashboard = self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
                     if dashboard.open && self.outside_dismiss_armed {
@@ -1185,7 +1206,7 @@ impl eframe::App for BarApp {
                         }) {
                             dashboard.open = false;
                             self.outside_dismiss_armed = false;
-                            self.clock_release_suppressed = true;
+                            self.card_release_suppressed = true;
                             dismissed_by_raw = true;
                             ctx.request_repaint();
                         }
@@ -1200,14 +1221,14 @@ impl eframe::App for BarApp {
                 let text = palette.text;
                 let accent = palette.accent;
                 for island in &islands {
-                    let rect = if island.id == "clock" {
+                    let rect = if island.id == active_card {
                         card.unwrap_or(island.rect)
                     } else {
                         island.rect
                     };
                     let radius = if island.id == "manual_toggle" || island.id == "settings" {
                         bar_height / 2.0
-                    } else if island.id == "clock" {
+                    } else if island.id == active_card {
                         card_radius
                     } else {
                         appearance.corner_radius.min(bar_height / 2.0).min(24.0)
@@ -1215,17 +1236,21 @@ impl eframe::App for BarApp {
                     glass::shadow(ui.painter(), rect, radius);
                 }
                 for island in &islands {
-                    let bottom_strip = (island.id == "clock" && card_open)
+                    let bottom_strip = (island.id == active_card && card_open)
                         .then(|| card.map(dashboard::bottom_click_rect))
                         .flatten();
-                    let click_rect = clock_pill_click_rect(island.rect, bottom_strip);
-                    let response = ui.interact(
-                        click_rect,
-                        Id::new((&island.id, island.rect.min.x as i32)),
-                        Sense::click(),
-                    );
+                    let click_rect = if island.id == active_card
+                        && active_card != "clock"
+                        && (card_open || self.card_progress > 0.0)
+                    {
+                        Rect::NOTHING
+                    } else {
+                        card_pill_click_rect(island.rect, bottom_strip)
+                    };
+                    let response =
+                        ui.interact(click_rect, Id::new(("island", &island.id)), Sense::click());
                     let bottom_clicked = bottom_strip.is_some_and(|strip| {
-                        ui.interact(strip, Id::new("clock-card-bottom-strip"), Sense::click())
+                        ui.interact(strip, Id::new("card-bottom-strip"), Sense::click())
                             .clicked()
                     });
                     let response = if island.id == "settings" {
@@ -1279,9 +1304,8 @@ impl eframe::App for BarApp {
                                     },
                                 ),
                             ),
-                            Some(StatusControl::Volume) => {
-                                response.on_hover_text("Click to mute; scroll to adjust volume")
-                            }
+                            Some(StatusControl::Volume) => response
+                                .on_hover_text("Open Quick Settings; scroll to adjust volume"),
                             None => response,
                         }
                     } else {
@@ -1302,14 +1326,14 @@ impl eframe::App for BarApp {
                         && response
                             .hover_pos()
                             .is_some_and(|pos| dock_grid_rect(island.rect).contains(pos));
-                    let paint_rect = if island.id == "clock" {
+                    let paint_rect = if island.id == active_card {
                         card.unwrap_or(island.rect)
                     } else {
                         island.rect
                     };
                     let radius = if island.id == "settings" || island.id == "manual_toggle" {
                         appearance.bar_height / 2.0
-                    } else if island.id == "clock" {
+                    } else if island.id == active_card {
                         card_radius
                     } else {
                         appearance
@@ -1319,16 +1343,16 @@ impl eframe::App for BarApp {
                     };
                     let surface = Palette::for_appearance(
                         &appearance,
-                        if island.id == "clock" {
+                        if island.id == active_card {
                             self.card_progress
                         } else {
                             0.0
                         },
                     );
                     glass::fill(ui.painter(), paint_rect, radius, &surface);
-                    let expanded_clock =
-                        island.id == "clock" && (card_open || self.card_progress > 0.0);
-                    let feedback_target = if expanded_clock {
+                    let expanded_card =
+                        island.id == active_card && (card_open || self.card_progress > 0.0);
+                    let feedback_target = if expanded_card {
                         0.0
                     } else if response.is_pointer_button_down_on() {
                         0.12
@@ -1344,7 +1368,7 @@ impl eframe::App for BarApp {
                     if feedback.target() != feedback_target {
                         feedback.go(now, feedback_target, Some(motion::FEEDBACK));
                     }
-                    if !expanded_clock {
+                    if !expanded_card {
                         ui.painter().rect_filled(
                             paint_rect,
                             radius,
@@ -1354,7 +1378,7 @@ impl eframe::App for BarApp {
                     if !feedback.settled(now) {
                         ctx.request_repaint();
                     }
-                    if island.id != "clock" || self.card_progress <= 0.0 {
+                    if island.id != active_card || self.card_progress <= 0.0 {
                         glass::rim(
                             ui.painter(),
                             paint_rect,
@@ -1363,98 +1387,100 @@ impl eframe::App for BarApp {
                             &surface,
                         );
                     }
-                    if island.id == "dock" {
-                        self.paint_dock(ctx, ui, island.rect, dock_hover, grid_hover, accent, text);
-                    } else if island.id == "system_stats" {
-                        self.paint_status(ui, island.rect, text, accent);
-                    } else if island.id == "telemetry" {
-                        self.paint_telemetry(ui, island.rect, text, accent);
-                    } else if island.id == "media" {
-                        ui.painter().text(
-                            Pos2::new(island.rect.left() + PILL_INSET, island.rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            &island.text,
-                            FontId::proportional(BODY_FONT_SIZE),
-                            text,
-                        );
-                        let button = Rect::from_center_size(
-                            Pos2::new(island.rect.right() - 23.0, island.rect.center().y),
-                            Vec2::splat(30.0),
-                        );
-                        let button_hovered =
-                            response.hover_pos().is_some_and(|pos| button.contains(pos));
-                        if button_hovered {
-                            ui.painter()
-                                .rect_filled(button, 9.0, with_alpha(accent, 0.03));
+                    if !expanded_card {
+                        if island.id == "dock" {
+                            self.paint_dock(
+                                ctx,
+                                ui,
+                                island.rect,
+                                dock_hover,
+                                grid_hover,
+                                accent,
+                                text,
+                            );
+                        } else if island.id == "system_stats" {
+                            self.paint_status(ui, island.rect, text, accent);
+                        } else if island.id == "telemetry" {
+                            self.paint_telemetry(ui, island.rect, text, accent);
+                        } else if island.id == "media" {
+                            ui.painter().text(
+                                Pos2::new(island.rect.left() + PILL_INSET, island.rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                &island.text,
+                                FontId::proportional(BODY_FONT_SIZE),
+                                text,
+                            );
+                            let button = Rect::from_center_size(
+                                Pos2::new(island.rect.right() - 23.0, island.rect.center().y),
+                                Vec2::splat(30.0),
+                            );
+                            let button_hovered =
+                                response.hover_pos().is_some_and(|pos| button.contains(pos));
+                            if button_hovered {
+                                ui.painter()
+                                    .rect_filled(button, 9.0, with_alpha(accent, 0.03));
+                            }
+                            let icon =
+                                if self.media_snapshot.as_ref().is_some_and(|track| {
+                                    track.status == media::PlaybackStatus::Playing
+                                }) {
+                                    Icon::Pause
+                                } else {
+                                    Icon::Play
+                                };
+                            paint_media_icon(ui.painter(), button, icon, text);
+                        } else if island.id == "khoai_fish" {
+                            ui.painter().circle_filled(
+                                Pos2::new(island.rect.left() + 15.0, island.rect.center().y),
+                                4.0,
+                                if self.fish_running {
+                                    accent
+                                } else {
+                                    text.gamma_multiply(0.35)
+                                },
+                            );
+                            ui.painter().text(
+                                Pos2::new(island.rect.left() + 27.0, island.rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                &island.text,
+                                FontId::proportional(BODY_FONT_SIZE),
+                                text,
+                            );
+                        } else if island.id == "settings" {
+                            paint_gear(
+                                ui.painter(),
+                                island.rect,
+                                if response.hovered() { accent } else { text },
+                            );
+                        } else if island.id == "manual_toggle" {
+                            paint_manual_toggle(
+                                ui.painter(),
+                                island.rect,
+                                self.manual_hidden,
+                                if response.hovered() { accent } else { text },
+                            );
+                        } else if island.id == "clock" {
+                            let galley = clock_galley(ui, &island.text, palette);
+                            let bounds = galley.mesh_bounds;
+                            let pos = island.rect.center()
+                                - Vec2::new(bounds.center().x, bounds.center().y);
+                            ui.ctx()
+                                .layer_painter(ui.layer_id())
+                                .with_clip_rect(island.rect.shrink2(Vec2::new(4.0, 3.0)))
+                                .galley(pos, galley, text);
+                        } else if island.id != "clock" {
+                            ui.painter().text(
+                                island.rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                &island.text,
+                                FontId::proportional(if island.id == "clock" {
+                                    CLOCK_FONT_SIZE
+                                } else {
+                                    BODY_FONT_SIZE
+                                }),
+                                text,
+                            );
                         }
-                        let icon = if self
-                            .media_snapshot
-                            .as_ref()
-                            .is_some_and(|track| track.status == media::PlaybackStatus::Playing)
-                        {
-                            Icon::Pause
-                        } else {
-                            Icon::Play
-                        };
-                        paint_media_icon(ui.painter(), button, icon, text);
-                        if response.clicked()
-                            && response
-                                .interact_pointer_pos()
-                                .is_some_and(|pos| button.contains(pos))
-                        {
-                            media::play_pause(&self.media_commands);
-                        }
-                    } else if island.id == "khoai_fish" {
-                        ui.painter().circle_filled(
-                            Pos2::new(island.rect.left() + 15.0, island.rect.center().y),
-                            4.0,
-                            if self.fish_running {
-                                accent
-                            } else {
-                                text.gamma_multiply(0.35)
-                            },
-                        );
-                        ui.painter().text(
-                            Pos2::new(island.rect.left() + 27.0, island.rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            &island.text,
-                            FontId::proportional(BODY_FONT_SIZE),
-                            text,
-                        );
-                    } else if island.id == "settings" {
-                        paint_gear(
-                            ui.painter(),
-                            island.rect,
-                            if response.hovered() { accent } else { text },
-                        );
-                    } else if island.id == "manual_toggle" {
-                        paint_manual_toggle(
-                            ui.painter(),
-                            island.rect,
-                            self.manual_hidden,
-                            if response.hovered() { accent } else { text },
-                        );
-                    } else if island.id == "clock" && !card_open && self.card_progress <= 0.0 {
-                        let galley = clock_galley(ui, &island.text, palette);
-                        let bounds = galley.mesh_bounds;
-                        let pos =
-                            island.rect.center() - Vec2::new(bounds.center().x, bounds.center().y);
-                        ui.ctx()
-                            .layer_painter(ui.layer_id())
-                            .with_clip_rect(island.rect.shrink2(Vec2::new(4.0, 3.0)))
-                            .galley(pos, galley, text);
-                    } else if island.id != "clock" {
-                        ui.painter().text(
-                            island.rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            &island.text,
-                            FontId::proportional(if island.id == "clock" {
-                                CLOCK_FONT_SIZE
-                            } else {
-                                BODY_FONT_SIZE
-                            }),
-                            text,
-                        );
                     }
                     if island.id == "settings" && response.clicked() {
                         if let Err(error) = Command::new("gnome-control-center").spawn() {
@@ -1478,13 +1504,25 @@ impl eframe::App for BarApp {
                             eprintln!("khoai-bar: strut update failed: {error}");
                         }
                         ctx.request_repaint();
-                    } else if island.id == "clock"
+                    } else if matches!(
+                        island.id.as_str(),
+                        "clock" | "system_stats" | "media" | "telemetry"
+                    ) && (self.card_progress <= 0.0 || island.id == active_card)
                         && !dismissed_by_raw
-                        && !self.clock_release_suppressed
+                        && !self.card_release_suppressed
                         && (response.clicked() || bottom_clicked)
                     {
                         let mut dashboard =
                             self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
+                        if island.id != active_card {
+                            self.active_card = match island.id.as_str() {
+                                "media" => "media",
+                                "telemetry" => "telemetry",
+                                "system_stats" => "system_stats",
+                                _ => "clock",
+                            };
+                            self.card_morph = None;
+                        }
                         dashboard.open = !dashboard.open;
                         self.outside_dismiss_armed = false;
                         ctx.request_repaint();
@@ -1522,39 +1560,39 @@ impl eframe::App for BarApp {
                                 ));
                             }
                         }
-                        if response.clicked() {
-                            let clicked = response.interact_pointer_pos().and_then(|pos| {
-                                self.status_controls(ui, island.rect)
-                                    .into_iter()
-                                    .find(|(_, area)| area.contains(pos))
-                                    .map(|(kind, _)| kind)
-                            });
-                            match clicked {
-                                Some(StatusControl::Bluetooth) => {
-                                    let _ = self.status_commands.send(
-                                        status::Request::ToggleBluetooth(
-                                            self.status_snapshot.bluetooth.enabled,
-                                        ),
-                                    );
-                                }
-                                Some(StatusControl::Volume) => {
-                                    let _ = self.status_commands.send(status::Request::ToggleMute);
-                                }
-                                _ => {}
-                            }
-                        }
                     }
                 }
                 if self.card_progress > 0.0 {
                     if let Some(card) = card {
                         if dashboard::content_rect(card).is_some() {
-                            dashboard::show(
-                                ui,
-                                &self.dashboard,
-                                &appearance,
-                                card,
-                                content_height > card_height + 0.5,
-                            );
+                            if active_card == "clock" {
+                                dashboard::show(
+                                    ui,
+                                    &self.dashboard,
+                                    &appearance,
+                                    card,
+                                    content_height > card_height + 0.5,
+                                );
+                            } else {
+                                cards::show(
+                                    ui,
+                                    active_card,
+                                    card,
+                                    card_width,
+                                    Palette::for_appearance(&appearance, 1.0),
+                                    cards::Data {
+                                        status: &self.status_snapshot,
+                                        battery: self.battery_snapshot.as_ref(),
+                                        media: self.media_snapshot.as_ref(),
+                                        system: &self.snapshot,
+                                        status_commands: &self.status_commands,
+                                        media_commands: &self.media_commands,
+                                    },
+                                    card_open
+                                        && !dismissed_by_raw
+                                        && self.card_morph.as_ref().is_some_and(|m| m.settled(now)),
+                                );
+                            }
                         }
                         glass::rim(
                             ui.painter(),
@@ -1573,7 +1611,7 @@ impl eframe::App for BarApp {
                     viewport_height,
                 );
                 if ctx.input(|input| input.pointer.any_released()) {
-                    self.clock_release_suppressed = false;
+                    self.card_release_suppressed = false;
                 }
             });
         let panel = Arc::clone(&self.panel);
@@ -1636,14 +1674,14 @@ fn centered_dock_left(screen_left: f32, screen_width: f32, dock_width: f32) -> f
     screen_left + screen_width / 2.0 - dock_width / 2.0
 }
 
-fn expanded_clock_target(anchor: Rect, expanded: Rect, card_height: f32) -> Rect {
+fn expanded_card_target(anchor: Rect, expanded: Rect, card_height: f32) -> Rect {
     Rect::from_min_max(
         Pos2::new(expanded.left(), anchor.bottom() - card_height),
         Pos2::new(expanded.right(), anchor.bottom()),
     )
 }
 
-fn clock_pill_click_rect(pill: Rect, bottom_strip: Option<Rect>) -> Rect {
+fn card_pill_click_rect(pill: Rect, bottom_strip: Option<Rect>) -> Rect {
     bottom_strip.map_or(pill, |strip| {
         Rect::from_min_max(
             pill.min,
@@ -2204,7 +2242,7 @@ mod tests {
         let anchor = Rect::from_min_size(Pos2::new(1200.0, 10.0), Vec2::new(150.0, 56.0));
         let expanded = Rect::from_min_size(Pos2::new(930.0, 10.0), Vec2::new(420.0, 56.0));
         let height = bounded_card_height(measured, 56.0, 900.0, 10.0);
-        let target_rect = expanded_clock_target(anchor, expanded, height);
+        let target_rect = expanded_card_target(anchor, expanded, height);
         assert!(target_rect.height() > 300.0);
         assert_eq!(target_rect.height(), measured);
         assert_eq!(target_rect.bottom(), anchor.bottom());
@@ -2259,7 +2297,7 @@ mod tests {
         let strip_point = Pos2::new(pill.center().x, pill.bottom() - 6.0);
         assert!(strip.contains(strip_point));
         assert!(!outside_card(strip_point, card, pill));
-        assert!(!clock_pill_click_rect(pill, Some(strip)).contains(strip_point));
+        assert!(!card_pill_click_rect(pill, Some(strip)).contains(strip_point));
         let mut open = true;
         for (index, (point, pressed)) in [
             (strip_point, None),
@@ -2291,7 +2329,7 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let strip = open.then(|| dashboard::bottom_click_rect(card));
                     let pill_response = ui.interact(
-                        clock_pill_click_rect(pill, strip),
+                        card_pill_click_rect(pill, strip),
                         Id::new("clock-pill"),
                         Sense::click(),
                     );

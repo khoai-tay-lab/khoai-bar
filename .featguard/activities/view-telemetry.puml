@@ -1,0 +1,13 @@
+@startuml
+title Expand CPU and RAM Card
+start
+:Receive bounded CPU history and RAM snapshots from worker;
+:Click telemetry pill and expand using shared card lifecycle;
+:Paint CPU history in an elevated graph surface;
+:Show CPU percentage and RAM used and total GB in fixed-width cells;
+:Paint compact RAM utilization bar;
+:Omit top processes because current backend provides none;
+:Keep stable content height and uniform padding;
+:Scroll only on a monitor too short to fit the card;
+stop
+@enduml

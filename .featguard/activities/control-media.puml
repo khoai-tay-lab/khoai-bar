@@ -1,17 +1,25 @@
 @startuml
 title Show and Control Media
 start
-:Poll session D-Bus for MPRIS players every second on worker;
+:Poll MPRIS on worker and prefer a playing player;
 if (Player available?) then (yes)
-  :Read title, artist, and playback status;
-  :Show title truncated to at most 20 characters in the left Media pill;
-  :Paint play or pause control in the Media pill;
-  if (Control clicked?) then (yes)
-    :Queue PlayPause on worker;
+  :Read metadata and optional timing, track identifier, and CanSeek;
+  :Show compact truncated title and playback indicator in the Media pill;
+  :Click pill to expand the Media card using shared card lifecycle;
+  :Ellipsize title and artist within a fixed content width;
+  if (Position and duration available?) then (yes)
+    :Show progress slider;
+    if (CanSeek and track identifier available?) then (yes)
+      :Queue SetPosition bound to the displayed player and track on release;
+      :Recheck CanSeek on worker;
+    endif
+  else (no)
+    :Show live playback caption;
   endif
+  :Dispatch Previous, PlayPause, or Next on worker;
 else (no)
-  :Hide media pill;
+  :Hide media pill and clear its card state;
 endif
-:Keep media controls out of the Date and Time card;
+:Keep media outside the Date and Time card;
 stop
 @enduml

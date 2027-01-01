@@ -1,0 +1,19 @@
+@startuml
+title Expand and Dismiss a Task Card
+start
+:Click a collapsed card pill;
+:Replace collapsed graphics and omit whole-card hover tint;
+:Keep one card open and retain closing content until springs settle;
+:Use five interruptible springs with shared frame time for position, size, and radius;
+:Hold right-half anchors at the right edge and push left neighbors;
+:Hold left-half anchors at the left edge and push right neighbors;
+:Keep the bar baseline, collapsed strut, dock icon centers, and manual visibility behavior;
+:Clip full-opacity content inside the current card and paint the rim above it;
+:Update X11 Shape Input from the same animated rectangle;
+:Keep transparent gaps and shadows click-through;
+:Resolve bottom strip clicks on release;
+:Observe outside left and right presses without consuming them;
+:Suppress matching releases after outside dismissal;
+:Close on Escape or dismissal and restore neighbors;
+stop
+@enduml

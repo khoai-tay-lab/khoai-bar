@@ -21,13 +21,22 @@ pub struct Snapshot {
     pub title: String,
     pub artist: String,
     pub status: PlaybackStatus,
+    pub position_us: Option<i64>,
+    pub length_us: Option<i64>,
+    pub track_id: Option<zbus::zvariant::OwnedObjectPath>,
+    pub can_seek: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Command {
     PlayPause,
     Next,
     Previous,
+    SetPosition {
+        player: String,
+        track_id: zbus::zvariant::OwnedObjectPath,
+        position_us: i64,
+    },
 }
 
 pub fn play_pause(sender: &Sender<Command>) {
@@ -113,6 +122,19 @@ fn poll(bus: &Connection) -> zbus::Result<Option<Snapshot>> {
             title,
             artist,
             status,
+            position_us: proxy
+                .get_property::<i64>("Position")
+                .ok()
+                .filter(|v| *v >= 0),
+            length_us: metadata
+                .get("mpris:length")
+                .and_then(|v| i64::try_from(v).ok())
+                .filter(|v| *v > 0),
+            track_id: metadata
+                .get("mpris:trackid")
+                .and_then(|v| v.try_clone().ok())
+                .and_then(|v| zbus::zvariant::OwnedObjectPath::try_from(v).ok()),
+            can_seek: proxy.get_property("CanSeek").unwrap_or(false),
         };
         if status == PlaybackStatus::Playing {
             return Ok(Some(snapshot));
@@ -125,11 +147,24 @@ fn poll(bus: &Connection) -> zbus::Result<Option<Snapshot>> {
 }
 
 fn control(bus: &Connection, player: &str, command: Command) -> zbus::Result<()> {
+    if let Command::SetPosition {
+        player: target,
+        track_id,
+        position_us,
+    } = &command
+    {
+        let proxy = Proxy::new(bus, target.as_str(), PATH, PLAYER)?;
+        if proxy.get_property::<bool>("CanSeek").unwrap_or(false) {
+            return proxy.call("SetPosition", &(track_id, position_us.max(&0)));
+        }
+        return Ok(());
+    }
     let proxy = Proxy::new(bus, player, PATH, PLAYER)?;
     let method = match command {
         Command::PlayPause => "PlayPause",
         Command::Next => "Next",
         Command::Previous => "Previous",
+        Command::SetPosition { .. } => unreachable!(),
     };
     proxy.call(method, &())
 }

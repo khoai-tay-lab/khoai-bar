@@ -103,6 +103,10 @@ class MediaSnapshot {
   +title: String
   +artist: String
   +status: PlaybackStatus
+  +position_us: Option<i64>
+  +length_us: Option<i64>
+  +track_id: Option<OwnedObjectPath>
+  +can_seek: bool
 }
 enum PlaybackStatus {
   Playing
@@ -132,6 +136,8 @@ class Catalog {
   +apps(pinned, windows): Vec<App>
 }
 class WifiStatus {
+  +available: bool
+  +enabled: bool
   +connected: bool
   +ssid: String
   +signal: u8
@@ -152,17 +158,20 @@ class DesktopStatusSnapshot {
 }
 class "Desktop status worker" as DesktopStatus {
   +spawn()
+  +set_wifi(enabled)
+  +set_volume(percent)
   +toggle_bluetooth()
   +toggle_mute()
   +adjust_volume()
 }
 class BarApp {
+  +active_card: String
   +manual_hidden: bool
   +manual_hide_pending: bool
   +card_progress: f32
   +card_morph: Option<Morph>
   +outside_dismiss_armed: bool
-  +clock_release_suppressed: bool
+  +card_release_suppressed: bool
   +feedback: HashMap<String, Animated>
   +last_viewport_extra: f32
   +status_snapshot: DesktopStatusSnapshot
@@ -200,6 +209,7 @@ class "MPRIS collector" as Mpris {
   +play_pause()
   +next()
   +previous()
+  +set_position(player, track_id, position_us)
 }
 class "UPower collector" as Power {
   +spawn()
@@ -292,4 +302,19 @@ Morph *-- Animated
 Animated --> Spring
 GlassPainter --> Palette
 Palette ..> Appearance
+class "Expanded cards renderer" as Cards {
+  +height(id): f32
+  +show(ui, id, card, width, palette, data, interactive)
+}
+class CardData {
+  +status: DesktopStatusSnapshot
+  +battery: Option<BatterySnapshot>
+  +media: Option<MediaSnapshot>
+  +system: Snapshot
+}
+BarApp ..> Cards
+Cards --> CardData
+Cards ..> DesktopStatus
+Cards ..> Mpris
+Cards ..> Palette
 @enduml
