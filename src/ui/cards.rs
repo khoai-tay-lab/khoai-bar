@@ -459,13 +459,11 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         let pill = Rect::from_min_size(r.min + Vec2::new(0.0, 2.0), Vec2::new(92.0, 34.0));
         ui.painter()
             .rect_filled(pill, 17.0, egui::Color32::from_rgb(0x2b, 0x2c, 0x31));
-        icons::paint(
+        icons::paint_battery(
             ui.painter(),
-            icons::Glyph::Battery {
-                charging: b.charging,
-            },
-            pill.min + Vec2::new(20.0, 17.0),
-            16.0,
+            pill.min + Vec2::new(20.0 + icons::battery_leading_width(b.charging), 17.0),
+            (b.percentage / 100.0) as f32,
+            b.charging,
             p.text,
         );
         percentage(

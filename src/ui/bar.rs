@@ -694,8 +694,11 @@ impl BarApp {
             content += STATUS_ICON_WIDTH + STATUS_SPACING;
         }
         content += STATUS_ICON_WIDTH;
-        if self.battery_data().is_some() {
-            content += STATUS_SPACING + BATTERY_ADVANCE + width("100%");
+        if let Some(battery) = self.battery_data() {
+            content += STATUS_SPACING
+                + BATTERY_ADVANCE
+                + icons::battery_leading_width(battery.charging)
+                + width("100%");
         }
         content + STATUS_INSET * 2.0
     }
@@ -853,17 +856,16 @@ impl BarApp {
                 .last()
                 .map_or(rect.left() + STATUS_INSET, |(_, area)| area.right())
                 + STATUS_SPACING;
-            let center = Pos2::new(x + STATUS_ICON_WIDTH / 2.0, center_y);
-            icons::paint(
+            let leading = icons::battery_leading_width(battery.charging);
+            let center = Pos2::new(x + leading + icons::BATTERY_SIZE / 2.0, center_y);
+            icons::paint_battery(
                 painter,
-                Glyph::Battery {
-                    charging: battery.charging,
-                },
                 center,
-                16.0,
+                (battery.percentage / 100.0) as f32,
+                battery.charging,
                 text_color,
             );
-            let x = x + BATTERY_ADVANCE;
+            let x = x + BATTERY_ADVANCE + leading;
             let width = painter
                 .layout_no_wrap("100%".into(), font.clone(), text_color)
                 .size()

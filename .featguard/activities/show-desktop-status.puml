@@ -9,7 +9,7 @@ start
 :Publish connected status, nearby networks, paired devices, and supported controls;
 :Mark compact or detailed values ready after the corresponding refresh;
 :Atomically save the current compact and expanded control snapshot after changes;
-:Paint connected Wi-Fi, connected Bluetooth, level-selected volume, then battery in the compact Status pill using cached bundled Lucide icons;
+:Paint connected Wi-Fi, connected Bluetooth, level-selected volume, then the shared proportional battery outline in the compact Status pill using cached bundled Lucide icons;
 if (Wi-Fi connected?) then (yes)
   :Paint Wi-Fi icon;
 endif
@@ -18,7 +18,8 @@ if (Bluetooth device connected?) then (yes)
 endif
 :Center the collapsed battery percentage and expanded percentages in measured 100% cells;
 :Click the status pill to expand the shared five-spring card;
-:Paint the compact battery header and circular screenshot, settings, lock, and power buttons with cached Lucide SVG textures at physical pixel size;
+:Paint the compact battery header with the same proportional battery outline and a separate left charging bolt when charging;
+:Paint circular screenshot, settings, lock, and power buttons with cached Lucide SVG textures at physical pixel size;
 :Paint a level-selected Lucide speaker and Lucide sun beside thin rounded sliders;
 :Move the brightness thumb immediately and throttle drag requests;
 :Paint eight compact tiles in two equal columns with charcoal inactive fills, deep indigo active fills, thin symbols, and exact pill hover corners;

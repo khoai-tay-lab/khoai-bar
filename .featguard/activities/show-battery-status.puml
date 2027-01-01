@@ -14,8 +14,11 @@ if (Present battery found?) then (yes)
     :Publish battery state to the UI;
   endif
   if (Battery and system status enabled?) then (yes)
-    :Paint a bundled Lucide battery or battery-charging icon and measured percentage in the Status pill;
-    :Paint the matching compact battery header in Quick Settings;
+    :Clamp the fill fraction and paint a rounded white bar inside the bundled Lucide battery outline;
+    if (Charging?) then (yes)
+      :Paint a separate bundled Lucide bolt to the left of the outline;
+    endif
+    :Use the same battery painter and measured percentage in the Status pill and Quick Settings header;
   endif
 else (no)
   :Hide battery readout;

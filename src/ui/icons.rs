@@ -4,6 +4,7 @@ use resvg::{tiny_skia, usvg};
 #[derive(Clone, Copy)]
 pub enum Glyph {
     Battery { charging: bool },
+    BatteryBolt,
     Speaker { percent: u8, muted: bool },
     Sun,
     Screenshot,
@@ -71,6 +72,7 @@ impl Glyph {
             Self::Battery {
                 charging: false, ..
             } => "battery",
+            Self::BatteryBolt => "battery-bolt",
             Self::Speaker { muted: true, .. } | Self::Speaker { percent: 0, .. } => "volume-x",
             Self::Speaker {
                 percent: 1..=33, ..
@@ -106,6 +108,7 @@ fn svg(name: &str) -> &'static [u8] {
     match name {
         "battery" => include_bytes!("../../assets/icons/battery.svg"),
         "battery-charging" => include_bytes!("../../assets/icons/battery-charging.svg"),
+        "battery-bolt" => include_bytes!("../../assets/icons/battery-bolt.svg"),
         "volume-x" => include_bytes!("../../assets/icons/volume-x.svg"),
         "volume" => include_bytes!("../../assets/icons/volume.svg"),
         "volume-1" => include_bytes!("../../assets/icons/volume-1.svg"),
@@ -182,4 +185,56 @@ pub fn paint(painter: &Painter, glyph: Glyph, center: Pos2, size: f32, color: Co
         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
         color,
     );
+}
+
+pub const BATTERY_SIZE: f32 = 18.0;
+const BATTERY_BOLT_SIZE: f32 = 12.0;
+const BATTERY_BOLT_GAP: f32 = 2.0;
+
+pub fn battery_leading_width(charging: bool) -> f32 {
+    if charging {
+        BATTERY_BOLT_SIZE + BATTERY_BOLT_GAP
+    } else {
+        0.0
+    }
+}
+
+pub fn paint_battery(painter: &Painter, center: Pos2, level: f32, charging: bool, color: Color32) {
+    let level = if level.is_finite() {
+        level.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if level > 0.0 {
+        let scale = BATTERY_SIZE / 24.0;
+        let icon_min = center - Vec2::splat(BATTERY_SIZE / 2.0);
+        let fill_min = icon_min + Vec2::new(4.5 * scale, 8.5 * scale);
+        let fill_size = Vec2::new(11.0 * scale * level, 7.0 * scale);
+        painter.rect_filled(
+            Rect::from_min_size(fill_min, fill_size),
+            1.2 * scale,
+            Color32::WHITE,
+        );
+    }
+    paint(
+        painter,
+        Glyph::Battery { charging: false },
+        center,
+        BATTERY_SIZE,
+        color,
+    );
+    if charging {
+        let bolt_center = center
+            - Vec2::new(
+                BATTERY_SIZE / 2.0 + BATTERY_BOLT_GAP + BATTERY_BOLT_SIZE / 2.0,
+                0.0,
+            );
+        paint(
+            painter,
+            Glyph::BatteryBolt,
+            bolt_center,
+            BATTERY_BOLT_SIZE,
+            color,
+        );
+    }
 }
