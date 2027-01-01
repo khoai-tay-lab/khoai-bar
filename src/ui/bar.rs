@@ -288,9 +288,10 @@ pub struct BarApp {
     fish_request: mpsc::Sender<fish::Request>,
     fish_running: bool,
     app_catalog: apps::Catalog,
-    launcher_receiver: mpsc::Receiver<Vec<launcher::Item>>,
+    launcher_receiver: mpsc::Receiver<launcher::Snapshot>,
     super_receiver: mpsc::Receiver<()>,
     launcher_apps: Vec<launcher::Item>,
+    launcher_folders: Vec<launcher::Folder>,
     launcher_textures: HashMap<String, egui::TextureHandle>,
     launcher_state: cards::LauncherState,
     launcher_open: bool,
@@ -397,6 +398,7 @@ impl BarApp {
             launcher_receiver: wake_receiver(launcher::spawn(), ctx.clone()),
             super_receiver: wake_receiver(X11Platform::spawn_super_listener(), ctx.clone()),
             launcher_apps: Vec::new(),
+            launcher_folders: Vec::new(),
             launcher_textures: HashMap::new(),
             launcher_state: cards::LauncherState::default(),
             launcher_open: false,
@@ -438,8 +440,12 @@ impl BarApp {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
-        while let Ok(apps) = self.launcher_receiver.try_recv() {
-            self.launcher_apps = apps;
+        while let Ok(snapshot) = self.launcher_receiver.try_recv() {
+            self.launcher_apps = snapshot.items;
+            self.launcher_folders = snapshot.folders;
+            self.launcher_state.folder = None;
+            self.launcher_state.folder_editing = false;
+            self.launcher_state.page = 0;
             self.launcher_textures.clear();
         }
         while let Ok(clocks) = self.world_clock_receiver.try_recv() {
@@ -1792,6 +1798,8 @@ impl BarApp {
                 .open = false;
             self.launcher_state.query.clear();
             self.launcher_state.page = 0;
+            self.launcher_state.folder = None;
+            self.launcher_state.folder_editing = false;
             self.launcher_state.focus_search = true;
             self.manual_hide_pending = false;
             self.dock_preview = None;
@@ -1885,13 +1893,24 @@ impl eframe::App for BarApp {
         };
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if escape {
-            self.launcher_open = false;
-            self.close_dock_actions(now);
-            self.dock_preview_suppressed = self
-                .dock_preview
-                .as_ref()
-                .map(|preview| preview.app_id.clone());
-            self.dock_preview = None;
+            if self.launcher_open && !self.launcher_state.query.is_empty() {
+                self.launcher_state.query.clear();
+                self.launcher_state.page = 0;
+                self.launcher_state.focus_search = true;
+            } else if self.launcher_open && self.launcher_state.folder.is_some() {
+                self.launcher_state.folder = None;
+                self.launcher_state.folder_editing = false;
+                self.launcher_state.page = 0;
+                self.launcher_state.focus_search = true;
+            } else {
+                self.launcher_open = false;
+                self.close_dock_actions(now);
+                self.dock_preview_suppressed = self
+                    .dock_preview
+                    .as_ref()
+                    .map(|preview| preview.app_id.clone());
+                self.dock_preview = None;
+            }
         }
         if self
             .dock_actions
@@ -2941,6 +2960,7 @@ impl eframe::App for BarApp {
                                 .rect,
                             Palette::for_appearance(&appearance, 1.0),
                             &self.launcher_apps,
+                            &self.launcher_folders,
                             &mut self.launcher_textures,
                             &mut self.launcher_state,
                             &pins,

@@ -14,6 +14,8 @@ actor "Brightness hardware" as Backlight
 actor "X11 RandR" as RandR
 actor "Power Profiles" as Profiles
 actor "GNOME settings and session" as Gnome
+actor "GNOME app grid and folder settings" as GnomeFolders
+actor "XDG desktop entries and environment" as Xdg
 actor "GNOME Clocks settings and app" as GnomeClocks
 actor "Terminal emulator" as Terminal
 actor "Khoai Fish process" as Fish
@@ -56,6 +58,7 @@ rectangle "khoai-bar" {
   usecase "Use App Dock" as AppDock
   usecase "Open built-in App Launcher" as Applications
   usecase "Search and page installed apps" as LauncherBrowse
+  usecase "Browse GNOME app folders" as LauncherFolders
   usecase "Launch or pin a launcher app" as LauncherAction
   usecase "Manage inline dock actions" as DockActions
   usecase "Preview and manage app windows" as DockPreview
@@ -86,6 +89,7 @@ User --> Calendar
 User --> AppDock
 User --> Applications
 User --> LauncherBrowse
+User --> LauncherFolders
 User --> LauncherAction
 User --> DockActions
 User --> DockPreview
@@ -106,6 +110,9 @@ Profiles --> PowerMode
 Gnome --> DesktopToggles
 Gnome --> SessionActions
 Gnome --> DrawerPanels
+GnomeFolders --> LauncherFolders
+GnomeFolders --> LauncherBrowse
+Xdg --> LauncherBrowse
 GnomeClocks --> WorldClocks
 Players --> Media
 UPower --> Battery
@@ -127,6 +134,7 @@ Display ..> Volume : <<include>>
 ManualVisibility ..> Visibility : <<extend>>
 Applications ..> AppDock : <<extend>>
 LauncherBrowse ..> Applications : <<include>>
+LauncherFolders ..> Applications : <<extend>>
 LauncherAction ..> Applications : <<extend>>
 LauncherAction ..> DockPin : <<include>>
 DockActions ..> AppDock : <<extend>>

@@ -167,9 +167,23 @@ class LauncherItem {
   +keywords: String
   +path: PathBuf
   +image: Option<ColorImage>
+  +order: Option<usize>
+}
+class LauncherFolder {
+  +id: String
+  +name: String
+  +apps: Vec<usize>
+  +order: Option<usize>
+}
+class LauncherSnapshot {
+  +items: Vec<LauncherItem>
+  +folders: Vec<LauncherFolder>
 }
 class "Launcher catalog worker" as LauncherWorker {
-  +spawn(): Receiver<Vec<LauncherItem>>
+  +spawn(): Receiver<LauncherSnapshot>
+  -read_folders(items, layout): Vec<LauncherFolder>
+  -parse_app_picker_layout(value): Option<HashMap<String, usize>>
+  -decode_item_icon(app): Option<ColorImage>
   -decode_icon(path): Option<ColorImage>
 }
 class SuperTap {
@@ -180,6 +194,8 @@ class LauncherState {
   +query: String
   +page: usize
   +focus_search: bool
+  +folder: Option<usize>
+  +folder_editing: bool
 }
 enum LauncherAction {
   Launch(id)
@@ -319,6 +335,7 @@ class BarApp {
   +volume_osd: Option<VolumeOsd>
   +volume_osd_height: Animated
   +launcher_apps: Vec<LauncherItem>
+  +launcher_folders: Vec<LauncherFolder>
   +launcher_state: LauncherState
   +launcher_open: bool
   +launcher_morph: Option<Morph>
@@ -492,6 +509,9 @@ Catalog ..> AppWindow
 Catalog ..> App
 Catalog ..> LauncherApp
 LauncherWorker ..> Catalog
+LauncherWorker ..> LauncherSnapshot
+LauncherSnapshot *-- LauncherItem
+LauncherSnapshot *-- LauncherFolder
 LauncherWorker ..> LauncherItem
 LauncherItem *-- App
 X11Platform ..> SuperTap
@@ -512,6 +532,7 @@ BarApp --> LauncherState
 BarApp --> LauncherItem
 BarApp ..> LauncherWorker
 Cards ..> LauncherAction
+Cards ..> LauncherFolder
 BarApp --> Catalog
 BarApp --> App
 BarApp --> ConfigStore
@@ -580,7 +601,7 @@ class "Expanded cards renderer" as Cards {
   +quick_height(context, status): f32
   +airplane_active(context, status): bool
   +show(ui, id, card, width, palette, data, interactive, scroll_ready)
-  +show_launcher(ui, card, dock, palette, apps, textures, state, pinned): LauncherAction
+  +show_launcher(ui, card, dock, palette, apps, folders, textures, state, pinned): LauncherAction
 }
 class MediaTextTransition {
   +old_title: Option<String>

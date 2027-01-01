@@ -1,8 +1,10 @@
 use crate::collectors::apps::{self, Catalog};
 use egui::ColorImage;
 use resvg::{tiny_skia, usvg};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 
 pub struct Item {
@@ -10,24 +12,248 @@ pub struct Item {
     pub path: PathBuf,
     pub keywords: String,
     pub image: Option<ColorImage>,
+    pub order: Option<usize>,
 }
 
-pub fn spawn() -> Receiver<Vec<Item>> {
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    pub apps: Vec<usize>,
+    pub order: Option<usize>,
+}
+
+pub struct Snapshot {
+    pub items: Vec<Item>,
+    pub folders: Vec<Folder>,
+}
+
+pub fn spawn() -> Receiver<Snapshot> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let items = Catalog::load()
+        let layout = gsettings_get("org.gnome.shell", "app-picker-layout")
+            .and_then(|value| parse_app_picker_layout(&value));
+        let items: Vec<Item> = Catalog::load()
             .launcher_apps()
             .into_iter()
             .map(|entry| Item {
-                image: entry.app.icon.as_deref().and_then(decode_icon),
+                image: decode_item_icon(&entry.app),
+                order: layout
+                    .as_ref()
+                    .and_then(|order| order.get(&entry.app.id).copied()),
                 app: entry.app,
                 path: entry.path,
                 keywords: entry.keywords,
             })
             .collect();
-        let _ = sender.send(items);
+        let folders = read_folders(&items, layout.as_ref());
+        let _ = sender.send(Snapshot { items, folders });
     });
     receiver
+}
+
+fn read_folders(items: &[Item], layout: Option<&HashMap<String, usize>>) -> Vec<Folder> {
+    let Some(children) = gsettings_get("org.gnome.desktop.app-folders", "folder-children") else {
+        return Vec::new();
+    };
+    let mut folders = Vec::new();
+    let mut claimed = HashSet::new();
+    for id in quoted_strings(&children) {
+        if id.is_empty()
+            || !id.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
+            })
+        {
+            continue;
+        }
+        let schema = format!(
+            "org.gnome.desktop.app-folders.folder:/org/gnome/desktop/app-folders/folders/{id}/"
+        );
+        let Some(app_values) = gsettings_get(&schema, "apps") else {
+            continue;
+        };
+        let apps = quoted_strings(&app_values)
+            .into_iter()
+            .filter_map(|app_id| items.iter().position(|item| item.app.id == app_id))
+            .filter(|index| claimed.insert(*index))
+            .collect::<Vec<_>>();
+        if apps.is_empty() {
+            continue;
+        }
+        let name = gsettings_get(&schema, "name")
+            .and_then(|value| quoted_strings(&value).into_iter().next())
+            .filter(|name| !name.is_empty() && !name.ends_with(".directory"))
+            .unwrap_or_else(|| id.clone());
+        let order = layout.and_then(|layout| layout.get(&id).copied());
+        folders.push(Folder {
+            id,
+            name,
+            apps,
+            order,
+        });
+    }
+    folders
+}
+
+fn gsettings_get(schema: &str, key: &str) -> Option<String> {
+    let output = Command::new("gsettings")
+        .args(["get", schema, key])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn quoted_strings(value: &str) -> Vec<String> {
+    let mut strings = Vec::new();
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\'' && ch != '"' {
+            continue;
+        }
+        let quote = ch;
+        let mut text = String::new();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(escaped) = chars.next() {
+                    text.push(escaped);
+                }
+            } else if ch == quote {
+                strings.push(text);
+                break;
+            } else {
+                text.push(ch);
+            }
+        }
+    }
+    strings
+}
+
+fn parse_app_picker_layout(value: &str) -> Option<HashMap<String, usize>> {
+    let mut parser = LayoutParser {
+        bytes: value.as_bytes(),
+        at: 0,
+    };
+    parser.take(b'[')?;
+    let mut order = HashMap::new();
+    let mut page = 0usize;
+    while !parser.next_is(b']') {
+        parser.take(b'{')?;
+        while !parser.next_is(b'}') {
+            let id = parser.quoted()?;
+            parser.take(b':')?;
+            parser.take(b'<')?;
+            parser.take(b'{')?;
+            (parser.quoted()? == "position").then_some(())?;
+            parser.take(b':')?;
+            parser.take(b'<')?;
+            let position = parser.number()?;
+            parser.take(b'>')?;
+            parser.take(b'}')?;
+            parser.take(b'>')?;
+            let rank = page.checked_mul(24)?.checked_add(position)?;
+            order.insert(id, rank);
+            if !parser.next_is(b'}') {
+                parser.take(b',')?;
+            }
+        }
+        parser.take(b'}')?;
+        page += 1;
+        if !parser.next_is(b']') {
+            parser.take(b',')?;
+        }
+    }
+    parser.take(b']')?;
+    parser.skip_space();
+    (parser.at == parser.bytes.len() && !order.is_empty()).then_some(order)
+}
+
+struct LayoutParser<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl LayoutParser<'_> {
+    fn skip_space(&mut self) {
+        while self.bytes.get(self.at).is_some_and(u8::is_ascii_whitespace) {
+            self.at += 1;
+        }
+    }
+
+    fn next_is(&mut self, expected: u8) -> bool {
+        self.skip_space();
+        self.bytes.get(self.at) == Some(&expected)
+    }
+
+    fn take(&mut self, expected: u8) -> Option<()> {
+        self.next_is(expected).then(|| self.at += 1)
+    }
+
+    fn quoted(&mut self) -> Option<String> {
+        self.skip_space();
+        let quote = *self.bytes.get(self.at)?;
+        (quote == b'\'' || quote == b'"').then_some(())?;
+        self.at += 1;
+        let mut value = Vec::new();
+        while let Some(&byte) = self.bytes.get(self.at) {
+            self.at += 1;
+            if byte == quote {
+                return String::from_utf8(value).ok();
+            }
+            if byte == b'\\' {
+                value.push(*self.bytes.get(self.at)?);
+                self.at += 1;
+            } else {
+                value.push(byte);
+            }
+        }
+        None
+    }
+
+    fn number(&mut self) -> Option<usize> {
+        self.skip_space();
+        let start = self.at;
+        while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
+            self.at += 1;
+        }
+        std::str::from_utf8(self.bytes.get(start..self.at)?)
+            .ok()?
+            .parse()
+            .ok()
+    }
+}
+
+fn decode_item_icon(app: &apps::App) -> Option<ColorImage> {
+    let xterm = matches!(app.name.as_str(), "UXTerm" | "XTerm");
+    if xterm {
+        if let Some(image) = decode_icon(Path::new(
+            "/usr/share/icons/hicolor/scalable/apps/xterm.svg",
+        )) {
+            return Some(image);
+        }
+    }
+    let image = app.icon.as_deref().and_then(decode_icon);
+    if image
+        .as_ref()
+        .is_some_and(|image| image.pixels.iter().any(|pixel| pixel.a() != 0))
+    {
+        return image;
+    }
+    if xterm || app.name.to_lowercase().contains("term") {
+        for path in [
+            "/usr/share/icons/HighContrast/scalable/apps/utilities-terminal.svg",
+            "/usr/share/icons/Humanity/apps/128/utilities-terminal.svg",
+            "/usr/share/icons/hicolor/scalable/apps/xterm.svg",
+        ] {
+            if let Some(image) = decode_icon(Path::new(path)) {
+                return Some(image);
+            }
+        }
+    }
+    None
 }
 
 fn decode_icon(path: &Path) -> Option<ColorImage> {
@@ -51,4 +277,39 @@ fn decode_icon(path: &Path) -> Option<ColorImage> {
         [resized.width() as usize, resized.height() as usize],
         resized.as_raw(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_icon, parse_app_picker_layout, quoted_strings};
+    use std::path::Path;
+
+    #[test]
+    fn parses_gsettings_string_arrays_and_escaped_names() {
+        assert_eq!(
+            quoted_strings("['Utilities', 'John\\'s Apps', \"Tools\"]"),
+            ["Utilities", "John's Apps", "Tools"]
+        );
+        assert!(quoted_strings("@as []").is_empty());
+    }
+
+    #[test]
+    fn parses_gnome_page_and_folder_positions() {
+        let layout = "[{'org.gnome.Terminal.desktop': <{'position': <1>}>, 'Utilities': <{'position': <0>}>}, {'debian-xterm.desktop': <{'position': <2>}>}]";
+        let order = parse_app_picker_layout(layout).unwrap();
+        assert_eq!(order["Utilities"], 0);
+        assert_eq!(order["org.gnome.Terminal.desktop"], 1);
+        assert_eq!(order["debian-xterm.desktop"], 26);
+        assert!(parse_app_picker_layout("@aa{sv} []").is_none());
+        assert!(parse_app_picker_layout("[{'app.desktop': <{}>}]").is_none());
+    }
+
+    #[test]
+    fn installed_scalable_xterm_icon_renders_visible_pixels() {
+        let path = Path::new("/usr/share/icons/hicolor/scalable/apps/xterm.svg");
+        if path.is_file() {
+            let image = decode_icon(path).unwrap();
+            assert!(image.pixels.iter().any(|pixel| pixel.a() != 0));
+        }
+    }
 }

@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Loads desktop entries and icons, combines configured pins or GNOME favorites with running apps, deduplicates launcher results by normalized names or executable targets while retaining dock lookup entries, and launches desktop apps in detached sessions. Missing terminal icons use an installed terminal icon when available.",
+      "description": "Loads desktop entries and icons in XDG data-root priority, retaining higher-priority hidden overrides by desktop file ID. Filters launcher entries by Desktop Entry visibility, current desktop, and TryExec, while preserving dock lookup, launcher deduplication, configured pins or GNOME favorites, and detached launching.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -19,15 +19,16 @@
         "Missing desktop entries or icons use safe names and a UI fallback badge.",
         "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons.",
         "Explicit empty pins do not restore GNOME favorites when use_favorites is false.",
-        "The launcher catalog excludes NoDisplay and non-application desktop entries while preserving dock lookup for them.",
+        "The launcher catalog excludes Hidden, NoDisplay, non-application, desktop-restricted, and unavailable TryExec entries while retaining desktop entries for dock lookup.",
         "Launcher results contain one entry per normalized app name or executable target while dock lookup retains parsed desktop entries.",
-        "Terminal desktop entries with unresolved icons use an installed terminal icon when available."
+        "Terminal desktop entries with unresolved icons use an installed terminal icon when available.",
+        "The first desktop file for an XDG desktop file ID wins across data roots, including hidden and NoDisplay entries."
       ]
     },
     "app-launcher": {
       "id": "app-launcher",
       "name": "Built-in desktop app catalog",
-      "description": "Scans installed desktop applications on a background thread, retains each source desktop path, and resolves and decodes icons before the paginated launcher displays them.",
+      "description": "Scans and deduplicates XDG-visible desktop apps on a background worker, reads GNOME folders and app-picker positions, and decodes icons with scalable terminal fallbacks.",
       "files": [
         "src/collectors/launcher.rs"
       ],
@@ -36,9 +37,14 @@
       ],
       "invariants": [
         "Desktop entry scans and icon file reads or decoding never block the UI thread.",
-        "Hidden and NoDisplay desktop entries do not appear in the launcher grid.",
+        "Only visible Application desktop entries for the current XDG desktop, with available TryExec binaries and no Hidden or NoDisplay override, appear in the launcher grid.",
         "Launcher icons are cached as decoded images before the UI creates textures for visible pages.",
-        "Each launcher item retains its source desktop entry path for unique UI widget IDs."
+        "Each launcher item retains its source desktop entry path for unique UI widget IDs.",
+        "GNOME folder settings are read on the background catalog worker; missing gsettings or invalid folders leave a usable flat app grid.",
+        "A desktop app appears once in the main launcher grid or its first matching folder, and remains directly searchable.",
+        "Folder previews reference only decoded catalog items and retain unique desktop source paths.",
+        "Parseable GNOME app-picker positions order top-level apps and folders; unavailable or invalid layout uses alphabetical order.",
+        "Terminal desktop entries with missing or unsuitable icons use an installed scalable terminal icon when available, with a visible UI badge as the final fallback."
       ]
     },
     "application-bootstrap": {
@@ -212,7 +218,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row, cards, centered App Dock, and a unified built-in App Launcher surface that expands upward from the dock. The launcher offers a top title, dark search input, paginated deduplicated apps, and persisted pins while preserving the inline dock action strip, tooltips, and multi-window previews.",
+      "description": "Renders the fixed-bottom island row, cards, centered App Dock, and built-in App Launcher with a taller three-row grid, capped two-line labels, GNOME ordering, folder view, stable search, and persisted pins.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -365,12 +371,17 @@
         "Preview row focus requests X11 activation; preview close buttons use the bundled Lucide x glyph and queue a nonblocking close request for only the selected window.",
         "The launcher displays eight columns and three rows per page, with wheel, arrow-key, chevron, and dot pagination and live search reset to the first page.",
         "Launcher app clicks launch detached with null standard streams and close the card; right-clicking an app toggles persisted dock pin state.",
-        "The launcher closes on its grid button, Escape, or an outside press; its sampled card rectangle enters X11 Shape Input without filling transparent gaps.",
+        "The launcher closes on its grid button, an outside press, or Escape when search and folder views are clear; its sampled card rectangle enters X11 Shape Input without filling transparent gaps.",
         "Opening and closing the launcher request continuous frames only while the morph moves; a closed launcher adds no idle repaint.",
         "Expanded card widget hover and active background fills stay transparent where controls paint their own surfaces; media row and secondary control hover overlays use at most thirteen-alpha white over dark surfaces.",
         "The launcher and dock row share one connected surface while the dock row stays centered on its fixed baseline.",
         "Launcher app cells use unique index and desktop entry path ID scopes; the search field is clickable and focused on opening.",
-        "Launcher pages keep eight columns and three rows at full size, center partial rows, and distinguish the active page dot."
+        "Launcher pages keep eight columns and three rows at full size, center partial rows, and distinguish the active page dot.",
+        "The expanded launcher gives three full main-grid rows enough height and padding for captions capped at two rendered lines while preserving the fixed dock baseline, strut, and sampled Shape Input rectangle.",
+        "The main grid includes GNOME folder cells with four-icon previews; a compact centered folder view offers Back, Edit pins, and paginated app cells.",
+        "A stable TextEdit ID retains search focus when the query becomes empty; Escape clears a query, then leaves a folder, then closes the launcher.",
+        "Folder cells and app cells have unique push_id scopes; search includes folder members and Enter launches the top app match.",
+        "The Search apps placeholder and input text share the rounded search pill's vertical center with its bundled Lucide search icon, while the persistent TextEdit ID and focus behavior remain stable."
       ]
     },
     "media-playback": {

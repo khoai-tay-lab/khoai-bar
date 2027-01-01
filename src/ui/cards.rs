@@ -1,7 +1,7 @@
 use crate::collectors::{launcher, media, power, status, system};
 use crate::theme::{self, palette::Palette};
 use crate::ui::{dashboard, icons};
-use egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{self, text::LayoutJob, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{Duration, Instant};
@@ -13,19 +13,26 @@ const QUICK_VIEW_ID: &str = "quick-view";
 const AIRPLANE_PENDING_ID: &str = "quick-airplane-pending";
 const AIRPLANE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
 pub const LAUNCHER_WIDTH: f32 = 720.0;
-pub const LAUNCHER_HEIGHT: f32 = 350.0;
-const LAUNCHER_PAGE_SIZE: usize = 24;
+pub const LAUNCHER_HEIGHT: f32 = 456.0;
 
 #[derive(Default)]
 pub struct LauncherState {
     pub query: String,
     pub page: usize,
     pub focus_search: bool,
+    pub folder: Option<usize>,
+    pub folder_editing: bool,
 }
 
 pub enum LauncherAction {
     Launch(String),
     TogglePin(String),
+}
+
+#[derive(Clone, Copy)]
+enum LauncherCell {
+    App(usize),
+    Folder(usize),
 }
 
 pub fn show_launcher(
@@ -34,6 +41,7 @@ pub fn show_launcher(
     dock: Rect,
     p: Palette,
     apps: &[launcher::Item],
+    folders: &[launcher::Folder],
     textures: &mut HashMap<String, egui::TextureHandle>,
     state: &mut LauncherState,
     pinned: &[String],
@@ -55,56 +63,148 @@ pub fn show_launcher(
         FontId::proportional(19.0),
         p.text,
     );
-    let search = Rect::from_min_max(
+    let pill_rect = Rect::from_min_max(
         Pos2::new(card.left() + 28.0, card.top() + 49.0),
         Pos2::new(card.right() - 28.0, card.top() + 93.0),
     );
     child
         .painter()
-        .rect_filled(search, 22.0, egui::Color32::from_rgb(0x25, 0x29, 0x36));
+        .rect_filled(pill_rect, 17.0, egui::Color32::from_rgb(0x25, 0x29, 0x36));
     icons::paint(
         child.painter(),
         icons::Glyph::Search,
-        Pos2::new(search.left() + 22.0, search.center().y),
+        Pos2::new(pill_rect.left() + 23.0, pill_rect.center().y),
         18.0,
         p.dim,
     );
     let old_query = state.query.clone();
+    let search_id = egui::Id::new("launcher-search-text");
+    let text_rect = Rect::from_min_max(
+        Pos2::new(pill_rect.left() + 43.0, pill_rect.top()),
+        Pos2::new(pill_rect.right() - 38.0, pill_rect.bottom()),
+    );
     let response = child.put(
-        search,
+        text_rect,
         egui::TextEdit::singleline(&mut state.query)
+            .id(search_id)
             .frame(false)
-            .margin(egui::Margin {
-                left: 42,
-                right: 13,
-                top: 8,
-                bottom: 8,
-            })
+            .margin(egui::Margin::ZERO)
+            .min_size(text_rect.size())
+            .vertical_align(egui::Align::Center)
             .hint_text(
                 egui::RichText::new("Search apps").color(egui::Color32::from_rgb(0xc5, 0xcb, 0xdc)),
             )
             .text_color(p.text),
     );
-    if state.focus_search || response.clicked() {
+    let search_icon = Rect::from_min_max(
+        pill_rect.min,
+        Pos2::new(text_rect.left(), pill_rect.bottom()),
+    );
+    let icon_clicked = child
+        .interact(search_icon, child.id().with("search-icon"), Sense::click())
+        .clicked();
+    let clear_rect = Rect::from_center_size(
+        Pos2::new(pill_rect.right() - 20.0, pill_rect.center().y),
+        Vec2::splat(30.0),
+    );
+    let clear_clicked = if state.query.is_empty() {
+        false
+    } else {
+        let clear = child.interact(clear_rect, child.id().with("search-clear"), Sense::click());
+        if clear.hovered() {
+            child
+                .painter()
+                .rect_filled(clear_rect, 15.0, egui::Color32::from_white_alpha(13));
+        }
+        icons::paint(
+            child.painter(),
+            icons::Glyph::Close,
+            clear_rect.center(),
+            16.0,
+            p.dim,
+        );
+        clear.clicked()
+    };
+    if clear_clicked {
+        state.query.clear();
+    }
+    if state.focus_search || response.clicked() || icon_clicked || clear_clicked {
         response.request_focus();
         state.focus_search = false;
     }
     if state.query != old_query {
         state.page = 0;
+        state.folder = None;
+        state.folder_editing = false;
     }
     let query = state.query.to_lowercase();
-    let filtered: Vec<usize> = apps
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            (query.is_empty()
-                || item.app.name.to_lowercase().contains(&query)
+    let folder = state.folder.and_then(|index| folders.get(index));
+    let inner = folder.map(|_| {
+        Rect::from_min_max(
+            Pos2::new(
+                card.center().x - (card.width() - 36.0).min(570.0) / 2.0,
+                pill_rect.bottom() + 9.0,
+            ),
+            Pos2::new(
+                card.center().x + (card.width() - 36.0).min(570.0) / 2.0,
+                body_bottom - 7.0,
+            ),
+        )
+    });
+    if let Some(inner) = inner {
+        if child.input(|input| {
+            input.pointer.any_pressed()
+                && input.pointer.interact_pos().is_some_and(|pos| {
+                    card.contains(pos) && !dock.contains(pos) && !inner.contains(pos)
+                })
+        }) {
+            state.folder = None;
+            state.folder_editing = false;
+            state.page = 0;
+        }
+    }
+    let folder = state.folder.and_then(|index| folders.get(index));
+    let inner = folder.map(|_| inner.unwrap());
+    let mut cells = Vec::new();
+    if !query.is_empty() {
+        cells.extend(apps.iter().enumerate().filter_map(|(index, item)| {
+            (item.app.name.to_lowercase().contains(&query)
                 || item.keywords.to_lowercase().contains(&query)
                 || item.app.id.to_lowercase().contains(&query))
-            .then_some(index)
-        })
-        .collect();
-    let pages = filtered.len().div_ceil(LAUNCHER_PAGE_SIZE).max(1);
+            .then_some(LauncherCell::App(index))
+        }));
+    } else if let Some(folder) = folder {
+        cells.extend(folder.apps.iter().copied().map(LauncherCell::App));
+    } else {
+        let grouped: std::collections::HashSet<_> = folders
+            .iter()
+            .flat_map(|folder| folder.apps.iter().copied())
+            .collect();
+        cells.extend(
+            (0..apps.len())
+                .filter(|index| !grouped.contains(index))
+                .map(LauncherCell::App),
+        );
+        cells.extend((0..folders.len()).map(LauncherCell::Folder));
+        cells.sort_by_key(|cell| match cell {
+            LauncherCell::App(index) => (apps[*index].order, apps[*index].app.name.to_lowercase()),
+            LauncherCell::Folder(index) => {
+                (folders[*index].order, folders[*index].name.to_lowercase())
+            }
+        });
+    }
+    let columns = if let Some(inner) = inner {
+        if inner.width() < 520.0 {
+            4
+        } else {
+            5
+        }
+    } else {
+        8
+    };
+    let rows_per_page = if folder.is_some() { 2 } else { 3 };
+    let page_size = columns * rows_per_page;
+    let pages = cells.len().div_ceil(page_size).max(1);
     state.page = state.page.min(pages - 1);
     let input_action = child.input(|input| {
         (
@@ -117,15 +217,84 @@ pub fn show_launcher(
     });
     let (left_key, right_key, enter, scroll, pointer) = input_action;
     if enter {
-        return filtered
-            .first()
-            .map(|index| LauncherAction::Launch(apps[*index].app.id.clone()));
+        return cells.first().and_then(|cell| match cell {
+            LauncherCell::App(index) => Some(LauncherAction::Launch(apps[*index].app.id.clone())),
+            LauncherCell::Folder(_) => None,
+        });
     }
-    let grid = Rect::from_min_max(
-        Pos2::new(card.left() + 49.0, search.bottom() + 12.0),
-        Pos2::new(card.right() - 49.0, body_bottom - 31.0),
-    );
-    if grid.height() < 180.0 {
+    if let Some((folder, inner)) = folder.zip(inner) {
+        child
+            .painter()
+            .rect_filled(inner, 22.0, egui::Color32::from_rgb(0x29, 0x2e, 0x3b));
+        child.painter().text(
+            Pos2::new(inner.center().x, inner.top() + 25.0),
+            Align2::CENTER_CENTER,
+            &folder.name,
+            FontId::proportional(17.0),
+            p.text,
+        );
+        let back = Rect::from_min_size(inner.min + Vec2::new(16.0, 9.0), Vec2::new(74.0, 32.0));
+        let back_response = child.interact(back, child.id().with("folder-back"), Sense::click());
+        if back_response.hovered() {
+            child
+                .painter()
+                .rect_filled(back, 16.0, egui::Color32::from_white_alpha(13));
+        }
+        icons::paint(
+            child.painter(),
+            icons::Glyph::ChevronLeft,
+            Pos2::new(back.left() + 13.0, back.center().y),
+            17.0,
+            p.text,
+        );
+        child.painter().text(
+            Pos2::new(back.left() + 27.0, back.center().y),
+            Align2::LEFT_CENTER,
+            "Back",
+            FontId::proportional(12.0),
+            p.text,
+        );
+        if back_response.clicked() {
+            state.folder = None;
+            state.folder_editing = false;
+            state.page = 0;
+            return None;
+        }
+        let edit = Rect::from_min_size(
+            Pos2::new(inner.right() - 76.0, inner.top() + 9.0),
+            Vec2::new(60.0, 32.0),
+        );
+        let edit_response = child
+            .interact(edit, child.id().with("folder-edit"), Sense::click())
+            .on_hover_text("Click apps to pin or unpin");
+        if edit_response.hovered() {
+            child
+                .painter()
+                .rect_filled(edit, 16.0, egui::Color32::from_white_alpha(13));
+        }
+        child.painter().text(
+            edit.center(),
+            Align2::CENTER_CENTER,
+            if state.folder_editing { "Done" } else { "Edit" },
+            FontId::proportional(12.0),
+            p.text,
+        );
+        if edit_response.clicked() {
+            state.folder_editing = !state.folder_editing;
+        }
+    }
+    let grid = if let Some(inner) = inner {
+        Rect::from_min_max(
+            Pos2::new(inner.left() + 39.0, inner.top() + 49.0),
+            Pos2::new(inner.right() - 39.0, inner.bottom() - 24.0),
+        )
+    } else {
+        Rect::from_min_max(
+            Pos2::new(card.left() + 49.0, pill_rect.bottom() + 12.0),
+            Pos2::new(card.right() - 49.0, body_bottom - 31.0),
+        )
+    };
+    if grid.height() < 190.0 {
         return None;
     }
     let scroll_step = if pointer.is_some_and(|pos| card.contains(pos)) {
@@ -144,9 +313,17 @@ pub fn show_launcher(
     ] {
         let center = Pos2::new(
             if left {
-                card.left() + 25.0
+                if let Some(inner) = inner {
+                    inner.left() + 17.0
+                } else {
+                    card.left() + 25.0
+                }
             } else {
-                card.right() - 25.0
+                if let Some(inner) = inner {
+                    inner.right() - 17.0
+                } else {
+                    card.right() - 25.0
+                }
             },
             grid.center().y,
         );
@@ -176,7 +353,7 @@ pub fn show_launcher(
             }
         }
     }
-    if filtered.is_empty() {
+    if cells.is_empty() {
         child.painter().text(
             grid.center(),
             Align2::CENTER_CENTER,
@@ -185,23 +362,25 @@ pub fn show_launcher(
             p.dim,
         );
     }
-    let visible = filtered
+    let visible = cells
         .len()
-        .saturating_sub(state.page * LAUNCHER_PAGE_SIZE)
-        .min(LAUNCHER_PAGE_SIZE);
-    let rows = visible.div_ceil(8);
-    let cell = Vec2::new(grid.width() / 8.0, grid.height() / 3.0);
+        .saturating_sub(state.page * page_size)
+        .min(page_size);
+    let rows = visible.div_ceil(columns);
+    let cell = Vec2::new(
+        grid.width() / columns as f32,
+        grid.height() / rows_per_page as f32,
+    );
     let first_row_y = grid.center().y - rows as f32 * cell.y / 2.0;
-    for (slot, index) in filtered
+    for (slot, entry) in cells
         .iter()
-        .skip(state.page * LAUNCHER_PAGE_SIZE)
-        .take(LAUNCHER_PAGE_SIZE)
+        .skip(state.page * page_size)
+        .take(page_size)
         .enumerate()
     {
-        let item = &apps[*index];
-        let row = slot / 8;
-        let col = slot % 8;
-        let row_count = (visible - row * 8).min(8);
+        let row = slot / columns;
+        let col = slot % columns;
+        let row_count = (visible - row * columns).min(columns);
         let row_start = grid.center().x - row_count as f32 * cell.x / 2.0;
         let rect = Rect::from_min_size(
             Pos2::new(
@@ -210,8 +389,12 @@ pub fn show_launcher(
             ),
             cell,
         );
-        let action = child.push_id((*index, &item.path), |child| {
-            let hit = rect.shrink2(Vec2::new(2.0, 2.0));
+        let cell_id = match entry {
+            LauncherCell::App(index) => format!("app:{}:{}", index, apps[*index].path.display()),
+            LauncherCell::Folder(index) => format!("folder:{}", folders[*index].id),
+        };
+        let action = child.push_id(cell_id, |child| {
+            let hit = rect.shrink2(Vec2::new(3.0, 5.0));
             let response = child.interact(hit, child.id().with("app"), Sense::click());
             if response.hovered() {
                 child
@@ -219,68 +402,82 @@ pub fn show_launcher(
                     .rect_filled(hit, 13.0, egui::Color32::from_white_alpha(13));
             }
             let icon = Rect::from_center_size(
-                Pos2::new(rect.center().x, rect.top() + 27.0),
-                Vec2::splat(40.0),
+                Pos2::new(rect.center().x, rect.top() + 30.0),
+                Vec2::splat(42.0),
             );
-            if let Some(image) = &item.image {
-                let texture = textures.entry(item.app.id.clone()).or_insert_with(|| {
-                    child.ctx().load_texture(
-                        format!("launcher-{}", item.app.id),
-                        image.clone(),
-                        egui::TextureOptions::LINEAR,
-                    )
-                });
-                child.painter().image(
-                    texture.id(),
-                    icon,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    egui::Color32::WHITE,
-                );
-            } else {
-                child
-                    .painter()
-                    .rect_filled(icon, 11.0, egui::Color32::from_rgb(0x24, 0x25, 0x2a));
-                child.painter().text(
-                    icon.center(),
-                    Align2::CENTER_CENTER,
-                    item.app
-                        .name
-                        .chars()
-                        .next()
-                        .unwrap_or('?')
-                        .to_uppercase()
-                        .to_string(),
-                    FontId::proportional(21.0),
-                    p.text,
-                );
-            }
-            if pinned.iter().any(|id| id == &item.app.id) {
-                child.painter().circle_filled(
-                    Pos2::new(icon.right() - 2.0, icon.bottom() - 2.0),
-                    3.0,
-                    p.accent,
-                );
-            }
+            let label = match entry {
+                LauncherCell::App(index) => {
+                    let item = &apps[*index];
+                    paint_launcher_icon(child, item, textures, icon, p.text);
+                    if pinned.iter().any(|id| id == &item.app.id) {
+                        child.painter().circle_filled(
+                            Pos2::new(icon.right() - 2.0, icon.bottom() - 2.0),
+                            3.0,
+                            p.accent,
+                        );
+                    }
+                    &item.app.name
+                }
+                LauncherCell::Folder(index) => {
+                    let folder = &folders[*index];
+                    child.painter().rect_filled(
+                        icon.expand(4.0),
+                        13.0,
+                        egui::Color32::from_rgb(0x3b, 0x42, 0x55),
+                    );
+                    for (preview, app_index) in folder.apps.iter().take(4).enumerate() {
+                        let x = preview % 2;
+                        let y = preview / 2;
+                        let mini = Rect::from_min_size(
+                            Pos2::new(icon.left() + x as f32 * 22.0, icon.top() + y as f32 * 22.0),
+                            Vec2::splat(19.0),
+                        );
+                        paint_launcher_icon(child, &apps[*app_index], textures, mini, p.text);
+                    }
+                    &folder.name
+                }
+            };
             let caption = Rect::from_min_max(
-                Pos2::new(rect.left() + 3.0, rect.top() + 53.0),
-                Pos2::new(rect.right() - 3.0, rect.bottom()),
+                Pos2::new(rect.left() + 3.0, rect.top() + 58.0),
+                Pos2::new(rect.right() - 3.0, rect.bottom() - 5.0),
             );
-            let galley = child.painter().layout(
-                item.app.name.clone(),
+            let mut job = LayoutJob::simple(
+                label.clone(),
                 FontId::proportional(11.5),
                 p.text,
                 caption.width(),
             );
+            job.wrap.max_rows = 2;
+            let galley = child.painter().layout_job(job);
             child.painter().with_clip_rect(caption).galley(
-                Pos2::new(caption.center().x - galley.size().x / 2.0, caption.top()),
+                Pos2::new(
+                    caption.center().x - galley.size().x / 2.0,
+                    caption.top() + (caption.height() - galley.size().y).max(0.0) / 2.0,
+                ),
                 galley,
                 p.text,
             );
             if response.clicked() {
-                return Some(LauncherAction::Launch(item.app.id.clone()));
+                match entry {
+                    LauncherCell::App(index) => {
+                        return Some(if state.folder_editing {
+                            LauncherAction::TogglePin(apps[*index].app.id.clone())
+                        } else {
+                            LauncherAction::Launch(apps[*index].app.id.clone())
+                        });
+                    }
+                    LauncherCell::Folder(index) => {
+                        state.folder = Some(*index);
+                        state.folder_editing = false;
+                        state.page = 0;
+                        return None;
+                    }
+                }
             }
             if response.secondary_clicked() {
-                return Some(LauncherAction::TogglePin(item.app.id.clone()));
+                if let LauncherCell::App(index) = entry {
+                    return Some(LauncherAction::TogglePin(apps[*index].app.id.clone()));
+                }
             }
             None
         });
@@ -288,7 +485,7 @@ pub fn show_launcher(
             return action.inner;
         }
     }
-    let dots_y = body_bottom - 18.0;
+    let dots_y = inner.map_or(body_bottom - 18.0, |inner| inner.bottom() - 12.0);
     let first = card.center().x - (pages as f32 - 1.0) * 8.0 / 2.0;
     for page in 0..pages {
         let center = Pos2::new(first + page as f32 * 8.0, dots_y);
@@ -309,6 +506,49 @@ pub fn show_launcher(
         );
     }
     None
+}
+
+fn paint_launcher_icon(
+    ui: &egui::Ui,
+    item: &launcher::Item,
+    textures: &mut HashMap<String, egui::TextureHandle>,
+    rect: Rect,
+    color: egui::Color32,
+) {
+    if let Some(image) = &item.image {
+        let texture = textures.entry(item.app.id.clone()).or_insert_with(|| {
+            ui.ctx().load_texture(
+                format!("launcher-{}", item.app.id),
+                image.clone(),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        ui.painter().image(
+            texture.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        ui.painter().rect_filled(
+            rect,
+            rect.width() / 4.0,
+            egui::Color32::from_rgb(0x24, 0x25, 0x2a),
+        );
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            item.app
+                .name
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string(),
+            FontId::proportional(rect.width() * 0.5),
+            color,
+        );
+    }
 }
 
 pub fn airplane_active(ctx: &egui::Context, status: &status::Snapshot) -> bool {

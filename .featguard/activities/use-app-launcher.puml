@@ -1,33 +1,63 @@
 @startuml
 title Browse and Launch Desktop Apps
 start
-:Scan installed desktop entries and icons on a background worker;
-:Skip Hidden, NoDisplay, and non-application entries;
-:Deduplicate launcher entries by normalized name or executable target while retaining dock lookup entries;
-:Use an installed terminal icon when a terminal entry icon cannot be resolved;
-:Decode app icons off the UI thread and publish source desktop paths with the catalog;
+:Scan desktop files in XDG data-root priority on a background worker;
+:Resolve desktop file IDs before visibility checks so user Hidden and NoDisplay overrides suppress system entries;
+:Parse trimmed Desktop Entry keys and require Type Application;
+:Apply Hidden, NoDisplay, OnlyShowIn, NotShowIn, and TryExec visibility rules for the current desktop and PATH;
+:Decode icons for visible launcher entries;
+:Deduplicate apps by normalized name or executable target while retaining dock lookup entries;
+:Read GNOME folder children and each folder's name and apps on the same worker;
+:Read and parse GNOME app-picker layout positions on the same worker;
+if (Folder settings available and matched apps found?) then (yes)
+  :Assign each app to at most one folder;
+  :Publish folders and decoded app icons with source desktop paths;
+else (no)
+  :Publish the flat deduplicated app catalog;
+endif
+:Prefer installed scalable terminal icons when XTerm entry icons are unsuitable;
 if (Dock grid clicked or solo Super released?) then (yes)
-  :Close another open card and spring-expand one launcher surface upward from the centered dock pill;
-  :Keep the dock app row on the fixed bottom baseline and the strut unchanged;
-  :Add the full sampled launcher surface to X11 Shape Input;
-  :Give the X11 dock window keyboard focus;
-  :Paint the centered Applications title and dark slate Search apps field above the grid;
-  :Request TextEdit focus on opening or click;
-  :Filter names, keywords, and desktop IDs as text changes;
-  :Reset to the first page after each search edit;
-  :Lay out eight columns and three rows per full page and center partial rows;
-  :Scope each cell ID by its index and desktop entry path;
-  :Navigate pages with chevrons, wheel, Left and Right keys, or dots;
-  :Paint the active dot bright and inactive dots dim;
-  if (App clicked or Enter pressed?) then (yes)
-    :Launch the top matching desktop app detached with null streams;
-    :Close the launcher without reclaiming focus from the launched app;
-  elseif (App right-clicked?) then (yes)
-    :Toggle its persisted dock pin state;
+  :Spring-expand the taller launcher surface upward from the centered dock pill;
+  :Keep the dock row baseline and strut fixed;
+  :Add the sampled surface to X11 Shape Input;
+  :Focus the stable Search apps TextEdit;
+  :Paint centered Applications title and dark slate search pill;
+  :Center the bundled Lucide search icon and Search apps TextEdit text on the pill midpoint;
+  if (Search query changes?) then (yes)
+    :Filter all app names, keywords, and desktop IDs;
+    :Reset pagination and show direct app matches;
+  else (no)
+    :Show folder cells with four-icon previews and ungrouped apps;
   endif
-  if (Outside press, Escape, dock grid click, or solo Super release?) then (yes)
-    :Spring-close the launcher;
-    :Restore the prior app focus on ordinary close without stealing an outside click;
+  if (GNOME app-picker positions available?) then (yes)
+    :Order top-level apps and folders by GNOME page position;
+    :Append unplaced entries alphabetically;
+  else (no)
+    :Order top-level apps and folders alphabetically;
+  endif
+  :Lay out eight columns and three padded rows on each full main page;
+  :Keep each caption within two rendered lines and reserve its full row height;
+  :Scope each app or folder cell with a unique push_id;
+  if (Folder clicked?) then (yes)
+    :Open a compact centered inner folder view with title, Back, and Edit pins;
+    :Show up to ten folder apps per page with chevrons and dots;
+    if (Back or click outside inner view?) then (yes)
+      :Return to the main grid;
+    endif
+  endif
+  :Navigate pages with chevrons, wheel, arrow keys, or dots;
+  if (App clicked or Enter on a matching app?) then (yes)
+    :Launch the selected app detached with null streams;
+    :Close without reclaiming focus from the launched app;
+  elseif (App right-clicked or selected while editing pins?) then (yes)
+    :Toggle its persisted dock pin;
+  endif
+  if (Escape and search is nonempty?) then (yes)
+    :Clear search and retain TextEdit focus;
+  elseif (Escape and folder is open?) then (yes)
+    :Return to the main grid;
+  elseif (Escape, outside launcher press, dock grid click, or solo Super release?) then (yes)
+    :Spring-close the launcher and restore prior focus when appropriate;
   endif
 endif
 :Repaint continuously only while the launcher morph moves;

@@ -2,6 +2,7 @@ use crate::platform::x11::AppWindow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -43,21 +44,20 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn load() -> Self {
-        let mut entries = Vec::new();
+        let roots = data_roots();
+        let desktops: Vec<_> = std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .split(':')
+            .map(str::trim)
+            .filter(|desktop| !desktop.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let path_dirs = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let entries = load_entries(&roots, &desktops, &path_dirs);
         let mut icons = HashMap::new();
-        for root in data_roots() {
-            visit_files(&root.join("applications"), 2, &mut |path| {
-                if path.extension().is_some_and(|ext| ext == "desktop") {
-                    if let Some(entry) = parse_desktop(path) {
-                        if !entries
-                            .iter()
-                            .any(|existing: &DesktopEntry| existing.id == entry.id)
-                        {
-                            entries.push(entry);
-                        }
-                    }
-                }
-            });
+        for root in roots {
             visit_files(&root.join("icons"), 6, &mut |path| {
                 index_icon(&mut icons, path)
             });
@@ -273,7 +273,39 @@ fn visit_files(root: &Path, depth: usize, visit: &mut impl FnMut(&Path)) {
     }
 }
 
-fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
+fn load_entries(
+    roots: &[PathBuf],
+    desktops: &[String],
+    path_dirs: &[PathBuf],
+) -> Vec<DesktopEntry> {
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    for root in roots {
+        let applications = root.join("applications");
+        visit_files(&applications, 2, &mut |path| {
+            if !path.extension().is_some_and(|ext| ext == "desktop") {
+                return;
+            }
+            let Ok(relative) = path.strip_prefix(&applications) else {
+                return;
+            };
+            let id = relative.to_string_lossy().replace('/', "-");
+            if seen.insert(id.clone()) {
+                if let Some(entry) = parse_desktop(path, id, desktops, path_dirs) {
+                    entries.push(entry);
+                }
+            }
+        });
+    }
+    entries
+}
+
+fn parse_desktop(
+    path: &Path,
+    id: String,
+    desktops: &[String],
+    path_dirs: &[PathBuf],
+) -> Option<DesktopEntry> {
     let content = fs::read_to_string(path).ok()?;
     let mut in_entry = false;
     let mut name = String::new();
@@ -283,7 +315,10 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
     let mut keywords = String::new();
     let mut hidden = false;
     let mut no_display = false;
-    let mut application = true;
+    let mut application = false;
+    let mut only_show_in = String::new();
+    let mut not_show_in = String::new();
+    let mut try_exec = None;
     for line in content.lines() {
         let line = line.trim();
         if line.starts_with('[') {
@@ -296,6 +331,7 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
+        let (key, value) = (key.trim(), value.trim());
         match key {
             "Name" => name = value.into(),
             "Icon" => icon = value.into(),
@@ -309,16 +345,29 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
             }
             "StartupWMClass" => wm_class = value.into(),
             "Keywords" => keywords = value.into(),
-            "Hidden" if value == "true" => hidden = true,
-            "NoDisplay" if value == "true" => no_display = true,
+            "Hidden" => hidden = value.eq_ignore_ascii_case("true"),
+            "NoDisplay" => no_display = value.eq_ignore_ascii_case("true"),
             "Type" => application = value == "Application",
+            "OnlyShowIn" => only_show_in = value.into(),
+            "NotShowIn" => not_show_in = value.into(),
+            "TryExec" => try_exec = Some(value.to_owned()),
             _ => {}
         }
     }
-    if hidden {
-        return None;
-    }
-    let id = path.file_name()?.to_string_lossy().into_owned();
+    let desktop_matches = |list: &str| {
+        list.split(';').any(|entry| {
+            let entry = entry.trim();
+            !entry.is_empty()
+                && desktops
+                    .iter()
+                    .any(|desktop| entry.eq_ignore_ascii_case(desktop))
+        })
+    };
+    let desktop_visible = (only_show_in.is_empty() || desktop_matches(&only_show_in))
+        && !desktop_matches(&not_show_in);
+    let executable_available = try_exec
+        .as_deref()
+        .is_none_or(|binary| try_exec_available(binary, path_dirs));
     Some(DesktopEntry {
         path: path.to_path_buf(),
         name: if name.is_empty() {
@@ -331,8 +380,27 @@ fn parse_desktop(path: &Path) -> Option<DesktopEntry> {
         exec,
         wm_class,
         keywords,
-        show_in_launcher: !no_display && application,
+        show_in_launcher: application
+            && !hidden
+            && !no_display
+            && desktop_visible
+            && executable_available,
     })
+}
+
+fn try_exec_available(binary: &str, path_dirs: &[PathBuf]) -> bool {
+    let executable = |path: &Path| {
+        fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    };
+    if binary.is_empty() {
+        return false;
+    }
+    if binary.contains('/') {
+        executable(Path::new(binary))
+    } else {
+        path_dirs.iter().any(|dir| executable(&dir.join(binary)))
+    }
 }
 
 fn index_icon(icons: &mut HashMap<String, PathBuf>, path: &Path) {
@@ -465,7 +533,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::write(&path, "[Desktop Entry]\nType=Application\nName=Editor\nKeywords=code;write;\nNoDisplay=true\n").unwrap();
-        let entry = parse_desktop(&path).unwrap();
+        let entry = parse_desktop(&path, "editor.desktop".into(), &[], &[]).unwrap();
         assert!(!entry.show_in_launcher);
         assert_eq!(entry.keywords, "code;write;");
         fs::write(
@@ -473,8 +541,124 @@ mod tests {
             "[Desktop Entry]\nType=Application\nName=Editor\nHidden=true\n",
         )
         .unwrap();
-        assert!(parse_desktop(&path).is_none());
+        assert!(
+            !parse_desktop(&path, "editor.desktop".into(), &[], &[])
+                .unwrap()
+                .show_in_launcher
+        );
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn launcher_applies_desktop_visibility_and_try_exec() {
+        let root = std::env::temp_dir().join(format!(
+            "khoai-desktop-rules-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let desktop = root.join("app.desktop");
+        let binary = root.join("available-app");
+        fs::write(&binary, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        let desktops = ["unity".into(), "GNoMe".into()];
+        let dirs = [root.clone()];
+        let visible = |content: &str| {
+            fs::write(&desktop, content).unwrap();
+            parse_desktop(&desktop, "app.desktop".into(), &desktops, &dirs)
+                .unwrap()
+                .show_in_launcher
+        };
+        assert!(visible("[Desktop Entry]\n Type = Application \n Name = Editor \n OnlyShowIn = GNOME; \n TryExec = available-app \n"));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nOnlyShowIn=KDE;\n"
+        ));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nNotShowIn=gnome;\n"
+        ));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nTryExec=missing-app\n"
+        ));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nTryExec=/missing/app\n"
+        ));
+        assert!(!visible("[Desktop Entry]\nType=Link\n"));
+        assert!(!visible("[Desktop Entry]\nName=No type\n"));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nNoDisplay = true \n"
+        ));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nHidden = true \n"
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn user_desktop_id_takes_precedence_even_when_hidden() {
+        let root = std::env::temp_dir().join(format!(
+            "khoai-desktop-priority-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let user = root.join("user/applications");
+        let system = root.join("system/applications");
+        fs::create_dir_all(&user).unwrap();
+        fs::create_dir_all(system.join("group")).unwrap();
+        for (id, flag) in [
+            ("hidden.desktop", "Hidden"),
+            ("absent.desktop", "NoDisplay"),
+        ] {
+            fs::write(
+                user.join(id),
+                format!("[Desktop Entry]\nType=Application\nName=User\n{flag}=true\n"),
+            )
+            .unwrap();
+            fs::write(
+                system.join(id),
+                "[Desktop Entry]\nType=Application\nName=System\n",
+            )
+            .unwrap();
+        }
+        fs::write(
+            user.join("group-visible.desktop"),
+            "[Desktop Entry]\nType=Application\nName=User Group\n",
+        )
+        .unwrap();
+        fs::write(
+            system.join("group/visible.desktop"),
+            "[Desktop Entry]\nType=Application\nName=System Group\n",
+        )
+        .unwrap();
+        let entries = load_entries(
+            &[root.join("user"), root.join("system")],
+            &["GNOME".into()],
+            &[],
+        );
+        assert_eq!(entries.len(), 3);
+        assert!(entries.iter().all(|entry| entry.name != "System"));
+        assert_eq!(
+            entries
+                .iter()
+                .find(|entry| entry.id == "group-visible.desktop")
+                .unwrap()
+                .name,
+            "User Group"
+        );
+        let catalog = Catalog {
+            entries,
+            icons: HashMap::new(),
+            favorites: Vec::new(),
+        };
+        let apps = catalog.launcher_apps();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].app.name, "User Group");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

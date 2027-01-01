@@ -16,7 +16,7 @@ endif
 :Start system samples with Top process scanning disabled;
 :Scan and rank real processes about every two seconds only while a Top CPU or Top RAM view is active;
 :Load desktop catalog and GNOME favorites;
-:Start the background launcher catalog and icon decoding worker;
+:Start the background launcher catalog, GNOME folder and app-picker settings, and icon decoding worker;
 :Start a nonblocking XInput listener for solo Super key releases;
 :Start the dedicated X11 window-close worker for dock previews;
 :Create transparent dock viewport with a symmetric collapsed bar band;
