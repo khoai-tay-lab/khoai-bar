@@ -1,116 +1,15 @@
 use crate::collectors::{media, power, status, system};
 use crate::theme::{self, palette::Palette};
-use crate::ui::dashboard;
+use crate::ui::{dashboard, icons};
 use egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::HashMap;
-use std::path::Path;
-use std::process::Command;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Sender;
 
 const QUICK_BODY: f32 = 12.25;
 const QUICK_CAPTION: f32 = 10.75;
 const QUICK_HEADER: f32 = 13.5;
 const QUICK_BASE_HEIGHT: f32 = 352.0;
 const QUICK_VIEW_ID: &str = "quick-view";
-
-pub struct SymbolicImage {
-    pub name: &'static str,
-    pub size: [usize; 2],
-    pub rgba: Vec<u8>,
-}
-
-const SYMBOLS: &[(&str, &str)] = &[
-    ("wifi", "network-wireless-signal-excellent-symbolic.svg"),
-    ("wifi-good", "network-wireless-signal-good-symbolic.svg"),
-    ("wifi-ok", "network-wireless-signal-ok-symbolic.svg"),
-    ("wifi-weak", "network-wireless-signal-weak-symbolic.svg"),
-    ("bluetooth", "bluetooth-active-symbolic.svg"),
-    ("speaker", "audio-volume-high-symbolic.svg"),
-    ("muted", "audio-volume-muted-symbolic.svg"),
-    ("sun", "display-brightness-symbolic.svg"),
-    ("screenshot", "screenshot-app-symbolic.svg"),
-    ("settings", "preferences-system-symbolic.svg"),
-    ("lock", "system-lock-screen-symbolic.svg"),
-    ("power", "system-shutdown-symbolic.svg"),
-    ("battery", "battery-level-100-symbolic.svg"),
-    (
-        "battery-charging",
-        "battery-level-100-charging-symbolic.svg",
-    ),
-    ("mode", "power-profile-balanced-symbolic.svg"),
-    ("performance", "power-profile-performance-symbolic.svg"),
-    ("power-saver", "power-profile-power-saver-symbolic.svg"),
-    ("night", "night-light-symbolic.svg"),
-    ("dark", "weather-clear-night-symbolic.svg"),
-    ("keyboard", "keyboard-brightness-symbolic.svg"),
-    ("airplane", "airplane-mode-symbolic.svg"),
-    ("rotate", "rotation-allowed-symbolic.svg"),
-    ("secure", "network-wireless-encrypted-symbolic.svg"),
-    ("check", "object-select-symbolic.svg"),
-];
-
-pub fn spawn_symbols() -> Receiver<SymbolicImage> {
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        const ROOTS: [&str; 2] = [
-            "/usr/share/icons/Yaru/scalable",
-            "/usr/share/icons/Adwaita/symbolic",
-        ];
-        const FOLDERS: [&str; 6] = [
-            "status",
-            "actions",
-            "devices",
-            "apps",
-            "categories",
-            "emblems",
-        ];
-        for &(name, file) in SYMBOLS {
-            let path = ROOTS
-                .iter()
-                .flat_map(|root| {
-                    FOLDERS
-                        .iter()
-                        .map(move |folder| Path::new(root).join(folder).join(file))
-                })
-                .find(|path| path.is_file());
-            let Some(path) = path else { continue };
-            let output = Command::new("convert")
-                .arg("-background")
-                .arg("none")
-                .arg("-density")
-                .arg("192")
-                .arg(&path)
-                .arg("-resize")
-                .arg("64x64")
-                .arg("PNG32:-")
-                .output();
-            let Ok(output) = output else { continue };
-            if !output.status.success() {
-                continue;
-            }
-            let Ok(image) = image::load_from_memory(&output.stdout) else {
-                continue;
-            };
-            let mut rgba = image.into_rgba8();
-            for pixel in rgba.pixels_mut() {
-                pixel.0[0] = 255;
-                pixel.0[1] = 255;
-                pixel.0[2] = 255;
-            }
-            if sender
-                .send(SymbolicImage {
-                    name,
-                    size: [rgba.width() as usize, rgba.height() as usize],
-                    rgba: rgba.into_raw(),
-                })
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
-    receiver
-}
 
 pub fn height(id: &str) -> f32 {
     let content = match id {
@@ -134,7 +33,6 @@ pub struct Data<'a> {
     pub launch_htop: &'a mut bool,
     pub status_commands: &'a Sender<status::Request>,
     pub media_commands: &'a Sender<media::Command>,
-    pub symbols: &'a HashMap<&'static str, egui::TextureHandle>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -305,253 +203,13 @@ fn quick_accent(_p: Palette) -> egui::Color32 {
     egui::Color32::from_rgb(0x43, 0x50, 0x80)
 }
 
-pub fn paint_symbol(
-    painter: &egui::Painter,
-    symbols: &HashMap<&'static str, egui::TextureHandle>,
-    name: &str,
-    rect: Rect,
-    color: egui::Color32,
-) -> bool {
-    let Some(texture) = symbols.get(name) else {
-        return false;
-    };
-    painter.image(
-        texture.id(),
-        rect,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        color,
-    );
-    true
-}
-
-fn glyph(
-    ui: &egui::Ui,
-    symbols: &HashMap<&'static str, egui::TextureHandle>,
-    name: &str,
-    c: Pos2,
-    color: egui::Color32,
-) {
-    if paint_symbol(
-        ui.painter(),
-        symbols,
-        name,
-        Rect::from_center_size(c, Vec2::splat(14.0)),
-        color,
-    ) {
-        return;
-    }
-    let painter = ui.painter();
-    let s = Stroke::new(1.25_f32, color);
-    let line = |a: Vec2, b: Vec2| painter.line_segment([c + a * 0.85, c + b * 0.85], s);
-    match name {
-        "wifi" => {
-            for (rad, spread) in [(8.0_f32, 0.9_f32), (5.0, 0.9)] {
-                let points: Vec<_> = (0..=12)
-                    .map(|i| {
-                        let a = std::f32::consts::PI
-                            * (1.0 + (1.0 - spread) / 2.0 + spread * i as f32 / 12.0);
-                        c + Vec2::new(rad * a.cos(), rad * a.sin())
-                    })
-                    .collect();
-                painter.add(egui::Shape::line(points, s));
-            }
-            painter.circle_filled(c + Vec2::new(0.0, 5.0), 1.4, color);
-        }
-        "bluetooth" => {
-            for (a, b) in [
-                (Vec2::new(0.0, -9.0), Vec2::new(0.0, 9.0)),
-                (Vec2::new(0.0, -9.0), Vec2::new(5.0, -4.0)),
-                (Vec2::new(5.0, -4.0), Vec2::new(-5.0, 5.0)),
-                (Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0)),
-                (Vec2::new(5.0, 5.0), Vec2::new(0.0, 9.0)),
-            ] {
-                line(a, b);
-            }
-        }
-        "speaker" | "muted" => {
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    c + Vec2::new(-8.0, -3.0),
-                    c + Vec2::new(-4.0, -3.0),
-                    c + Vec2::new(0.0, -7.0),
-                    c + Vec2::new(0.0, 7.0),
-                    c + Vec2::new(-4.0, 3.0),
-                    c + Vec2::new(-8.0, 3.0),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-            if name == "muted" {
-                line(Vec2::new(3.0, -5.0), Vec2::new(9.0, 5.0));
-            } else {
-                line(Vec2::new(3.0, -4.0), Vec2::new(7.0, 0.0));
-                line(Vec2::new(7.0, 0.0), Vec2::new(3.0, 4.0));
-            }
-        }
-        "sun" => {
-            painter.circle_stroke(c, 3.5, s);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::TAU / 8.0;
-                let v = Vec2::angled(a);
-                line(v * 6.0, v * 9.0);
-            }
-        }
-        "screenshot" => {
-            for (a, b) in [
-                (Vec2::new(-8.0, -4.0), Vec2::new(-8.0, -8.0)),
-                (Vec2::new(-8.0, -8.0), Vec2::new(-4.0, -8.0)),
-                (Vec2::new(8.0, -4.0), Vec2::new(8.0, -8.0)),
-                (Vec2::new(8.0, -8.0), Vec2::new(4.0, -8.0)),
-                (Vec2::new(-8.0, 4.0), Vec2::new(-8.0, 8.0)),
-                (Vec2::new(-8.0, 8.0), Vec2::new(-4.0, 8.0)),
-                (Vec2::new(8.0, 4.0), Vec2::new(8.0, 8.0)),
-                (Vec2::new(8.0, 8.0), Vec2::new(4.0, 8.0)),
-            ] {
-                line(a, b);
-            }
-            painter.circle_stroke(c, 2.5, s);
-        }
-        "settings" => {
-            painter.circle_stroke(c, 4.0, s);
-            for i in 0..8 {
-                let v = Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
-                line(v * 6.0, v * 9.0);
-            }
-        }
-        "lock" => {
-            painter.rect_stroke(
-                Rect::from_center_size(c + Vec2::new(0.0, 3.0), Vec2::new(12.0, 10.0)),
-                2.0,
-                s,
-                egui::StrokeKind::Inside,
-            );
-            painter.add(egui::Shape::line(
-                vec![
-                    c + Vec2::new(-4.0, -2.0),
-                    c + Vec2::new(-4.0, -6.0),
-                    c + Vec2::new(-2.0, -9.0),
-                    c + Vec2::new(2.0, -9.0),
-                    c + Vec2::new(4.0, -6.0),
-                    c + Vec2::new(4.0, -2.0),
-                ],
-                s,
-            ));
-        }
-        "power" => {
-            painter.add(egui::Shape::line(
-                (0..=18)
-                    .map(|i| {
-                        let a = -std::f32::consts::PI * 0.28
-                            + i as f32 * std::f32::consts::TAU * 0.78 / 18.0;
-                        c + Vec2::new(a.sin() * 8.0, a.cos() * 8.0)
-                    })
-                    .collect(),
-                s,
-            ));
-            line(Vec2::new(0.0, -10.0), Vec2::new(0.0, 1.0));
-        }
-        "mode" => {
-            painter.add(egui::Shape::line(
-                (0..=12)
-                    .map(|i| {
-                        let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
-                        c + Vec2::new(a.cos() * 8.0, a.sin() * 8.0)
-                    })
-                    .collect(),
-                s,
-            ));
-            line(Vec2::ZERO, Vec2::new(5.0, -5.0));
-        }
-        "night" | "dark" => {
-            painter.circle_stroke(c, 8.0, s);
-            painter.circle_filled(c + Vec2::new(4.0, -4.0), 6.0, ui.visuals().window_fill);
-        }
-        "keyboard" => {
-            painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::new(18.0, 13.0)),
-                2.0,
-                s,
-                egui::StrokeKind::Inside,
-            );
-            for y in [-3.0, 1.0] {
-                for x in [-5.0, 0.0, 5.0] {
-                    painter.circle_filled(c + Vec2::new(x, y), 0.9, color);
-                }
-            }
-            line(Vec2::new(-5.0, 5.0), Vec2::new(5.0, 5.0));
-        }
-        "airplane" => {
-            painter.add(egui::Shape::line(
-                vec![
-                    c + Vec2::new(0.0, -10.0),
-                    c + Vec2::new(2.0, -2.0),
-                    c + Vec2::new(9.0, 3.0),
-                    c + Vec2::new(9.0, 5.0),
-                    c + Vec2::new(1.0, 3.0),
-                    c + Vec2::new(1.0, 8.0),
-                    c + Vec2::new(4.0, 10.0),
-                    c + Vec2::new(-4.0, 10.0),
-                    c + Vec2::new(-1.0, 8.0),
-                    c + Vec2::new(-1.0, 3.0),
-                    c + Vec2::new(-9.0, 5.0),
-                    c + Vec2::new(-9.0, 3.0),
-                    c + Vec2::new(-2.0, -2.0),
-                    c + Vec2::new(0.0, -10.0),
-                ],
-                s,
-            ));
-        }
-        "rotate" => {
-            painter.circle_stroke(c, 7.0, s);
-            line(Vec2::new(6.0, -5.0), Vec2::new(9.0, -5.0));
-            line(Vec2::new(9.0, -5.0), Vec2::new(8.0, -2.0));
-        }
-        "battery" | "battery-charging" => {
-            painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::new(15.0, 10.0)),
-                2.0,
-                s,
-                egui::StrokeKind::Inside,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(c + Vec2::new(8.0, -2.0), Vec2::new(2.0, 4.0)),
-                0.5,
-                color,
-            );
-        }
-        "check" => {
-            line(Vec2::new(-5.0, 0.0), Vec2::new(-1.0, 4.0));
-            line(Vec2::new(-1.0, 4.0), Vec2::new(6.0, -5.0));
-        }
-        "secure" => {
-            painter.rect_stroke(
-                Rect::from_center_size(c + Vec2::new(0.0, 2.0), Vec2::new(8.0, 7.0)),
-                1.0,
-                s,
-                egui::StrokeKind::Inside,
-            );
-            painter.add(egui::Shape::line(
-                (0..=8)
-                    .map(|i| {
-                        let angle = std::f32::consts::PI + i as f32 * std::f32::consts::PI / 8.0;
-                        c + Vec2::new(angle.cos() * 3.0, -2.0 + angle.sin() * 3.0)
-                    })
-                    .collect(),
-                s,
-            ));
-        }
-        _ => {}
+fn glyph(ui: &egui::Ui, name: &str, center: Pos2, color: egui::Color32) {
+    if let Some(glyph) = icons::Glyph::named(name) {
+        icons::paint(ui.painter(), glyph, center, 15.5, color);
     }
 }
 
-fn circle_button(
-    ui: &mut egui::Ui,
-    r: Rect,
-    id: &str,
-    tooltip: &str,
-    p: Palette,
-    symbols: &HashMap<&'static str, egui::TextureHandle>,
-) -> bool {
+fn circle_button(ui: &mut egui::Ui, r: Rect, id: &str, tooltip: &str, p: Palette) -> bool {
     let response = ui
         .interact(r, ui.id().with(id), Sense::click())
         .on_hover_text(tooltip)
@@ -565,7 +223,7 @@ fn circle_button(
             egui::Color32::from_rgb(0x2b, 0x2c, 0x31)
         },
     );
-    glyph(ui, symbols, id, r.center(), p.text);
+    glyph(ui, id, r.center(), p.text);
     response.clicked()
 }
 
@@ -632,24 +290,42 @@ fn thin_slider(
         state.last_sent_value = Some(rounded);
     }
     ui.data_mut(|d| d.insert_temp(key, state));
-    ui.painter().rect_filled(track, 2.5, p.track);
-    let fill = track.width() * state.value / max.max(1) as f32;
-    if fill > 0.0 {
-        ui.painter().rect_filled(
-            Rect::from_min_size(track.min, Vec2::new(fill, 5.0)),
-            2.5,
-            p.accent,
-        );
-    }
-    ui.painter().circle_filled(
-        Pos2::new(track.left() + fill, track.center().y),
-        if response.hovered() { 6.0 } else { 5.0 },
-        if enabled { p.text } else { p.faint },
+    paint_thin_slider(
+        ui.painter(),
+        track,
+        state.value / max.max(1) as f32,
+        response.hovered(),
+        enabled,
+        p,
     );
     (
         state.value,
         send.then_some((rounded, response.drag_stopped() || response.clicked())),
     )
+}
+
+pub(crate) fn paint_thin_slider(
+    painter: &egui::Painter,
+    track: Rect,
+    fraction: f32,
+    hovered: bool,
+    enabled: bool,
+    p: Palette,
+) {
+    painter.rect_filled(track, 2.5, p.track);
+    let fill = track.width() * fraction.clamp(0.0, 1.0);
+    if fill > 0.0 {
+        painter.rect_filled(
+            Rect::from_min_size(track.min, Vec2::new(fill, 5.0)),
+            2.5,
+            p.accent,
+        );
+    }
+    painter.circle_filled(
+        Pos2::new(track.left() + fill, track.center().y),
+        if hovered { 6.0 } else { 5.0 },
+        if enabled { p.text } else { p.faint },
+    );
 }
 
 fn quick_tile(
@@ -662,7 +338,6 @@ fn quick_tile(
     available: bool,
     drawer: bool,
     p: Palette,
-    symbols: &HashMap<&'static str, egui::TextureHandle>,
 ) -> (bool, bool) {
     let main = if drawer {
         Rect::from_min_max(r.min, Pos2::new(r.right() - 34.0, r.bottom()))
@@ -710,13 +385,7 @@ fn quick_tile(
     } else {
         p.text
     };
-    glyph(
-        ui,
-        symbols,
-        icon,
-        Pos2::new(main.left() + 18.0, main.center().y),
-        fg,
-    );
+    glyph(ui, icon, Pos2::new(main.left() + 18.0, main.center().y), fg);
     let text_top = if subtitle.is_some() {
         main.top() + 5.0
     } else {
@@ -775,12 +444,7 @@ fn quick_tile(
             side.top() + 7.0..=side.bottom() - 7.0,
             Stroke::new(1.0_f32, theme::palette::alpha(fg, 0.34)),
         );
-        let c = side.center();
-        let s = Stroke::new(1.35_f32, fg);
-        ui.painter()
-            .line_segment([c + Vec2::new(-2.0, -5.0), c + Vec2::new(3.0, 0.0)], s);
-        ui.painter()
-            .line_segment([c + Vec2::new(3.0, 0.0), c + Vec2::new(-2.0, 5.0)], s);
+        icons::paint(ui.painter(), icons::Glyph::Chevron, side.center(), 15.0, fg);
         open = hit.clicked();
     }
     (available && response.clicked(), open)
@@ -795,15 +459,14 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         let pill = Rect::from_min_size(r.min + Vec2::new(0.0, 2.0), Vec2::new(92.0, 34.0));
         ui.painter()
             .rect_filled(pill, 17.0, egui::Color32::from_rgb(0x2b, 0x2c, 0x31));
-        glyph(
-            ui,
-            data.symbols,
-            if b.charging {
-                "battery-charging"
-            } else {
-                "battery"
+        icons::paint(
+            ui.painter(),
+            icons::Glyph::Battery {
+                percent: b.percentage as f32,
+                charging: b.charging,
             },
             pill.min + Vec2::new(20.0, 17.0),
+            16.0,
             p.text,
         );
         percentage(
@@ -838,25 +501,17 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             Pos2::new(r.right() - 152.0 + i as f32 * 40.0, r.top() + 3.0),
             Vec2::splat(32.0),
         );
-        if circle_button(ui, area, id, tip, p, data.symbols) {
+        if circle_button(ui, area, id, tip, p) {
             let _ = data.status_commands.send(request);
         }
     }
     let volume = &data.status.volume;
     let pct_width = percentage_width(ui, QUICK_BODY, p.text);
-    for (y, id, icon, current, max, enabled) in [
-        (
-            47.0,
-            "volume",
-            if volume.muted { "muted" } else { "speaker" },
-            volume.percent,
-            150,
-            volume.available,
-        ),
+    for (y, id, current, max, enabled) in [
+        (47.0, "volume", volume.percent, 150, volume.available),
         (
             89.0,
             "brightness",
-            "sun",
             data.status.brightness.unwrap_or(0),
             100,
             data.status.brightness.is_some(),
@@ -879,13 +534,6 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             } else {
                 "Screen brightness"
             });
-        glyph(
-            ui,
-            data.symbols,
-            icon,
-            button.center(),
-            if enabled { p.text } else { p.faint },
-        );
         if hit.clicked() {
             let _ = data.status_commands.send(status::Request::ToggleMute);
         }
@@ -895,6 +543,21 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         );
         let (value, changed) =
             thin_slider(ui, track, id, current, max, enabled, id == "brightness", p);
+        let glyph = if id == "volume" {
+            icons::Glyph::Speaker {
+                percent: value.round() as u8,
+                muted: volume.muted || !volume.available,
+            }
+        } else {
+            icons::Glyph::Sun
+        };
+        icons::paint(
+            ui.painter(),
+            glyph,
+            button.center(),
+            15.5,
+            if enabled { p.text } else { p.faint },
+        );
         if let Some((value, final_change)) = changed {
             let request = if id == "volume" {
                 status::Request::SetVolume(value)
@@ -1050,18 +713,8 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
                 ),
             Vec2::new(w, 48.0),
         );
-        let (clicked, open) = quick_tile(
-            ui,
-            tile,
-            name,
-            subtitle,
-            icon,
-            active,
-            available,
-            drawer,
-            p,
-            data.symbols,
-        );
+        let (clicked, open) =
+            quick_tile(ui, tile, name, subtitle, icon, active, available, drawer, p);
         if open {
             ui.data_mut(|d| {
                 d.insert_temp(
@@ -1132,7 +785,7 @@ fn quick_drawer(
     let badge = Pos2::new(r.left() + 27.0, r.top() + 24.0);
     ui.painter()
         .circle_filled(badge, 15.0, egui::Color32::from_rgb(0x34, 0x35, 0x3b));
-    glyph(ui, data.symbols, icon, badge, p.text);
+    glyph(ui, icon, badge, p.text);
     label(
         ui,
         Rect::from_min_size(
@@ -1284,44 +937,13 @@ fn quick_drawer(
                     };
                     glyph(
                         ui,
-                        data.symbols,
                         icon_name,
                         Pos2::new(area.left() + 17.0, area.center().y),
                         p.text,
                     );
                     if entry.secured {
                         let lock = Pos2::new(area.left() + 37.0, area.center().y);
-                        if let Some(texture) = data.symbols.get("secure") {
-                            ui.painter().image(
-                                texture.id(),
-                                Rect::from_center_size(lock, Vec2::splat(11.0)),
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                p.dim,
-                            );
-                        } else {
-                            ui.painter().rect_stroke(
-                                Rect::from_center_size(
-                                    lock + Vec2::new(0.0, 2.0),
-                                    Vec2::new(7.0, 6.0),
-                                ),
-                                1.0,
-                                Stroke::new(1.0_f32, p.dim),
-                                egui::StrokeKind::Inside,
-                            );
-                            ui.painter().line_segment(
-                                [lock + Vec2::new(-2.0, -1.0), lock + Vec2::new(-2.0, -4.0)],
-                                Stroke::new(1.0_f32, p.dim),
-                            );
-                            ui.painter().line_segment(
-                                [lock + Vec2::new(2.0, -1.0), lock + Vec2::new(2.0, -4.0)],
-                                Stroke::new(1.0_f32, p.dim),
-                            );
-                            ui.painter().hline(
-                                lock.x - 2.0..=lock.x + 2.0,
-                                lock.y - 4.0,
-                                Stroke::new(1.0_f32, p.dim),
-                            );
-                        }
+                        icons::paint(ui.painter(), icons::Glyph::Lock, lock, 15.0, p.dim);
                     }
                     let name_left = area.left() + if entry.secured { 49.0 } else { 38.0 };
                     let name_right = area.right() - if entry.active { 30.0 } else { 8.0 };
@@ -1356,7 +978,6 @@ fn quick_drawer(
                     if entry.active {
                         glyph(
                             ui,
-                            data.symbols,
                             "check",
                             Pos2::new(area.right() - 17.0, area.center().y),
                             p.text,
@@ -2167,7 +1788,6 @@ mod tests {
                                 true,
                                 true,
                                 Palette::for_appearance(&Appearance::default(), 1.0),
-                                &HashMap::new(),
                             );
                             if pressed == Some(false) {
                                 result = hit;
@@ -2240,7 +1860,6 @@ mod tests {
                             launch_htop: &mut launch_htop,
                             status_commands: &status_tx,
                             media_commands: &media_tx,
-                            symbols: &HashMap::new(),
                         },
                         true,
                         true,
@@ -2305,7 +1924,6 @@ mod tests {
                             launch_htop: &mut launch_htop,
                             status_commands: &status_tx,
                             media_commands: &media_tx,
-                            symbols: &HashMap::new(),
                         },
                         true,
                         true,
@@ -2384,7 +2002,6 @@ mod tests {
                                 launch_htop: &mut launch_htop,
                                 status_commands: &status_tx,
                                 media_commands: &media_tx,
-                                symbols: &HashMap::new(),
                             },
                             true,
                             true,
@@ -2455,7 +2072,6 @@ mod tests {
                                     launch_htop: &mut launch_htop,
                                     status_commands: &status_tx,
                                     media_commands: &media_tx,
-                                    symbols: &HashMap::new(),
                                 },
                                 true,
                                 true,
@@ -2530,7 +2146,6 @@ mod tests {
                                 launch_htop: launch,
                                 status_commands: &status_tx,
                                 media_commands: &media_tx,
-                                symbols: &HashMap::new(),
                             },
                             true,
                             true,

@@ -44,7 +44,7 @@ rectangle "khoai-bar" {
   usecase "Inspect and toggle Wi-Fi" as Wifi
   usecase "Control Bluetooth" as Bluetooth
   usecase "Control audio volume" as Volume
-  usecase "Show Volume OSD" as VolumeOsd
+  usecase "Expand Status pill for volume" as VolumeOsd
   usecase "Restore Quick Settings values" as RestoreStatus
   usecase "Toggle Khoai Fish" as ToggleFish
   usecase "Expand Date and Time card" as Dashboard

@@ -9,6 +9,7 @@ use crate::theme::{
 };
 use crate::ui::cards;
 use crate::ui::dashboard::{self, DashboardState};
+use crate::ui::icons::{self, Glyph};
 use crate::ui::settings::{self, Action, PanelState};
 use chrono::Local;
 use eframe::egui::{
@@ -40,7 +41,7 @@ struct ClosingCard {
 struct VolumeOsd {
     percent: u8,
     changed_at: Instant,
-    opened_at: Instant,
+    dragging: bool,
     last_sent_at: Instant,
     last_sent_percent: u8,
 }
@@ -202,6 +203,9 @@ const DOCK_INSET: f32 = 10.0;
 const DOCK_ICON_GAP: f32 = 8.0;
 const STATUS_SPACING: f32 = 7.0;
 const STATUS_ICON_WIDTH: f32 = 19.0;
+const STATUS_OSD_HEIGHT: f32 = 34.0;
+const STATUS_OSD_TOP_INSET: f32 = 8.0;
+const STATUS_OSD_HOLD: Duration = Duration::from_millis(1500);
 const GRID_WIDTH: f32 = 40.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -236,14 +240,13 @@ pub struct BarApp {
     status_snapshot: status::Snapshot,
     status_card_open: bool,
     volume_osd: Option<VolumeOsd>,
+    volume_osd_height: Animated,
     fish_receiver: mpsc::Receiver<bool>,
     fish_request: mpsc::Sender<fish::Request>,
     fish_running: bool,
     app_catalog: apps::Catalog,
     dock_apps: Vec<apps::App>,
     icon_cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
-    symbol_receiver: mpsc::Receiver<cards::SymbolicImage>,
-    symbols: HashMap<&'static str, egui::TextureHandle>,
     dashboard: Arc<Mutex<DashboardState>>,
     attached: bool,
     last_config_poll: Instant,
@@ -282,6 +285,10 @@ impl BarApp {
         process_view_active: Arc<AtomicBool>,
         ctx: egui::Context,
     ) -> Self {
+        ctx.tessellation_options_mut(|options| {
+            options.feathering = true;
+            options.feathering_size_in_pixels = 1.0;
+        });
         let now = Instant::now();
         let (media_receiver, media_commands) = media::spawn();
         let (art_requests, art_receiver) = media::spawn_art();
@@ -292,7 +299,6 @@ impl BarApp {
             config.current.modules.khoai_fish.enabled,
         );
         let app_catalog = apps::Catalog::load();
-        let symbol_receiver = cards::spawn_symbols();
         Self {
             panel: Arc::new(Mutex::new(PanelState::new(config.current.clone()))),
             panel_revision: 0,
@@ -321,14 +327,13 @@ impl BarApp {
             status_snapshot: status::load_cached_snapshot(),
             status_card_open: false,
             volume_osd: None,
+            volume_osd_height: Animated::new(0.0),
             fish_receiver: wake_receiver(fish_receiver, ctx.clone()),
             fish_request,
             fish_running: false,
             app_catalog,
             dock_apps: Vec::new(),
             icon_cache: HashMap::new(),
-            symbol_receiver: wake_receiver(symbol_receiver, ctx),
-            symbols: HashMap::new(),
             attached: false,
             last_config_poll: now,
             last_window_poll: now,
@@ -357,15 +362,6 @@ impl BarApp {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
-        while let Ok(icon) = self.symbol_receiver.try_recv() {
-            let image = egui::ColorImage::from_rgba_unmultiplied(icon.size, &icon.rgba);
-            let texture = ctx.load_texture(
-                format!("quick-symbol-{}", icon.name),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
-            self.symbols.insert(icon.name, texture);
-        }
         while let Ok(snapshot) = self.stats_receiver.try_recv() {
             self.snapshot = snapshot;
         }
@@ -831,107 +827,43 @@ impl BarApp {
         }
     }
 
-    fn paint_status(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, accent: Color32) {
+    fn paint_status(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, _accent: Color32) {
         let painter = ui.painter();
         let center_y = rect.center().y;
         let font = FontId::proportional(STATUS_FONT_SIZE);
         let controls = self.status_controls(rect);
         for (kind, area) in &controls {
-            let center = area.center();
-            match kind {
-                StatusControl::Wifi => {
-                    let icon = match self.status_snapshot.wifi.signal {
-                        0..=24 => "wifi-weak",
-                        25..=49 => "wifi-ok",
-                        50..=74 => "wifi-good",
-                        _ => "wifi",
-                    };
-                    if !cards::paint_symbol(
-                        painter,
-                        &self.symbols,
-                        icon,
-                        Rect::from_center_size(center, Vec2::splat(15.0)),
-                        text_color,
-                    ) {
-                        paint_wifi(
-                            painter,
-                            center,
-                            &self.status_snapshot.wifi,
-                            text_color,
-                            accent,
-                        );
-                    }
-                }
-                StatusControl::Bluetooth => {
-                    if !cards::paint_symbol(
-                        painter,
-                        &self.symbols,
-                        "bluetooth",
-                        Rect::from_center_size(center, Vec2::splat(15.0)),
-                        text_color,
-                    ) {
-                        paint_bluetooth(
-                            painter,
-                            center,
-                            &self.status_snapshot.bluetooth,
-                            text_color,
-                            accent,
-                        );
-                    }
-                }
-                StatusControl::Volume => {
-                    paint_speaker(
-                        painter,
-                        center,
-                        &self.status_snapshot.volume,
-                        text_color,
-                        accent,
-                    );
-                }
-            }
+            let glyph = match kind {
+                StatusControl::Wifi => Glyph::Wifi(self.status_snapshot.wifi.signal),
+                StatusControl::Bluetooth => Glyph::Bluetooth,
+                StatusControl::Volume => Glyph::Speaker {
+                    percent: self
+                        .volume_osd
+                        .map_or(self.status_snapshot.volume.percent, |osd| osd.percent),
+                    muted: self
+                        .volume_osd
+                        .map_or(self.status_snapshot.volume.muted, |osd| osd.percent == 0)
+                        || !self.status_snapshot.volume.available,
+                },
+            };
+            icons::paint(painter, glyph, area.center(), 16.0, text_color);
         }
         if let Some(battery) = self.battery_data() {
             let x = controls
                 .last()
                 .map_or(rect.left() + STATUS_INSET, |(_, area)| area.right())
                 + STATUS_SPACING;
-            let icon = if battery.charging {
-                "battery-charging"
-            } else {
-                "battery"
-            };
             let center = Pos2::new(x + STATUS_ICON_WIDTH / 2.0, center_y);
-            if !cards::paint_symbol(
+            icons::paint(
                 painter,
-                &self.symbols,
-                icon,
-                Rect::from_center_size(center, Vec2::splat(15.0)),
+                Glyph::Battery {
+                    percent: battery.percentage as f32,
+                    charging: battery.charging,
+                },
+                center,
+                16.0,
                 text_color,
-            ) {
-                let outline = Rect::from_center_size(center, Vec2::new(15.0, 10.0));
-                painter.rect_stroke(
-                    outline,
-                    2.0,
-                    Stroke::new(1.2_f32, text_color),
-                    StrokeKind::Inside,
-                );
-                painter.rect_filled(
-                    Rect::from_min_size(
-                        Pos2::new(outline.right(), center_y - 2.0),
-                        Vec2::new(2.0, 4.0),
-                    ),
-                    0.5,
-                    text_color,
-                );
-                painter.rect_filled(
-                    Rect::from_min_size(
-                        outline.min + Vec2::new(2.0, 2.0),
-                        Vec2::new(11.0 * battery.percentage as f32 / 100.0, 6.0),
-                    ),
-                    1.0,
-                    accent,
-                );
-            }
+            );
             let x = x + BATTERY_ADVANCE;
             let width = painter
                 .layout_no_wrap("100%".into(), font.clone(), text_color)
@@ -947,108 +879,61 @@ impl BarApp {
         }
     }
 
-    fn paint_volume_osd(
+    fn paint_volume_slider(
         &mut self,
         ui: &egui::Ui,
         rect: Rect,
+        row_top: f32,
         mut osd: VolumeOsd,
         now: Instant,
-        text: Color32,
-        accent: Color32,
+        palette: Palette,
     ) {
-        let age = now.saturating_duration_since(osd.changed_at).as_secs_f32();
-        let opacity = if age <= 1.1 { 1.0 } else { (1.5 - age) / 0.4 }.clamp(0.0, 1.0);
-        if opacity <= 0.0 {
+        let strip = Rect::from_min_max(rect.min, Pos2::new(rect.right(), row_top));
+        if strip.height() < 8.0 {
             return;
         }
-        if ui
-            .interact(rect, Id::new("volume-osd-hover"), Sense::hover())
-            .hovered()
-        {
-            osd.changed_at = now;
-            self.volume_osd = Some(osd);
-        }
+        let top_inner_edge = (strip.top() + STATUS_OSD_TOP_INSET).min(row_top);
+        let slider_center_y = (top_inner_edge + row_top) / 2.0;
         let track = Rect::from_center_size(
-            Pos2::new(
-                (rect.left() + 51.0 + rect.right() - 14.0) / 2.0,
-                rect.center().y,
-            ),
-            Vec2::new((rect.width() - 65.0).max(1.0), 5.0),
+            Pos2::new(strip.center().x, slider_center_y),
+            Vec2::new((rect.width() - STATUS_INSET * 2.0).max(1.0), 5.0),
         );
-        if rect.width() >= 150.0 {
-            let response = ui
-                .interact(
-                    track.expand2(Vec2::new(5.0, 13.0)),
-                    Id::new("volume-osd-slider"),
-                    Sense::click_and_drag(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.dragged() || response.drag_stopped() || response.clicked() {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    osd.percent = (((pos.x - track.left()) / track.width()) * 100.0)
-                        .round()
-                        .clamp(0.0, 100.0) as u8;
-                    osd.changed_at = now;
-                    if osd.percent != osd.last_sent_percent
-                        && (response.drag_stopped()
-                            || response.clicked()
-                            || now.saturating_duration_since(osd.last_sent_at)
-                                >= Duration::from_millis(100))
-                    {
-                        let _ = self
-                            .status_commands
-                            .send(status::Request::SetVolume(osd.percent));
-                        osd.last_sent_at = now;
-                        osd.last_sent_percent = osd.percent;
-                    }
-                    self.volume_osd = Some(osd);
+        let response = ui
+            .interact(
+                track.expand2(Vec2::new(5.0, 13.0)).intersect(strip),
+                Id::new("volume-osd-slider"),
+                Sense::click_and_drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.dragged() || response.drag_stopped() || response.clicked() {
+            osd.changed_at = now;
+            osd.dragging = response.dragged();
+            if let Some(pos) = response.interact_pointer_pos() {
+                osd.percent = (((pos.x - track.left()) / track.width()) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8;
+                if osd.percent != osd.last_sent_percent
+                    && (response.drag_stopped()
+                        || response.clicked()
+                        || now.saturating_duration_since(osd.last_sent_at)
+                            >= Duration::from_millis(100))
+                {
+                    let _ = self
+                        .status_commands
+                        .send(status::Request::SetVolume(osd.percent));
+                    osd.last_sent_at = now;
+                    osd.last_sent_percent = osd.percent;
                 }
             }
+            self.volume_osd = Some(osd);
         }
-        let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            rect.height() / 2.0,
-            with_alpha(Color32::from_rgb(0x25, 0x26, 0x2c), opacity),
-        );
-        painter.rect_stroke(
-            rect,
-            rect.height() / 2.0,
-            Stroke::new(
-                1.0_f32,
-                with_alpha(Color32::from_rgb(0x54, 0x56, 0x60), opacity * 0.7),
-            ),
-            StrokeKind::Inside,
-        );
-        let center = Pos2::new(rect.left() + 23.0, rect.center().y);
-        paint_speaker(
-            painter,
-            center,
-            &status::VolumeStatus {
-                available: true,
-                muted: osd.percent == 0,
-                percent: osd.percent,
-            },
-            with_alpha(text, opacity),
-            with_alpha(accent, opacity),
-        );
-        painter.rect_filled(
+        cards::paint_thin_slider(
+            &ui.painter().with_clip_rect(strip),
             track,
-            2.5,
-            with_alpha(Color32::from_rgb(0x54, 0x56, 0x60), opacity),
-        );
-        let fill = track.width() * osd.percent as f32 / 100.0;
-        if fill > 0.0 {
-            painter.rect_filled(
-                Rect::from_min_size(track.min, Vec2::new(fill, track.height())),
-                2.5,
-                with_alpha(accent, opacity),
-            );
-        }
-        painter.circle_filled(
-            Pos2::new(track.left() + fill, track.center().y),
-            4.5,
-            with_alpha(text, opacity),
+            osd.percent as f32 / 100.0,
+            response.hovered(),
+            true,
+            palette,
         );
     }
 
@@ -1197,6 +1082,7 @@ impl BarApp {
         ctx: &egui::Context,
         islands: &[Island],
         cards: &[Rect],
+        status_osd_rect: Option<Rect>,
         slide_y: f32,
         viewport_height: f32,
     ) {
@@ -1209,7 +1095,13 @@ impl BarApp {
         } else {
             islands
                 .iter()
-                .map(|island| island.rect)
+                .map(|island| {
+                    if island.id == "system_stats" {
+                        status_osd_rect.unwrap_or(island.rect)
+                    } else {
+                        island.rect
+                    }
+                })
                 .chain(cards.iter().copied())
                 .filter_map(|rect| {
                     let stationary = rect.translate(Vec2::new(0.0, -slide_y));
@@ -1417,12 +1309,25 @@ impl eframe::App for BarApp {
             }
             dashboard.open
         };
-        if (card_open && active_card == "system_stats")
-            || self.volume_osd.is_some_and(|osd| {
-                now.saturating_duration_since(osd.changed_at) >= Duration::from_millis(1500)
-            })
-        {
+        if card_open && active_card == "system_stats" {
             self.volume_osd = None;
+            self.volume_osd_height.set(0.0);
+        } else {
+            let open = self.volume_osd.is_some_and(|osd| {
+                (osd.dragging && ctx.input(|input| input.pointer.primary_down()))
+                    || now.saturating_duration_since(osd.changed_at) < STATUS_OSD_HOLD
+            });
+            let target = if open { STATUS_OSD_HEIGHT } else { 0.0 };
+            if self.volume_osd_height.target() != target {
+                self.volume_osd_height.go(
+                    now,
+                    target,
+                    Some(if open { motion::PANEL } else { motion::RETREAT }),
+                );
+            }
+            if !open && self.volume_osd_height.settled(now) {
+                self.volume_osd = None;
+            }
         }
         if active_card != "system_stats" || !card_open {
             cards::reset_quick_view(ctx);
@@ -1764,7 +1669,6 @@ impl eframe::App for BarApp {
                                     launch_htop: &mut launch_htop,
                                     status_commands: &self.status_commands,
                                     media_commands: &self.media_commands,
-                                    symbols: &self.symbols,
                                 },
                                 false,
                                 false,
@@ -1780,11 +1684,14 @@ impl eframe::App for BarApp {
                     );
                 }
                 for island in &islands {
-                    let rect = if island.id == active_card {
-                        card.unwrap_or(island.rect)
-                    } else {
-                        island.rect
-                    };
+                    let rect =
+                        if island.id == active_card && (card_open || self.card_progress > 0.0) {
+                            card.unwrap_or(island.rect)
+                        } else if island.id == "system_stats" {
+                            expanded_status_rect(island.rect, self.volume_osd_height.value(now))
+                        } else {
+                            island.rect
+                        };
                     let radius = if island.id == "manual_toggle" || island.id == "settings" {
                         bar_height / 2.0
                     } else if island.id == active_card {
@@ -1849,34 +1756,6 @@ impl eframe::App for BarApp {
                         } else {
                             response
                         }
-                    } else if island.id == "system_stats" {
-                        let hovered = response.hover_pos().and_then(|pos| {
-                            self.status_controls(island.rect)
-                                .into_iter()
-                                .find(|(_, area)| area.contains(pos))
-                                .map(|(kind, _)| kind)
-                        });
-                        match hovered {
-                            Some(StatusControl::Wifi) => {
-                                response.on_hover_text(if self.status_snapshot.wifi.connected {
-                                    self.status_snapshot.wifi.ssid.as_str()
-                                } else {
-                                    "Wi-Fi disconnected"
-                                })
-                            }
-                            Some(StatusControl::Bluetooth) => response.on_hover_text(
-                                self.status_snapshot.bluetooth.device.as_deref().unwrap_or(
-                                    if self.status_snapshot.bluetooth.enabled {
-                                        "Bluetooth on"
-                                    } else {
-                                        "Bluetooth off"
-                                    },
-                                ),
-                            ),
-                            Some(StatusControl::Volume) => response
-                                .on_hover_text("Open Quick Settings; scroll to adjust volume"),
-                            None => response,
-                        }
                     } else {
                         response
                     };
@@ -1900,10 +1779,17 @@ impl eframe::App for BarApp {
                             self.volume_osd = Some(VolumeOsd {
                                 percent,
                                 changed_at: now,
-                                opened_at: self.volume_osd.map_or(now, |osd| osd.opened_at),
+                                dragging: false,
                                 last_sent_at: now,
                                 last_sent_percent: percent,
                             });
+                            if self.volume_osd_height.target() != STATUS_OSD_HEIGHT {
+                                self.volume_osd_height.go(
+                                    now,
+                                    STATUS_OSD_HEIGHT,
+                                    Some(motion::PANEL),
+                                );
+                            }
                             let _ = self.status_commands.send(status::Request::AdjustVolume(
                                 if scroll > 0.0 { 5 } else { -5 },
                             ));
@@ -1925,8 +1811,12 @@ impl eframe::App for BarApp {
                         && response
                             .hover_pos()
                             .is_some_and(|pos| dock_grid_rect(island.rect).contains(pos));
-                    let paint_rect = if island.id == active_card {
+                    let expanded_card =
+                        island.id == active_card && (card_open || self.card_progress > 0.0);
+                    let paint_rect = if expanded_card {
                         card.unwrap_or(island.rect)
+                    } else if island.id == "system_stats" {
+                        expanded_status_rect(island.rect, self.volume_osd_height.value(now))
                     } else {
                         island.rect
                     };
@@ -1948,8 +1838,6 @@ impl eframe::App for BarApp {
                             0.0
                         },
                     );
-                    let expanded_card =
-                        island.id == active_card && (card_open || self.card_progress > 0.0);
                     glass::fill(ui.painter(), paint_rect, radius, &surface);
                     if island.id == "media" {
                         let visual = if expanded_card {
@@ -2233,7 +2121,6 @@ impl eframe::App for BarApp {
                                         launch_htop: &mut launch_htop,
                                         status_commands: &self.status_commands,
                                         media_commands: &self.media_commands,
-                                        symbols: &self.symbols,
                                     },
                                     card_open
                                         && !dismissed_by_raw
@@ -2257,41 +2144,38 @@ impl eframe::App for BarApp {
                 if let Some(osd) = self.volume_osd {
                     if let Some(status) = islands.iter().find(|island| island.id == "system_stats")
                     {
-                        self.paint_volume_osd(
-                            ui,
-                            volume_osd_rect(
-                                status.rect,
-                                screen_width,
-                                appearance.edge_margin,
+                        if !(active_card == "system_stats"
+                            && (card_open || self.card_progress > 0.0))
+                        {
+                            self.paint_volume_slider(
+                                ui,
+                                expanded_status_rect(
+                                    status.rect,
+                                    self.volume_osd_height.value(now),
+                                ),
+                                status.rect.top(),
                                 osd,
                                 now,
-                            ),
-                            osd,
-                            now,
-                            text,
-                            accent,
-                        );
+                                palette,
+                            );
+                        }
                     }
                 }
                 let mut card_rects: Vec<Rect> =
                     closing_rects.iter().map(|(_, rect, _)| *rect).collect();
                 card_rects.extend(card.filter(|_| self.card_progress > 0.0));
-                if let Some(osd) = self.volume_osd {
-                    if let Some(status) = islands.iter().find(|island| island.id == "system_stats")
-                    {
-                        card_rects.push(volume_osd_rect(
-                            status.rect,
-                            screen_width,
-                            appearance.edge_margin,
-                            osd,
-                            now,
-                        ));
-                    }
-                }
+                let status_osd_rect = islands
+                    .iter()
+                    .find(|island| island.id == "system_stats")
+                    .filter(|_| self.volume_osd_height.value(now) > 0.0)
+                    .map(|island| {
+                        expanded_status_rect(island.rect, self.volume_osd_height.value(now))
+                    });
                 self.update_input_shape(
                     ctx,
                     &islands,
                     &card_rects,
+                    status_osd_rect,
                     eased * height,
                     viewport_height,
                 );
@@ -2339,9 +2223,7 @@ impl eframe::App for BarApp {
         }
         let animation_active = self.hidden != target
             || !self.closing_cards.is_empty()
-            || self.volume_osd.is_some_and(|osd| {
-                now.saturating_duration_since(osd.opened_at) < Duration::from_millis(180)
-            })
+            || !self.volume_osd_height.settled(now)
             || self
                 .card_morph
                 .as_ref()
@@ -2360,12 +2242,9 @@ impl eframe::App for BarApp {
         }
         if let Some(osd) = self.volume_osd {
             let age = now.saturating_duration_since(osd.changed_at);
-            let osd_delay = if age < Duration::from_millis(1100) {
-                Duration::from_millis(1100) - age
-            } else {
-                Duration::from_millis(16)
-            };
-            next_repaint = next_repaint.min(osd_delay);
+            if age < STATUS_OSD_HOLD {
+                next_repaint = next_repaint.min(STATUS_OSD_HOLD - age);
+            }
         }
         ctx.request_repaint_after(if animation_active {
             Duration::from_millis(16)
@@ -2783,143 +2662,13 @@ fn paint_cpu(painter: &egui::Painter, center: Pos2, color: Color32) {
     }
 }
 
-fn paint_wifi(
-    painter: &egui::Painter,
-    center: Pos2,
-    wifi: &status::WifiStatus,
-    color: Color32,
-    accent: Color32,
-) {
-    for (radius, threshold) in [(3.5, 1), (6.5, 35), (10.0, 70)] {
-        let tint = if wifi.connected && wifi.signal >= threshold {
-            accent
-        } else {
-            with_alpha(color, 0.25)
-        };
-        let points: Vec<Pos2> = (0..=12)
-            .map(|i| {
-                let angle = std::f32::consts::PI * (1.25 + i as f32 / 12.0 * 0.5);
-                Pos2::new(
-                    center.x + radius * angle.cos(),
-                    center.y + 4.0 + radius * angle.sin(),
-                )
-            })
-            .collect();
-        painter.add(egui::Shape::line(points, Stroke::new(1.6_f32, tint)));
-    }
-    painter.circle_filled(
-        center + Vec2::new(0.0, 4.0),
-        1.7,
-        if wifi.connected {
-            accent
-        } else {
-            with_alpha(color, 0.35)
-        },
-    );
-}
-
-fn paint_bluetooth(
-    painter: &egui::Painter,
-    center: Pos2,
-    bluetooth: &status::BluetoothStatus,
-    color: Color32,
-    accent: Color32,
-) {
-    let tint = if bluetooth.enabled {
-        accent
-    } else {
-        with_alpha(color, 0.35)
-    };
-    let points = [
-        center + Vec2::new(-5.0, -6.0),
-        center + Vec2::new(4.0, 4.0),
-        center + Vec2::new(0.0, 8.0),
-        center + Vec2::new(0.0, -8.0),
-        center + Vec2::new(4.0, -4.0),
-        center + Vec2::new(-5.0, 6.0),
-    ];
-    painter.add(egui::Shape::line(
-        points.to_vec(),
-        Stroke::new(1.5_f32, tint),
-    ));
-    if bluetooth.device.is_some() {
-        painter.circle_filled(center + Vec2::new(7.0, 7.0), 2.0, accent);
-    }
-}
-
-fn paint_speaker(
-    painter: &egui::Painter,
-    center: Pos2,
-    volume: &status::VolumeStatus,
-    color: Color32,
-    accent: Color32,
-) {
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            center + Vec2::new(-7.0, -2.4),
-            center + Vec2::new(-4.0, -2.4),
-            center + Vec2::new(0.0, -5.5),
-            center + Vec2::new(0.0, 5.5),
-            center + Vec2::new(-4.0, 2.4),
-            center + Vec2::new(-7.0, 2.4),
-        ],
-        color,
-        Stroke::NONE,
-    ));
-    if volume.muted || !volume.available {
-        painter.line_segment(
-            [center + Vec2::new(3.0, -4.0), center + Vec2::new(8.0, 4.0)],
-            Stroke::new(1.25_f32, color),
-        );
-    } else if volume.percent == 0 {
-        painter.line_segment(
-            [center + Vec2::new(3.0, -4.0), center + Vec2::new(8.0, 4.0)],
-            Stroke::new(1.25_f32, color),
-        );
-    } else {
-        let level = (volume.percent.min(100) as f32 / 100.0 * 3.0).clamp(0.0, 3.0);
-        for (index, radius) in [3.0_f32, 5.2, 7.4].into_iter().enumerate() {
-            let opacity = ((level - index as f32) * 3.0).clamp(0.0, 1.0);
-            let arc_color = Color32::from_rgba_unmultiplied(
-                accent.r(),
-                accent.g(),
-                accent.b(),
-                (accent.a() as f32 * opacity).round() as u8,
-            );
-            let points = (0..=10)
-                .map(|step| {
-                    let angle = (-0.82 + 1.64 * step as f32 / 10.0) as f32;
-                    center + Vec2::new(0.5 + radius * angle.cos(), radius * angle.sin())
-                })
-                .collect();
-            painter.add(egui::Shape::line(points, Stroke::new(1.15_f32, arc_color)));
-        }
-    }
-}
-
-fn volume_osd_rect(
-    status: Rect,
-    screen_width: f32,
-    edge_margin: f32,
-    osd: VolumeOsd,
-    now: Instant,
-) -> Rect {
-    let progress = motion::ease_out_cubic(
-        (now.saturating_duration_since(osd.opened_at).as_secs_f32() / 0.18).clamp(0.0, 1.0),
-    );
-    let width = 70.0 + 98.0 * progress;
-    let height = 24.0 + 10.0 * progress;
-    let center_x = if screen_width >= width + edge_margin * 2.0 {
-        status.center().x.clamp(
-            edge_margin + width / 2.0,
-            screen_width - edge_margin - width / 2.0,
-        )
-    } else {
-        screen_width / 2.0
-    };
-    Rect::from_center_size(
-        Pos2::new(center_x, status.top() - 12.0 - height / 2.0),
-        Vec2::new(width, height),
+fn expanded_status_rect(status: Rect, extra_height: f32) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(
+            status.left(),
+            (status.top() - extra_height.max(0.0)).max(0.0),
+        ),
+        status.max,
     )
 }
 

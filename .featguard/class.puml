@@ -267,8 +267,7 @@ class BarApp {
   +process_view_active: AtomicBool
   +status_card_open: bool
   +volume_osd: Option<VolumeOsd>
-  +symbol_receiver: Receiver<SymbolicImage>
-  +symbols: HashMap<String, TextureHandle>
+  +volume_osd_height: Animated
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)
   +update(context, frame)
@@ -294,7 +293,7 @@ enum TelemetryView {
 class VolumeOsd {
   +percent: u8
   +changed_at: Instant
-  +opened_at: Instant
+  +dragging: bool
   +last_sent_at: Instant
   +last_sent_percent: u8
 }
@@ -470,14 +469,7 @@ Palette ..> Appearance
 class "Expanded cards renderer" as Cards {
   +height(id): f32
   +quick_height(context, status): f32
-  +spawn_symbols(): Receiver<SymbolicImage>
-  +paint_symbol(painter, symbols, name, rect, color): bool
   +show(ui, id, card, width, palette, data, interactive, scroll_ready)
-}
-class SymbolicImage {
-  +name: String
-  +size: [usize; 2]
-  +rgba: Vec<u8>
 }
 class MediaTextTransition {
   +old_title: Option<String>
@@ -502,8 +494,6 @@ class CardData {
   +launch_htop: bool
 }
 BarApp ..> Cards
-BarApp *-- SymbolicImage
-Cards ..> SymbolicImage
 Cards --> CardData
 Cards --> QuickView
 CardData --> TelemetryView
@@ -512,4 +502,29 @@ MediaSwitch ..> MediaEase
 Cards ..> DesktopStatus
 Cards ..> Mpris
 Cards ..> Palette
+class "ui::icons" as OutlinePainter {
+  +paint(painter, glyph, center, size, color)
+}
+enum Glyph {
+  Battery(percent, charging)
+  Speaker(percent, muted)
+  Sun
+  Screenshot
+  Settings
+  Lock
+  Power
+  Wifi(signal)
+  Bluetooth
+  Gauge
+  NightLight
+  DarkStyle
+  Keyboard
+  Airplane
+  Rotate
+  Chevron
+  Check
+}
+BarApp ..> OutlinePainter
+Cards ..> OutlinePainter
+OutlinePainter --> Glyph
 @enduml

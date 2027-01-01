@@ -1,6 +1,7 @@
 pub mod bar;
 pub mod cards;
 pub mod dashboard;
+pub mod icons;
 pub mod settings;
 
 pub fn configure_fonts(ctx: &eframe::egui::Context) {

@@ -9,7 +9,7 @@ start
 :Publish connected status, nearby networks, paired devices, and supported controls;
 :Mark compact or detailed values ready after the corresponding refresh;
 :Atomically save the current compact and expanded control snapshot after changes;
-:Paint connected Wi-Fi, connected Bluetooth, volume, then battery in the compact Status pill using the shared native symbols;
+:Paint connected Wi-Fi, connected Bluetooth, volume, then battery in the compact Status pill using shared outline painter glyphs;
 if (Wi-Fi connected?) then (yes)
   :Paint Wi-Fi icon;
 endif
@@ -18,8 +18,8 @@ if (Bluetooth device connected?) then (yes)
 endif
 :Center the collapsed battery percentage and expanded percentages in measured 100% cells;
 :Click the status pill to expand the shared five-spring card;
-:Paint compact battery header and circular screenshot, settings, lock, and power buttons with cached native symbolic icons;
-:Paint small crisp speaker and brightness symbols beside thin rounded sliders;
+:Paint compact battery header and circular screenshot, settings, lock, and power buttons with shared feathered 1.35-point outline glyphs snapped to pixel centers on straight strokes;
+:Paint shared speaker and brightness glyphs beside thin rounded sliders;
 :Move the brightness thumb immediately and throttle drag requests;
 :Paint eight compact tiles in two equal columns with charcoal inactive fills, deep indigo active fills, thin symbols, and exact pill hover corners;
 :Join split-pill main and chevron segments with a one-pixel divider;
@@ -32,7 +32,7 @@ if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
   :Keep visible drawer controls interactive during the height morph and reserve outer scrolling for the settled card;
   :Retarget card height with the existing five springs;
   :Show an icon badge, title, and spinner while scanning or connecting;
-  :Show transparent network, device, or profile rows with native symbols and active checkmarks;
+  :Show transparent network, device, or profile rows with shared painter glyphs and active checkmarks;
   if (Keyboard drawer?) then (yes)
     :Show a horizontal backlight slider;
   else (no)
@@ -46,10 +46,11 @@ if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
   endif
 endif
 :Scroll anywhere over the collapsed Status pill to queue a five-percent worker volume change clamped to one hundred percent;
-:Expand a compact Volume OSD above the pill with a draggable slider;
-:Paint three speaker wave arcs with opacity based on volume in the pill and OSD;
-:Add only the visible OSD rectangle to X11 Shape Input;
-:Repaint for expansion and fade, then remove the OSD after about one and a half seconds without interaction;
+:Spring-expand the same fixed-width Status pill upward by 34 points while its bottom row stays pinned;
+:Paint one three-arc speaker in the bottom row and a thin draggable slider centered between the inset top edge and bottom icon row;
+:Show no hover tooltip over the Status pill;
+:Use the single sampled expanded Status rectangle in X11 Shape Input;
+:Hold for about one and a half seconds after interaction, then spring-collapse without idle continuous repaint;
 :Bound Wi-Fi scan and connect commands on the status worker and publish snapshots by channel;
 :Before Bluetooth power-on, clear a soft rfkill block, report command failures, and publish refreshed power state;
 :Keep detailed status polling through the closing card morph;

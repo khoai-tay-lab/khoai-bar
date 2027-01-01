@@ -14,7 +14,7 @@ if (Present battery found?) then (yes)
     :Publish battery state to the UI;
   endif
   if (Battery and system status enabled?) then (yes)
-    :Paint battery or charging icon and measured percentage in the Status pill;
+    :Paint the shared outline battery with a subtle level fill and a charge bolt to the left when charging and measured percentage in the Status pill;
     :Paint the matching compact battery header in Quick Settings;
   endif
 else (no)

@@ -179,11 +179,12 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. Quick Settings restores cached status or shows neutral loading controls until first refresh, uses crisp small symbols and high-contrast indigo active tiles, and retains inline drawers. The Status pill paints a three-arc speaker glyph and opens a smoothly expanding interactive Volume OSD above the pill. Five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force.",
+      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Status pill hover shows no tooltip. Status and Quick Settings share feathered, pixel-snapped 1.35-point outline glyphs painted directly with egui, including a charging bolt beside the battery. Cached status or neutral loading controls, indigo tiles, inline drawers, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
-        "src/ui/cards.rs"
+        "src/ui/cards.rs",
+        "src/ui/icons.rs"
       ],
       "dependsOn": [
         "configuration",
@@ -201,7 +202,7 @@
       ],
       "invariants": [
         "The root viewport clears to transparent.",
-        "Stationary island rectangles drive the X11 input shape during slide animations while transparent gaps remain click-through.",
+        "Stationary collapsed island rectangles and the sampled expanded Status rectangle drive the X11 input shape during slide animations while transparent gaps remain click-through.",
         "Hidden autohide, smart, and manual modes retain a bottom trigger strip.",
         "The bar opens from the trigger zone when hidden, stays visible in the keep-open zone, and starts its hide delay only after the pointer leaves that zone.",
         "Manual mode starts pinned and visible; Hide clears the strut and slides down, and Pin restores visibility and the strut.",
@@ -213,7 +214,7 @@
         "The App Dock grid button opens GNOME Applications; clicking an app focuses a running window or launches a closed app.",
         "Dock icons and the grid button are vertically centered, with balanced outer padding and transparent rounded icon corners; running indicators are painted near the pill bottom without changing icon positions or layout space.",
         "Unfocused running apps have a subtle translucent background and the focused running app has a stronger background.",
-        "Media controls, status icons and text, clock, and Hide/Pin graphics align to each island midpoint.",
+        "Media controls, clock, and Hide/Pin graphics align to their island midpoints; Status icons and text remain at the collapsed bottom-row midpoint during Volume OSD expansion.",
         "Pills are centered inside a vertical band with equal configured margins above and below.",
         "The telemetry island shows CPU and RAM separately from the system status island, which shows battery and volume plus only actively connected Wi-Fi and Bluetooth icons; status actions are dispatched to a worker.",
         "CPU, RAM, and battery percentage labels reserve the rendered width of 100% in the active font; expanded volume values use the same measured cell, while the collapsed Status pill shows no volume percentage.",
@@ -228,8 +229,8 @@
         "Right-half cards keep their right edge fixed and push left neighbors outward; left-half cards keep their left edge fixed and push right neighbors outward, then restore positions on collapse.",
         "Manual hide and global-pointer hysteresis continue to work with the expanded card.",
         "Viewport growth never changes the collapsed island row height or its bottom baseline on the target monitor.",
-        "Only the clicked island grows upward; every other island remains at its normal bar height and vertical baseline.",
-        "The expanded island replaces its collapsed text and graphics with card content until the morph closes.",
+        "Only an active card or a wheel-activated Status pill grows upward; every other island remains at its normal bar height and vertical baseline.",
+        "A full expanded card replaces its collapsed text and graphics until the card morph closes.",
         "The viewport remains at a stable monitor-height size during Dashboard open and close, and the X11 input shape follows the current animated card rect.",
         "Expanded Dashboard content paints after the card background on the same layer.",
         "The expanded card bottom strip is narrow, empty, and clickable across its full width.",
@@ -264,13 +265,17 @@
         "Single-state Quick Settings tiles omit redundant On and Off subtitles; only connected or profile details use a second line.",
         "The brightness thumb follows dragging immediately while worker updates are rate limited; speaker mute remains clickable beside its bare icon.",
         "Quick Settings drawers open directly below their tile row, keep every tile row visible, and retarget card height through the shared five-channel morph.",
-        "Quick Settings uses cached native symbolic icons when available, transparent drawer rows, and footer links dispatched to the status worker.",
-        "The collapsed Status pill orders connected Wi-Fi, connected Bluetooth, volume, and battery symbols with only a measured battery percentage; the same cached symbolic textures appear in Quick Settings.",
-        "Scrolling anywhere over the collapsed Status pill sends five-percent worker volume steps and opens a compact draggable Volume OSD above the pill; its visible rectangle enters Shape Input, and it fades after about one and a half seconds without idle continuous repaint.",
+        "Quick Settings paints the shared thin vector glyphs; drawer rows stay transparent and footer links run on the status worker.",
+        "The collapsed Status pill orders connected Wi-Fi, connected Bluetooth, volume, and battery symbols with only a measured battery percentage; the same painter glyphs appear in Quick Settings.",
+        "Scrolling anywhere over the collapsed Status pill sends five-percent worker volume steps and expands that same fixed-width pill upward by a compact Smooth-sprung height. Its thin draggable slider centers between the top inset and bottom icon row, the original status row stays pinned at the bottom, the single expanded rectangle enters Shape Input, and the pill collapses after about one and a half seconds without interaction or idle continuous repaint.",
         "Quick Settings inactive hover fills match full or split pill corner geometry, and visible drawer controls remain interactive while the card height spring moves without trapping other taskbar clicks.",
-        "Status and Quick Settings symbols stay visually light at roughly 13 to 15 points, and active tile fill keeps white text legible.",
-        "The collapsed Status pill and Volume OSD speaker glyph show three distinct arcs with opacity based on volume.",
-        "Quick Settings shows loading controls when there is no prior cached detailed status, then displays refreshed values."
+        "Status and Quick Settings glyphs use 1.35-point strokes, rounded caps and joins, pixel-center snapping for straight strokes, and roughly 15 to 16 point bounding boxes; egui tessellation uses one-pixel feathering, and active tile fill keeps white text legible.",
+        "Charging battery glyphs place the bolt to the left of the outline in both Status and Quick Settings.",
+        "The Status pill speaker glyph shows three distinct arcs with opacity based on volume in both collapsed and Volume OSD states.",
+        "Quick Settings shows loading controls when there is no prior cached detailed status, then displays refreshed values.",
+        "Status and Quick Settings icons paint directly with egui::Painter without SVG rasterization or ImageMagick.",
+        "The Volume OSD adds no detached pill, duplicate speaker glyph, or independent input rectangle.",
+        "Status pill hover never shows a tooltip over its controls or Volume OSD."
       ]
     },
     "media-playback": {
