@@ -5,6 +5,8 @@ actor User
 actor "X11 Window Manager" as WM
 actor "MPRIS players" as Players
 actor "UPower service" as UPower
+actor "Linux power supply" as Sysfs
+actor "Local status cache" as Cache
 actor "NetworkManager" as NM
 actor "BlueZ" as BlueZ
 actor "Audio server" as Audio
@@ -43,6 +45,7 @@ rectangle "khoai-bar" {
   usecase "Control Bluetooth" as Bluetooth
   usecase "Control audio volume" as Volume
   usecase "Show Volume OSD" as VolumeOsd
+  usecase "Restore Quick Settings values" as RestoreStatus
   usecase "Toggle Khoai Fish" as ToggleFish
   usecase "Expand Date and Time card" as Dashboard
   usecase "Switch between expanded cards" as Switch
@@ -90,8 +93,11 @@ Gnome --> SessionActions
 Gnome --> DrawerPanels
 Players --> Media
 UPower --> Battery
+Sysfs --> Battery
+Cache --> RestoreStatus
 Fish --> ToggleFish
 Start ..> Display : <<include>>
+Start ..> RestoreStatus : <<include>>
 Start ..> Visibility : <<include>>
 Start ..> AppDock : <<include>>
 Display ..> Telemetry : <<include>>
@@ -118,6 +124,7 @@ User --> DrawerPanels
 Quick ..> Wifi : <<include>>
 Quick ..> Bluetooth : <<include>>
 Quick ..> Volume : <<include>>
+Quick ..> RestoreStatus : <<include>>
 Quick ..> Battery : <<include>>
 Quick ..> Brightness : <<include>>
 Quick ..> Keyboard : <<include>>

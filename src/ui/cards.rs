@@ -301,8 +301,8 @@ pub fn reset_quick_view(ctx: &egui::Context) {
     });
 }
 
-fn quick_accent(p: Palette) -> egui::Color32 {
-    p.accent.gamma_multiply(0.66)
+fn quick_accent(_p: Palette) -> egui::Color32 {
+    egui::Color32::from_rgb(0x43, 0x50, 0x80)
 }
 
 pub fn paint_symbol(
@@ -335,14 +335,14 @@ fn glyph(
         ui.painter(),
         symbols,
         name,
-        Rect::from_center_size(c, Vec2::splat(16.0)),
+        Rect::from_center_size(c, Vec2::splat(14.0)),
         color,
     ) {
         return;
     }
     let painter = ui.painter();
-    let s = Stroke::new(1.65_f32, color);
-    let line = |a: Vec2, b: Vec2| painter.line_segment([c + a, c + b], s);
+    let s = Stroke::new(1.25_f32, color);
+    let line = |a: Vec2, b: Vec2| painter.line_segment([c + a * 0.85, c + b * 0.85], s);
     match name {
         "wifi" => {
             for (rad, spread) in [(8.0_f32, 0.9_f32), (5.0, 0.9)] {
@@ -776,7 +776,7 @@ fn quick_tile(
             Stroke::new(1.0_f32, theme::palette::alpha(fg, 0.34)),
         );
         let c = side.center();
-        let s = Stroke::new(1.8_f32, fg);
+        let s = Stroke::new(1.35_f32, fg);
         ui.painter()
             .line_segment([c + Vec2::new(-2.0, -5.0), c + Vec2::new(3.0, 0.0)], s);
         ui.painter()
@@ -905,8 +905,15 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             };
             let _ = data.status_commands.send(request);
         }
+        let ready = if id == "volume" {
+            data.status.compact_ready
+        } else {
+            data.status.detailed_ready
+        };
         let value_label = if enabled {
             format!("{:.0}%", value)
+        } else if !ready {
+            "…".into()
         } else {
             "--".into()
         };
@@ -924,24 +931,37 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
     }
     let wifi = &data.status.wifi;
     let bt = &data.status.bluetooth;
-    let mode = data.status.power_mode.as_deref().unwrap_or("Unavailable");
+    let loading = (!data.status.detailed_ready).then_some("Loading…");
+    let mode = data
+        .status
+        .power_mode
+        .as_deref()
+        .unwrap_or(loading.unwrap_or("Unavailable"));
     let keyboard = data.status.keyboard.as_ref();
     let tiles = [
         (
             "Wi-Fi",
-            wifi.connected.then_some(wifi.ssid.as_str()),
+            if data.status.compact_ready {
+                wifi.connected.then_some(wifi.ssid.as_str())
+            } else {
+                Some("Loading…")
+            },
             "wifi",
-            wifi.enabled,
-            wifi.available,
+            wifi.enabled && data.status.compact_ready,
+            wifi.available && data.status.compact_ready,
             true,
             QuickView::Wifi,
         ),
         (
             "Bluetooth",
-            bt.device.as_deref(),
+            if data.status.compact_ready {
+                bt.device.as_deref()
+            } else {
+                Some("Loading…")
+            },
             "bluetooth",
-            bt.enabled,
-            true,
+            bt.enabled && data.status.compact_ready,
+            data.status.compact_ready,
             true,
             QuickView::Bluetooth,
         ),
@@ -951,7 +971,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
                 "performance" => "Performance",
                 "power-saver" => "Power Saver",
                 "balanced" => "Balanced",
-                _ => "Unavailable",
+                _ => loading.unwrap_or("Unavailable"),
             }),
             "mode",
             mode == "performance",
@@ -961,7 +981,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         ),
         (
             "Night Light",
-            None,
+            loading,
             "night",
             data.status.night_light == Some(true),
             data.status.night_light.is_some(),
@@ -970,7 +990,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         ),
         (
             "Dark Style",
-            None,
+            loading,
             "dark",
             data.status.dark_style == Some(true),
             data.status.dark_style.is_some(),
@@ -979,7 +999,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         ),
         (
             "Keyboard",
-            None,
+            loading,
             "keyboard",
             keyboard.is_some_and(|k| k.level > 0),
             keyboard.is_some(),
@@ -988,7 +1008,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         ),
         (
             "Airplane Mode",
-            None,
+            loading,
             "airplane",
             data.status.airplane == Some(true),
             data.status.airplane.is_some(),
@@ -997,7 +1017,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         ),
         (
             "Auto Rotate",
-            None,
+            loading,
             "rotate",
             data.status.auto_rotate == Some(true),
             data.status.auto_rotate.is_some(),
@@ -2392,6 +2412,7 @@ mod tests {
                     if id == "media" { 139.0 } else { 192.0 },
                 );
             let mut status = status::Snapshot::default();
+            status.compact_ready = true;
             status.wifi.available = true;
             let media = [track()];
             let mut selected = Some(media[0].player.clone());

@@ -171,6 +171,8 @@ class VolumeStatus {
   +percent: u8
 }
 class DesktopStatusSnapshot {
+  +compact_ready: bool
+  +detailed_ready: bool
   +wifi: WifiStatus
   +bluetooth: BluetoothStatus
   +volume: VolumeStatus
@@ -184,6 +186,21 @@ class DesktopStatusSnapshot {
   +auto_rotate: Option<bool>
   +networks: Vec<WifiNetwork>
   +devices: Vec<BluetoothDevice>
+}
+class CachedStatus {
+  +compact_ready: bool
+  +detailed_ready: bool
+  +wifi: WifiStatus
+  +bluetooth: BluetoothStatus
+  +volume: VolumeStatus
+  +brightness: Option<u8>
+  +keyboard: Option<KeyboardStatus>
+  +power_mode: Option<String>
+  +power_modes: Vec<String>
+  +night_light: Option<bool>
+  +dark_style: Option<bool>
+  +airplane: Option<bool>
+  +auto_rotate: Option<bool>
 }
 class WifiNetwork {
   +ssid: String
@@ -215,6 +232,8 @@ class "Desktop status worker" as DesktopStatus {
   +publish_bluetooth_state()
   +toggle_mute()
   +adjust_volume()
+  +load_cached_snapshot()
+  +save_cached_snapshot()
   +scan_wifi()
   +connect_wifi(ssid)
   +toggle_device(address)
@@ -275,6 +294,9 @@ enum TelemetryView {
 class VolumeOsd {
   +percent: u8
   +changed_at: Instant
+  +opened_at: Instant
+  +last_sent_at: Instant
+  +last_sent_percent: u8
 }
 class ClosingCard {
   +id: String
@@ -323,8 +345,10 @@ class "Artwork worker" as ArtWorker {
   +spawn_art()
   +load_art(url)
 }
-class "UPower collector" as Power {
+class "Battery collector" as Power {
   +spawn()
+  +poll_sysfs()
+  +poll_upower()
 }
 class "Khoai Fish worker" as Fish {
   +spawn(command, enabled)
@@ -373,6 +397,10 @@ Fish ..> KhoaiFishConfig
 Catalog ..> AppWindow
 Catalog ..> App
 DesktopStatus ..> DesktopStatusSnapshot
+DesktopStatus ..> CachedStatus
+CachedStatus *-- WifiStatus
+CachedStatus *-- BluetoothStatus
+CachedStatus *-- VolumeStatus
 DesktopStatus ..> BrightnessFallback
 DesktopStatusSnapshot *-- WifiStatus
 DesktopStatusSnapshot *-- BluetoothStatus

@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
@@ -7,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct WifiStatus {
     pub available: bool,
     pub enabled: bool,
@@ -16,13 +17,13 @@ pub struct WifiStatus {
     pub signal: u8,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct BluetoothStatus {
     pub enabled: bool,
     pub device: Option<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct VolumeStatus {
     pub available: bool,
     pub muted: bool,
@@ -31,6 +32,8 @@ pub struct VolumeStatus {
 
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub compact_ready: bool,
+    pub detailed_ready: bool,
     pub wifi: WifiStatus,
     pub bluetooth: BluetoothStatus,
     pub volume: VolumeStatus,
@@ -46,7 +49,7 @@ pub struct Snapshot {
     pub devices: Vec<BluetoothDevice>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct KeyboardStatus {
     pub device: String,
     pub level: u8,
@@ -66,6 +69,146 @@ pub struct BluetoothDevice {
     pub address: String,
     pub name: String,
     pub connected: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct CachedStatus {
+    compact_ready: bool,
+    detailed_ready: bool,
+    wifi: WifiStatus,
+    bluetooth: BluetoothStatus,
+    volume: VolumeStatus,
+    brightness: Option<u8>,
+    keyboard: Option<KeyboardStatus>,
+    power_mode: Option<String>,
+    power_modes: Vec<String>,
+    night_light: Option<bool>,
+    dark_style: Option<bool>,
+    airplane: Option<bool>,
+    auto_rotate: Option<bool>,
+}
+
+fn cache_path() -> Option<PathBuf> {
+    let root = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
+    Some(root.join("khoai-bar").join("status.toml"))
+}
+
+pub fn load_cached_snapshot() -> Snapshot {
+    let mut cached = cache_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| toml::from_str::<CachedStatus>(&text).ok())
+        .unwrap_or_default();
+    cached.wifi.signal = cached.wifi.signal.min(100);
+    cached.volume.percent = cached.volume.percent.min(150);
+    cached.brightness = cached.brightness.map(|level| level.min(100));
+    if let Some(keyboard) = cached.keyboard.as_mut() {
+        keyboard.level = keyboard.level.min(keyboard.max);
+    }
+    if cached
+        .power_mode
+        .as_deref()
+        .is_some_and(|mode| !["performance", "balanced", "power-saver"].contains(&mode))
+    {
+        cached.power_mode = None;
+    }
+    Snapshot {
+        compact_ready: cached.compact_ready,
+        detailed_ready: cached.detailed_ready,
+        wifi: cached.wifi,
+        bluetooth: cached.bluetooth,
+        volume: cached.volume,
+        brightness: cached.brightness,
+        keyboard: cached.keyboard,
+        power_mode: cached.power_mode,
+        power_modes: cached.power_modes,
+        night_light: cached.night_light,
+        dark_style: cached.dark_style,
+        airplane: cached.airplane,
+        auto_rotate: cached.auto_rotate,
+        ..Snapshot::default()
+    }
+}
+
+fn save_cached_snapshot(snapshot: &Snapshot, last_saved: &mut String) {
+    let cached = CachedStatus {
+        compact_ready: snapshot.compact_ready,
+        detailed_ready: snapshot.detailed_ready,
+        wifi: snapshot.wifi.clone(),
+        bluetooth: snapshot.bluetooth.clone(),
+        volume: snapshot.volume.clone(),
+        brightness: snapshot.brightness,
+        keyboard: snapshot.keyboard.clone(),
+        power_mode: snapshot.power_mode.clone(),
+        power_modes: snapshot.power_modes.clone(),
+        night_light: snapshot.night_light,
+        dark_style: snapshot.dark_style,
+        airplane: snapshot.airplane,
+        auto_rotate: snapshot.auto_rotate,
+    };
+    let Ok(text) = toml::to_string(&cached) else {
+        return;
+    };
+    if *last_saved == text {
+        return;
+    }
+    let Some(path) = cache_path() else { return };
+    let Some(parent) = path.parent() else { return };
+    if fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let temporary = path.with_extension("toml.tmp");
+    if fs::write(&temporary, &text).is_ok() && fs::rename(&temporary, &path).is_ok() {
+        *last_saved = text;
+    }
+}
+
+fn retain_expanded_status(mut fresh: Snapshot, previous: &Snapshot) -> Snapshot {
+    fresh.detailed_ready = previous.detailed_ready;
+    fresh.brightness = previous.brightness;
+    fresh.keyboard = previous.keyboard.clone();
+    fresh.power_mode = previous.power_mode.clone();
+    fresh.power_modes = previous.power_modes.clone();
+    fresh.night_light = previous.night_light;
+    fresh.dark_style = previous.dark_style;
+    fresh.airplane = previous.airplane;
+    fresh.auto_rotate = previous.auto_rotate;
+    fresh
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn compact_refresh_retains_quick_settings_values() {
+        let previous = Snapshot {
+            brightness: Some(52),
+            power_mode: Some("balanced".into()),
+            night_light: Some(true),
+            dark_style: Some(true),
+            auto_rotate: Some(false),
+            ..Snapshot::default()
+        };
+        let fresh = Snapshot {
+            volume: VolumeStatus {
+                available: true,
+                percent: 64,
+                ..VolumeStatus::default()
+            },
+            ..Snapshot::default()
+        };
+        let retained = retain_expanded_status(fresh, &previous);
+        assert_eq!(retained.volume.percent, 64);
+        assert_eq!(retained.brightness, Some(52));
+        assert_eq!(retained.power_mode.as_deref(), Some("balanced"));
+        assert_eq!(retained.night_light, Some(true));
+        assert_eq!(retained.dark_style, Some(true));
+        assert_eq!(retained.auto_rotate, Some(false));
+    }
 }
 
 pub enum Request {
@@ -99,7 +242,10 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
     thread::spawn(move || {
         let mut open = false;
         let mut pending = VecDeque::new();
-        let mut snapshot = collect(open);
+        let mut snapshot = load_cached_snapshot();
+        let mut last_saved = String::new();
+        snapshot = retain_expanded_status(collect(open), &snapshot);
+        save_cached_snapshot(&snapshot, &mut last_saved);
         if snapshot_sender.send(snapshot.clone()).is_err() {
             return;
         }
@@ -111,7 +257,12 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
             match request {
                 Ok(Request::SetOpen(next)) => {
                     open = next;
-                    snapshot = collect(open);
+                    let fresh = collect(open);
+                    snapshot = if open {
+                        fresh
+                    } else {
+                        retain_expanded_status(fresh, &snapshot)
+                    };
                     next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
                 }
                 Ok(Request::SetBrightness(mut level)) => {
@@ -154,15 +305,26 @@ pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
                 }
                 Ok(request) => {
                     handle(request);
-                    snapshot = collect(open);
+                    let fresh = collect(open);
+                    snapshot = if open {
+                        fresh
+                    } else {
+                        retain_expanded_status(fresh, &snapshot)
+                    };
                     next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    snapshot = collect(open);
+                    let fresh = collect(open);
+                    snapshot = if open {
+                        fresh
+                    } else {
+                        retain_expanded_status(fresh, &snapshot)
+                    };
                     next_poll = Instant::now() + Duration::from_secs(if open { 5 } else { 10 });
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
+            save_cached_snapshot(&snapshot, &mut last_saved);
             if snapshot_sender.send(snapshot.clone()).is_err() {
                 break;
             }
@@ -237,6 +399,8 @@ fn bluetooth_soft_blocked(state: &str) -> bool {
 
 fn collect(open: bool) -> Snapshot {
     Snapshot {
+        compact_ready: true,
+        detailed_ready: open,
         wifi: wifi(),
         bluetooth: bluetooth(),
         volume: volume(),
@@ -694,6 +858,10 @@ fn handle(request: Request) {
             .is_none()
             {
                 let _ = output("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &amount]);
+            }
+            if percent > 0 && output("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "0"]).is_none()
+            {
+                let _ = output("pactl", &["set-sink-mute", "@DEFAULT_SINK@", "0"]);
             }
         }
         Request::ToggleBluetooth(_) => {}

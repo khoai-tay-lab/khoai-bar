@@ -55,7 +55,7 @@
     "battery-status": {
       "id": "battery-status",
       "name": "UPower battery status",
-      "description": "Polls the primary display battery on the system D-Bus every five seconds and reports percentage and charging state.",
+      "description": "Reads Linux power-supply capacity, status, and charger online state every 750 milliseconds on a background worker for immediate charging updates. Falls back to the UPower display device on system D-Bus every five seconds when sysfs has no battery.",
       "files": [
         "src/collectors/power.rs"
       ],
@@ -63,7 +63,9 @@
       "invariants": [
         "UPower polling never blocks the UI thread.",
         "A missing, absent, or non-battery display device produces no battery snapshot without panicking or repeated stderr output.",
-        "Displayed percentage remains within zero to one hundred."
+        "Displayed percentage remains within zero to one hundred.",
+        "Sysfs power-supply checks use file reads without subprocesses and publish only changed snapshots.",
+        "When a charger online interface exists, its state determines the charging icon immediately."
       ]
     },
     "configuration": {
@@ -117,7 +119,7 @@
     "desktop-status": {
       "id": "desktop-status",
       "name": "Desktop network, Bluetooth, and audio status",
-      "description": "Polls NetworkManager, BlueZ, the default audio sink, screen and keyboard brightness, GNOME settings, and power profiles on a worker. Publishes nearby Wi-Fi networks and paired Bluetooth devices; handles all Quick Settings controls and desktop actions without blocking the UI. Idle desktop status probes run every ten seconds. Opening Quick Settings refreshes immediately and polls every five seconds; detailed controls and device lists are probed only while open. Brightness reads sysfs with GNOME Power Screen and XRandR fallbacks, and writes through direct sysfs, brightnessctl, light, GNOME D-Bus, or release-only pkexec before software fallback. Drag changes are coalesced on the worker. Quick Settings drawer footer actions launch the Wi-Fi, Bluetooth, or Power panel through the worker. Wi-Fi scan and connect commands use bounded worker requests. Bluetooth power-on checks rfkill, clears soft blocks, reports failures, and publishes refreshed power state before device enumeration. Worker-side wheel volume changes clamp to zero through one hundred percent.",
+      "description": "Polls compact network, Bluetooth, and audio state on a worker and expanded Quick Settings controls only while open. Restores a small XDG cache snapshot at startup, retains expanded values between openings, and saves changes on the worker. Unknown uncached controls show a neutral loading state until their first real refresh. Wi-Fi, Bluetooth, brightness, power, session, and desktop actions remain background operations.",
       "files": [
         "src/collectors/status.rs"
       ],
@@ -134,7 +136,10 @@
         "Quick Settings footer panel launches run on the background worker and accept only supported GNOME panels.",
         "Wi-Fi scans and connections run only on the status worker, use bounded NetworkManager waits, and publish snapshots through the channel without UI-thread subprocesses or subprocess-held mutexes.",
         "Bluetooth power-on unblocks a soft rfkill block before using bluetoothctl; failures are logged concisely and refreshed power state is published before device enumeration.",
-        "Status pill wheel volume changes are processed on the worker and clamp to zero through one hundred percent."
+        "Status pill wheel volume changes are processed on the worker and clamp to zero through one hundred percent.",
+        "A closed-card compact refresh retains the most recently known expanded control values without polling expanded-only services.",
+        "Cached status is read on startup and persisted atomically after worker changes; cached percentages are clamped to supported ranges.",
+        "Compact and detailed readiness are tracked separately so unknown uncached values are not presented as off or unavailable before their first refresh."
       ]
     },
     "fish-control": {
@@ -174,7 +179,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Date and Time, Ubuntu-style Quick Settings, Media, and CPU/RAM cards. The Status pill hides disconnected Wi-Fi and Bluetooth icons, while Quick Settings has a battery header, painted controls, thin sliders, an eight-tile grid, and inline device drawers. Media selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry. Settled cards repaint on the next clock tick or worker state; active morphs, media transitions, feedback, visibility slides, and connection spinners retain animation frames. Background snapshots wake the root viewport. Quick Settings stays in its detailed polling mode through the closing morph. Quick Settings tiles are compact unified split pills with concise labels, and brightness provides immediate thumb feedback with throttled worker updates. Quick Settings drawers open below their tile row while all eight tiles remain visible. A worker loads native Yaru or Adwaita symbolic SVGs into cached tinted textures with painter fallbacks. The collapsed Status pill uses the shared cached symbolic icons in Wi-Fi, Bluetooth, Volume, Battery order and shows a timed Volume OSD after worker-side wheel changes. Quick Settings uses darker active tiles, exact pill hover radii, and interactive inline drawers during height morphs.",
+      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. Quick Settings restores cached status or shows neutral loading controls until first refresh, uses crisp small symbols and high-contrast indigo active tiles, and retains inline drawers. The Status pill paints a three-arc speaker glyph and opens a smoothly expanding interactive Volume OSD above the pill. Five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -261,8 +266,11 @@
         "Quick Settings drawers open directly below their tile row, keep every tile row visible, and retarget card height through the shared five-channel morph.",
         "Quick Settings uses cached native symbolic icons when available, transparent drawer rows, and footer links dispatched to the status worker.",
         "The collapsed Status pill orders connected Wi-Fi, connected Bluetooth, volume, and battery symbols with only a measured battery percentage; the same cached symbolic textures appear in Quick Settings.",
-        "Scrolling anywhere over the collapsed Status pill sends five-percent worker volume steps and shows a noninteractive Volume OSD that fades after about one and a half seconds without idle continuous repaint.",
-        "Quick Settings inactive hover fills match full or split pill corner geometry, and visible drawer controls remain interactive while the card height spring moves without trapping other taskbar clicks."
+        "Scrolling anywhere over the collapsed Status pill sends five-percent worker volume steps and opens a compact draggable Volume OSD above the pill; its visible rectangle enters Shape Input, and it fades after about one and a half seconds without idle continuous repaint.",
+        "Quick Settings inactive hover fills match full or split pill corner geometry, and visible drawer controls remain interactive while the card height spring moves without trapping other taskbar clicks.",
+        "Status and Quick Settings symbols stay visually light at roughly 13 to 15 points, and active tile fill keeps white text legible.",
+        "The collapsed Status pill and Volume OSD speaker glyph show three distinct arcs with opacity based on volume.",
+        "Quick Settings shows loading controls when there is no prior cached detailed status, then displays refreshed values."
       ]
     },
     "media-playback": {

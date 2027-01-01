@@ -1,9 +1,14 @@
 @startuml
 title Expand Quick Settings and Control Desktop Status
 start
+:Restore the latest known controls from the XDG cache before the first UI paint;
+:Mark uncached compact and detailed controls as loading until their first real refresh;
 :Poll compact Wi-Fi, Bluetooth, and audio status on a worker every ten seconds while Quick Settings is closed;
+:Retain expanded-only values across compact refreshes without polling their services;
 :Refresh immediately when Quick Settings opens, then poll detailed controls and device lists every five seconds;
 :Publish connected status, nearby networks, paired devices, and supported controls;
+:Mark compact or detailed values ready after the corresponding refresh;
+:Atomically save the current compact and expanded control snapshot after changes;
 :Paint connected Wi-Fi, connected Bluetooth, volume, then battery in the compact Status pill using the shared native symbols;
 if (Wi-Fi connected?) then (yes)
   :Paint Wi-Fi icon;
@@ -14,9 +19,9 @@ endif
 :Center the collapsed battery percentage and expanded percentages in measured 100% cells;
 :Click the status pill to expand the shared five-spring card;
 :Paint compact battery header and circular screenshot, settings, lock, and power buttons with cached native symbolic icons;
-:Paint native speaker and brightness symbols beside thin rounded sliders;
+:Paint small crisp speaker and brightness symbols beside thin rounded sliders;
 :Move the brightness thumb immediately and throttle drag requests;
-:Paint eight compact tiles in two equal columns with charcoal inactive fills, a darker active accent, and exact pill hover corners;
+:Paint eight compact tiles in two equal columns with charcoal inactive fills, deep indigo active fills, thin symbols, and exact pill hover corners;
 :Join split-pill main and chevron segments with a one-pixel divider;
 :Show a second tile line only for connected devices or power profile details;
 if (Tile main area clicked?) then (yes)
@@ -41,7 +46,10 @@ if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
   endif
 endif
 :Scroll anywhere over the collapsed Status pill to queue a five-percent worker volume change clamped to one hundred percent;
-:Show a click-through Volume OSD for about one and a half seconds and repaint only for its fade;
+:Expand a compact Volume OSD above the pill with a draggable slider;
+:Paint three speaker wave arcs with opacity based on volume in the pill and OSD;
+:Add only the visible OSD rectangle to X11 Shape Input;
+:Repaint for expansion and fade, then remove the OSD after about one and a half seconds without interaction;
 :Bound Wi-Fi scan and connect commands on the status worker and publish snapshots by channel;
 :Before Bluetooth power-on, clear a soft rfkill block, report command failures, and publish refreshed power state;
 :Keep detailed status polling through the closing card morph;

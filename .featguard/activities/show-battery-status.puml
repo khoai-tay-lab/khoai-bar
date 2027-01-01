@@ -1,12 +1,21 @@
 @startuml
 title Show Battery Status
 start
-:Poll UPower display device on system D-Bus every five seconds;
+:Read battery capacity, status, and charger online files from sysfs every 750 milliseconds on the worker;
+if (Sysfs battery available?) then (yes)
+  :Use charger online state immediately when present;
+  :Otherwise use battery charging status;
+else (no)
+  :Poll the UPower display device on system D-Bus every five seconds as fallback;
+endif
 if (Present battery found?) then (yes)
-  :Read clamped percentage and charging state;
+  :Clamp percentage to zero through one hundred;
+  if (Snapshot changed?) then (yes)
+    :Publish battery state to the UI;
+  endif
   if (Battery and system status enabled?) then (yes)
-    :Paint the native battery or charging icon after the volume icon and center its percentage in a measured 100% cell in the Status pill;
-    :Paint compact battery header pill with a cached native battery or charging symbol in Quick Settings;
+    :Paint battery or charging icon and measured percentage in the Status pill;
+    :Paint the matching compact battery header in Quick Settings;
   endif
 else (no)
   :Hide battery readout;

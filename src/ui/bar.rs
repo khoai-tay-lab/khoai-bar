@@ -40,6 +40,9 @@ struct ClosingCard {
 struct VolumeOsd {
     percent: u8,
     changed_at: Instant,
+    opened_at: Instant,
+    last_sent_at: Instant,
+    last_sent_percent: u8,
 }
 
 fn wake_receiver<T: Send + 'static>(
@@ -315,7 +318,7 @@ impl BarApp {
             battery_snapshot: None,
             status_receiver: wake_receiver(status_receiver, ctx.clone()),
             status_commands,
-            status_snapshot: status::Snapshot::default(),
+            status_snapshot: status::load_cached_snapshot(),
             status_card_open: false,
             volume_osd: None,
             fish_receiver: wake_receiver(fish_receiver, ctx.clone()),
@@ -877,26 +880,13 @@ impl BarApp {
                     }
                 }
                 StatusControl::Volume => {
-                    let icon = if self.status_snapshot.volume.muted {
-                        "muted"
-                    } else {
-                        "speaker"
-                    };
-                    if !cards::paint_symbol(
+                    paint_speaker(
                         painter,
-                        &self.symbols,
-                        icon,
-                        Rect::from_center_size(center, Vec2::splat(15.0)),
+                        center,
+                        &self.status_snapshot.volume,
                         text_color,
-                    ) {
-                        paint_speaker(
-                            painter,
-                            center,
-                            &self.status_snapshot.volume,
-                            text_color,
-                            accent,
-                        );
-                    }
+                        accent,
+                    );
                 }
             }
         }
@@ -958,10 +948,10 @@ impl BarApp {
     }
 
     fn paint_volume_osd(
-        &self,
+        &mut self,
         ui: &egui::Ui,
         rect: Rect,
-        osd: VolumeOsd,
+        mut osd: VolumeOsd,
         now: Instant,
         text: Color32,
         accent: Color32,
@@ -970,6 +960,50 @@ impl BarApp {
         let opacity = if age <= 1.1 { 1.0 } else { (1.5 - age) / 0.4 }.clamp(0.0, 1.0);
         if opacity <= 0.0 {
             return;
+        }
+        if ui
+            .interact(rect, Id::new("volume-osd-hover"), Sense::hover())
+            .hovered()
+        {
+            osd.changed_at = now;
+            self.volume_osd = Some(osd);
+        }
+        let track = Rect::from_center_size(
+            Pos2::new(
+                (rect.left() + 51.0 + rect.right() - 14.0) / 2.0,
+                rect.center().y,
+            ),
+            Vec2::new((rect.width() - 65.0).max(1.0), 5.0),
+        );
+        if rect.width() >= 150.0 {
+            let response = ui
+                .interact(
+                    track.expand2(Vec2::new(5.0, 13.0)),
+                    Id::new("volume-osd-slider"),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.dragged() || response.drag_stopped() || response.clicked() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    osd.percent = (((pos.x - track.left()) / track.width()) * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8;
+                    osd.changed_at = now;
+                    if osd.percent != osd.last_sent_percent
+                        && (response.drag_stopped()
+                            || response.clicked()
+                            || now.saturating_duration_since(osd.last_sent_at)
+                                >= Duration::from_millis(100))
+                    {
+                        let _ = self
+                            .status_commands
+                            .send(status::Request::SetVolume(osd.percent));
+                        osd.last_sent_at = now;
+                        osd.last_sent_percent = osd.percent;
+                    }
+                    self.volume_osd = Some(osd);
+                }
+            }
         }
         let painter = ui.painter();
         painter.rect_filled(
@@ -986,26 +1020,17 @@ impl BarApp {
             ),
             StrokeKind::Inside,
         );
-        let icon = if osd.percent == 0 { "muted" } else { "speaker" };
         let center = Pos2::new(rect.left() + 23.0, rect.center().y);
-        if !cards::paint_symbol(
+        paint_speaker(
             painter,
-            &self.symbols,
-            icon,
-            Rect::from_center_size(center, Vec2::splat(16.0)),
+            center,
+            &status::VolumeStatus {
+                available: true,
+                muted: osd.percent == 0,
+                percent: osd.percent,
+            },
             with_alpha(text, opacity),
-        ) {
-            paint_speaker(
-                painter,
-                center,
-                &self.status_snapshot.volume,
-                with_alpha(text, opacity),
-                with_alpha(accent, opacity),
-            );
-        }
-        let track = Rect::from_center_size(
-            Pos2::new(rect.left() + 98.0, rect.center().y),
-            Vec2::new(105.0, 5.0),
+            with_alpha(accent, opacity),
         );
         painter.rect_filled(
             track,
@@ -1020,6 +1045,11 @@ impl BarApp {
                 with_alpha(accent, opacity),
             );
         }
+        painter.circle_filled(
+            Pos2::new(track.left() + fill, track.center().y),
+            4.5,
+            with_alpha(text, opacity),
+        );
     }
 
     fn islands(&self, ui: &egui::Ui, y: f32) -> Vec<Island> {
@@ -1870,6 +1900,9 @@ impl eframe::App for BarApp {
                             self.volume_osd = Some(VolumeOsd {
                                 percent,
                                 changed_at: now,
+                                opened_at: self.volume_osd.map_or(now, |osd| osd.opened_at),
+                                last_sent_at: now,
+                                last_sent_percent: percent,
                             });
                             let _ = self.status_commands.send(status::Request::AdjustVolume(
                                 if scroll > 0.0 { 5 } else { -5 },
@@ -2224,18 +2257,15 @@ impl eframe::App for BarApp {
                 if let Some(osd) = self.volume_osd {
                     if let Some(status) = islands.iter().find(|island| island.id == "system_stats")
                     {
-                        let center_x = if screen_width >= 168.0 + 2.0 * appearance.edge_margin {
-                            status.rect.center().x.clamp(
-                                appearance.edge_margin + 84.0,
-                                screen_width - appearance.edge_margin - 84.0,
-                            )
-                        } else {
-                            screen_width / 2.0
-                        };
-                        let center = Pos2::new(center_x, status.rect.top() - 29.0);
                         self.paint_volume_osd(
                             ui,
-                            Rect::from_center_size(center, Vec2::new(168.0, 34.0)),
+                            volume_osd_rect(
+                                status.rect,
+                                screen_width,
+                                appearance.edge_margin,
+                                osd,
+                                now,
+                            ),
                             osd,
                             now,
                             text,
@@ -2246,6 +2276,18 @@ impl eframe::App for BarApp {
                 let mut card_rects: Vec<Rect> =
                     closing_rects.iter().map(|(_, rect, _)| *rect).collect();
                 card_rects.extend(card.filter(|_| self.card_progress > 0.0));
+                if let Some(osd) = self.volume_osd {
+                    if let Some(status) = islands.iter().find(|island| island.id == "system_stats")
+                    {
+                        card_rects.push(volume_osd_rect(
+                            status.rect,
+                            screen_width,
+                            appearance.edge_margin,
+                            osd,
+                            now,
+                        ));
+                    }
+                }
                 self.update_input_shape(
                     ctx,
                     &islands,
@@ -2297,6 +2339,9 @@ impl eframe::App for BarApp {
         }
         let animation_active = self.hidden != target
             || !self.closing_cards.is_empty()
+            || self.volume_osd.is_some_and(|osd| {
+                now.saturating_duration_since(osd.opened_at) < Duration::from_millis(180)
+            })
             || self
                 .card_morph
                 .as_ref()
@@ -2811,31 +2856,71 @@ fn paint_speaker(
 ) {
     painter.add(egui::Shape::convex_polygon(
         vec![
-            center + Vec2::new(-7.0, -3.0),
-            center + Vec2::new(-3.0, -3.0),
-            center + Vec2::new(1.0, -7.0),
-            center + Vec2::new(1.0, 7.0),
-            center + Vec2::new(-3.0, 3.0),
-            center + Vec2::new(-7.0, 3.0),
+            center + Vec2::new(-7.0, -2.4),
+            center + Vec2::new(-4.0, -2.4),
+            center + Vec2::new(0.0, -5.5),
+            center + Vec2::new(0.0, 5.5),
+            center + Vec2::new(-4.0, 2.4),
+            center + Vec2::new(-7.0, 2.4),
         ],
         color,
         Stroke::NONE,
     ));
     if volume.muted || !volume.available {
         painter.line_segment(
-            [center + Vec2::new(4.0, -4.0), center + Vec2::new(9.0, 4.0)],
-            Stroke::new(1.6_f32, color),
+            [center + Vec2::new(3.0, -4.0), center + Vec2::new(8.0, 4.0)],
+            Stroke::new(1.25_f32, color),
         );
-    } else if volume.percent > 0 {
+    } else if volume.percent == 0 {
         painter.line_segment(
-            [center + Vec2::new(5.0, -4.0), center + Vec2::new(8.0, 0.0)],
-            Stroke::new(1.5_f32, accent),
+            [center + Vec2::new(3.0, -4.0), center + Vec2::new(8.0, 4.0)],
+            Stroke::new(1.25_f32, color),
         );
-        painter.line_segment(
-            [center + Vec2::new(8.0, 0.0), center + Vec2::new(5.0, 4.0)],
-            Stroke::new(1.5_f32, accent),
-        );
+    } else {
+        let level = (volume.percent.min(100) as f32 / 100.0 * 3.0).clamp(0.0, 3.0);
+        for (index, radius) in [3.0_f32, 5.2, 7.4].into_iter().enumerate() {
+            let opacity = ((level - index as f32) * 3.0).clamp(0.0, 1.0);
+            let arc_color = Color32::from_rgba_unmultiplied(
+                accent.r(),
+                accent.g(),
+                accent.b(),
+                (accent.a() as f32 * opacity).round() as u8,
+            );
+            let points = (0..=10)
+                .map(|step| {
+                    let angle = (-0.82 + 1.64 * step as f32 / 10.0) as f32;
+                    center + Vec2::new(0.5 + radius * angle.cos(), radius * angle.sin())
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, Stroke::new(1.15_f32, arc_color)));
+        }
     }
+}
+
+fn volume_osd_rect(
+    status: Rect,
+    screen_width: f32,
+    edge_margin: f32,
+    osd: VolumeOsd,
+    now: Instant,
+) -> Rect {
+    let progress = motion::ease_out_cubic(
+        (now.saturating_duration_since(osd.opened_at).as_secs_f32() / 0.18).clamp(0.0, 1.0),
+    );
+    let width = 70.0 + 98.0 * progress;
+    let height = 24.0 + 10.0 * progress;
+    let center_x = if screen_width >= width + edge_margin * 2.0 {
+        status.center().x.clamp(
+            edge_margin + width / 2.0,
+            screen_width - edge_margin - width / 2.0,
+        )
+    } else {
+        screen_width / 2.0
+    };
+    Rect::from_center_size(
+        Pos2::new(center_x, status.top() - 12.0 - height / 2.0),
+        Vec2::new(width, height),
+    )
 }
 
 fn paint_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
