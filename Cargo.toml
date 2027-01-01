@@ -7,7 +7,7 @@ edition = "2021"
 chrono = "0.4"
 eframe = { version = "0.31", default-features = false, features = ["glow", "x11"] }
 egui = "0.31"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 libc = "0.2"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }

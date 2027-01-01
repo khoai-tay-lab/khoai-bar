@@ -40,6 +40,126 @@ enum Icon {
     Pause,
 }
 
+#[derive(Clone)]
+struct MediaVisual {
+    key: String,
+    player: String,
+    title: String,
+    artist: String,
+    texture: egui::TextureHandle,
+}
+
+struct MediaSwitch {
+    current: Option<MediaVisual>,
+    previous: Option<MediaVisual>,
+    started: Instant,
+    transitioning: bool,
+}
+
+impl MediaSwitch {
+    fn new(now: Instant) -> Self {
+        Self {
+            current: None,
+            previous: None,
+            started: now,
+            transitioning: false,
+        }
+    }
+
+    fn update(&mut self, now: Instant, target: Option<MediaVisual>) {
+        if self.current.as_ref().map(|item| &item.key) != target.as_ref().map(|item| &item.key) {
+            self.previous = self.current.take();
+            self.current = target;
+            self.started = now;
+            self.transitioning = true;
+        }
+        if !self.active(now) {
+            self.previous = None;
+            self.transitioning = false;
+        }
+    }
+
+    fn active(&self, now: Instant) -> bool {
+        self.transitioning && now.saturating_duration_since(self.started) < motion::MEDIA_SWITCH
+    }
+
+    fn progress(&self, now: Instant) -> f32 {
+        if self.transitioning {
+            motion::ease_out_cubic(
+                now.saturating_duration_since(self.started).as_secs_f32()
+                    / motion::MEDIA_SWITCH.as_secs_f32(),
+            )
+        } else {
+            1.0
+        }
+    }
+
+    fn paint_background(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        radius: f32,
+        now: Instant,
+    ) -> bool {
+        if let Some(previous) = &self.previous {
+            cards::paint_art(painter, rect, radius, &previous.texture);
+        }
+        if let Some(current) = &self.current {
+            cards::paint_art_alpha(painter, rect, radius, &current.texture, self.progress(now));
+        }
+        self.previous.is_some() || self.current.is_some()
+    }
+
+    fn paint_pill_title(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        color: Color32,
+        max_len: usize,
+        now: Instant,
+    ) {
+        let clip = Rect::from_min_max(
+            rect.min + Vec2::new(PILL_INSET, 0.0),
+            Pos2::new(rect.right() - 46.0, rect.bottom()),
+        );
+        let painter = painter.with_clip_rect(clip);
+        let progress = self.progress(now);
+        if let Some(old) = &self.previous {
+            painter.text(
+                Pos2::new(rect.left() + PILL_INSET, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                truncate_title(&old.title, max_len),
+                FontId::proportional(BODY_FONT_SIZE),
+                with_alpha(color, 1.0 - progress),
+            );
+        }
+        if let Some(current) = &self.current {
+            painter.text(
+                Pos2::new(
+                    rect.left() + PILL_INSET,
+                    rect.center().y + 5.0 * (1.0 - progress),
+                ),
+                egui::Align2::LEFT_CENTER,
+                truncate_title(&current.title, max_len),
+                FontId::proportional(BODY_FONT_SIZE),
+                with_alpha(color, progress),
+            );
+        }
+    }
+
+    fn text_frame(&self, now: Instant) -> Option<cards::MediaTextTransition<'_>> {
+        let current = self.current.as_ref()?;
+        Some(cards::MediaTextTransition {
+            player: &current.player,
+            old_title: self.previous.as_ref().map(|item| item.title.as_str()),
+            old_artist: self.previous.as_ref().map(|item| item.artist.as_str()),
+            title: &current.title,
+            artist: &current.artist,
+            progress: self.progress(now),
+        })
+    }
+}
+
 const BODY_FONT_SIZE: f32 = theme::BODY;
 const CLOCK_FONT_SIZE: f32 = theme::CLOCK;
 const PILL_INSET: f32 = 16.0;
@@ -71,9 +191,17 @@ pub struct BarApp {
     stats_receiver: mpsc::Receiver<Snapshot>,
     refresh_interval: Arc<AtomicU64>,
     snapshot: Snapshot,
-    media_receiver: mpsc::Receiver<Option<media::Snapshot>>,
+    media_receiver: mpsc::Receiver<Vec<media::Snapshot>>,
     media_commands: mpsc::Sender<media::Command>,
-    media_snapshot: Option<media::Snapshot>,
+    media_discovered: Vec<media::Snapshot>,
+    media_snapshots: Vec<media::Snapshot>,
+    media_selected: Option<String>,
+    media_cycle_start: Instant,
+    media_pill_visual: MediaSwitch,
+    media_card_visual: MediaSwitch,
+    art_requests: mpsc::Sender<String>,
+    art_receiver: mpsc::Receiver<Option<media::ArtImage>>,
+    art_cache: HashMap<String, Option<egui::TextureHandle>>,
     battery_receiver: mpsc::Receiver<Option<power::Snapshot>>,
     battery_snapshot: Option<power::Snapshot>,
     status_receiver: mpsc::Receiver<status::Snapshot>,
@@ -122,6 +250,7 @@ impl BarApp {
     ) -> Self {
         let now = Instant::now();
         let (media_receiver, media_commands) = media::spawn();
+        let (art_requests, art_receiver) = media::spawn_art();
         let battery_receiver = power::spawn();
         let (status_receiver, status_commands) = status::spawn();
         let (fish_receiver, fish_request) =
@@ -138,7 +267,15 @@ impl BarApp {
             media_receiver,
             dashboard: Arc::new(Mutex::new(DashboardState::new())),
             media_commands,
-            media_snapshot: None,
+            media_discovered: Vec::new(),
+            media_snapshots: Vec::new(),
+            media_selected: None,
+            media_cycle_start: now,
+            media_pill_visual: MediaSwitch::new(now),
+            media_card_visual: MediaSwitch::new(now),
+            art_requests,
+            art_receiver,
+            art_cache: HashMap::new(),
             battery_receiver,
             battery_snapshot: None,
             status_receiver,
@@ -180,8 +317,58 @@ impl BarApp {
         while let Ok(snapshot) = self.stats_receiver.try_recv() {
             self.snapshot = snapshot;
         }
+        let mut media_changed = false;
         while let Ok(snapshot) = self.media_receiver.try_recv() {
-            self.media_snapshot = snapshot;
+            self.media_discovered = snapshot;
+            media_changed = true;
+            for url in self
+                .media_discovered
+                .iter()
+                .filter(|track| !track.title.trim().is_empty())
+                .filter_map(|track| track.art_url.as_ref())
+            {
+                if !self.art_cache.contains_key(url) {
+                    self.art_cache.insert(url.clone(), None);
+                    let _ = self.art_requests.send(url.clone());
+                }
+            }
+        }
+        while let Ok(result) = self.art_receiver.try_recv() {
+            if let Some(image) = result {
+                let color = egui::ColorImage::from_rgba_unmultiplied(image.size, &image.rgba);
+                let texture =
+                    ctx.load_texture(image.url.clone(), color, egui::TextureOptions::LINEAR);
+                self.art_cache.insert(image.url, Some(texture));
+                media_changed = true;
+            }
+        }
+        if media_changed {
+            let previous_count = self.media_snapshots.len();
+            self.media_snapshots = self
+                .media_discovered
+                .iter()
+                .filter(|track| media_is_visible(track, &self.art_cache))
+                .cloned()
+                .collect();
+            if self.media_snapshots.is_empty() {
+                self.media_selected = None;
+            } else if previous_count != 1
+                && self.media_snapshots.len() == 1
+                && self.media_selected.is_none()
+            {
+                self.media_selected = Some(self.media_snapshots[0].player.clone());
+            } else if self.media_selected.as_ref().is_some_and(|selected| {
+                !self
+                    .media_snapshots
+                    .iter()
+                    .any(|track| &track.player == selected)
+            }) {
+                self.media_selected = if self.media_snapshots.len() == 1 {
+                    Some(self.media_snapshots[0].player.clone())
+                } else {
+                    None
+                };
+            }
         }
         while let Ok(snapshot) = self.battery_receiver.try_recv() {
             self.battery_snapshot = snapshot;
@@ -348,7 +535,7 @@ impl BarApp {
             {
                 Some(String::new())
             }
-            "media" if modules.media.enabled => self.media_snapshot.as_ref().map(|track| {
+            "media" if modules.media.enabled => self.cycled_media().map(|track| {
                 let title = if track.title.is_empty() {
                     "Untitled track"
                 } else {
@@ -359,6 +546,30 @@ impl BarApp {
             "khoai_fish" if modules.khoai_fish.enabled => Some("Fish".into()),
             _ => None,
         }
+    }
+
+    fn cycled_media(&self) -> Option<&media::Snapshot> {
+        let len = self.media_snapshots.len();
+        if len == 0 {
+            None
+        } else {
+            self.media_snapshots
+                .get((self.media_cycle_start.elapsed().as_secs() as usize / 4) % len)
+        }
+    }
+
+    fn refresh_media_visuals(&mut self, now: Instant) {
+        let pill = self
+            .cycled_media()
+            .and_then(|track| media_visual(track, &self.art_cache));
+        let card = self
+            .media_snapshots
+            .iter()
+            .find(|track| self.media_selected.as_deref() == Some(&track.player))
+            .or_else(|| self.cycled_media())
+            .and_then(|track| media_visual(track, &self.art_cache));
+        self.media_pill_visual.update(now, pill);
+        self.media_card_visual.update(now, card);
     }
 
     fn battery_data(&self) -> Option<power::Snapshot> {
@@ -682,7 +893,7 @@ impl BarApp {
                                 .size()
                                 .x + PILL_INSET * 2.0
                             }
-                            "media" => text_width + 64.0,
+                            "media" => 208.0,
                             "khoai_fish" => text_width + 42.0,
                             _ => text_width + PILL_INSET * 2.0,
                         };
@@ -985,6 +1196,7 @@ impl eframe::App for BarApp {
             }
         }
         let now = Instant::now();
+        self.refresh_media_visuals(now);
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
         let raw_presses = match self.platform.poll_button_presses() {
@@ -1100,7 +1312,14 @@ impl eframe::App for BarApp {
                             card_width,
                         )
                     } else {
-                        cards::height(active_card)
+                        if active_card == "media" {
+                            cards::media_height(
+                                self.media_snapshots.len(),
+                                self.media_selected.is_none(),
+                            )
+                        } else {
+                            cards::height(active_card)
+                        }
                     }
                 } else {
                     0.0
@@ -1302,6 +1521,17 @@ impl eframe::App for BarApp {
                     let surface = Palette::for_appearance(&appearance, 1.0);
                     glass::shadow(ui.painter(), *rect, *radius);
                     glass::fill(ui.painter(), *rect, *radius, &surface);
+                    if *id == "media"
+                        && self.media_card_visual.paint_background(
+                            ui.painter(),
+                            *rect,
+                            *radius,
+                            now,
+                        )
+                    {
+                        ui.painter()
+                            .rect_filled(*rect, *radius, Color32::from_black_alpha(153));
+                    }
                     if dashboard::content_rect(*rect).is_some() {
                         if *id == "clock" {
                             ui.add_enabled_ui(false, |ui| {
@@ -1317,7 +1547,10 @@ impl eframe::App for BarApp {
                                 cards::Data {
                                     status: &self.status_snapshot,
                                     battery: self.battery_snapshot.as_ref(),
-                                    media: self.media_snapshot.as_ref(),
+                                    media: &self.media_snapshots,
+                                    media_selected: &mut self.media_selected,
+                                    media_text: None,
+                                    art: &self.art_cache,
                                     system: &self.snapshot,
                                     status_commands: &self.status_commands,
                                     media_commands: &self.media_commands,
@@ -1473,9 +1706,23 @@ impl eframe::App for BarApp {
                             0.0
                         },
                     );
-                    glass::fill(ui.painter(), paint_rect, radius, &surface);
                     let expanded_card =
                         island.id == active_card && (card_open || self.card_progress > 0.0);
+                    glass::fill(ui.painter(), paint_rect, radius, &surface);
+                    if island.id == "media" {
+                        let visual = if expanded_card {
+                            &self.media_card_visual
+                        } else {
+                            &self.media_pill_visual
+                        };
+                        if visual.paint_background(ui.painter(), paint_rect, radius, now) {
+                            ui.painter().rect_filled(
+                                paint_rect,
+                                radius,
+                                Color32::from_black_alpha(153),
+                            );
+                        }
+                    }
                     let feedback_target = if expanded_card {
                         0.0
                     } else if response.is_pointer_button_down_on() {
@@ -1527,32 +1774,31 @@ impl eframe::App for BarApp {
                         } else if island.id == "telemetry" {
                             self.paint_telemetry(ui, island.rect, text, accent);
                         } else if island.id == "media" {
-                            ui.painter().text(
-                                Pos2::new(island.rect.left() + PILL_INSET, island.rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                &island.text,
-                                FontId::proportional(BODY_FONT_SIZE),
+                            self.media_pill_visual.paint_pill_title(
+                                ui.painter(),
+                                island.rect,
                                 text,
+                                self.config.current.modules.media.max_title_len,
+                                now,
                             );
                             let button = Rect::from_center_size(
                                 Pos2::new(island.rect.right() - 23.0, island.rect.center().y),
                                 Vec2::splat(30.0),
                             );
-                            let button_hovered =
-                                response.hover_pos().is_some_and(|pos| button.contains(pos));
-                            if button_hovered {
-                                ui.painter()
-                                    .rect_filled(button, 9.0, with_alpha(accent, 0.03));
-                            }
-                            let icon =
-                                if self.media_snapshot.as_ref().is_some_and(|track| {
-                                    track.status == media::PlaybackStatus::Playing
-                                }) {
+                            if let Some(track) =
+                                self.cycled_media().filter(|track| track.can_play_pause)
+                            {
+                                if response.hover_pos().is_some_and(|pos| button.contains(pos)) {
+                                    ui.painter()
+                                        .rect_filled(button, 9.0, with_alpha(accent, 0.03));
+                                }
+                                let icon = if track.status == media::PlaybackStatus::Playing {
                                     Icon::Pause
                                 } else {
                                     Icon::Play
                                 };
-                            paint_media_icon(ui.painter(), button, icon, text);
+                                paint_media_icon(ui.painter(), button, icon, text);
+                            }
                         } else if island.id == "khoai_fish" {
                             ui.painter().circle_filled(
                                 Pos2::new(island.rect.left() + 15.0, island.rect.center().y),
@@ -1638,6 +1884,13 @@ impl eframe::App for BarApp {
                         let mut dashboard =
                             self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
                         if island.id != active_card {
+                            if island.id == "media" {
+                                self.media_selected = if self.media_snapshots.len() == 1 {
+                                    Some(self.media_snapshots[0].player.clone())
+                                } else {
+                                    None
+                                };
+                            }
                             if self.card_progress > 0.0 {
                                 if let Some(morph) = self.card_morph.take() {
                                     self.closing_cards
@@ -1668,6 +1921,13 @@ impl eframe::App for BarApp {
                             self.active_card = next_card;
                             dashboard.open = true;
                         } else {
+                            if !dashboard.open && island.id == "media" {
+                                self.media_selected = if self.media_snapshots.len() == 1 {
+                                    Some(self.media_snapshots[0].player.clone())
+                                } else {
+                                    None
+                                };
+                            }
                             dashboard.open = !dashboard.open;
                         }
                         self.outside_dismiss_armed = false;
@@ -1729,7 +1989,10 @@ impl eframe::App for BarApp {
                                     cards::Data {
                                         status: &self.status_snapshot,
                                         battery: self.battery_snapshot.as_ref(),
-                                        media: self.media_snapshot.as_ref(),
+                                        media: &self.media_snapshots,
+                                        media_selected: &mut self.media_selected,
+                                        media_text: self.media_card_visual.text_frame(now),
+                                        art: &self.art_cache,
                                         system: &self.snapshot,
                                         status_commands: &self.status_commands,
                                         media_commands: &self.media_commands,
@@ -1778,6 +2041,9 @@ impl eframe::App for BarApp {
                     .with_always_on_top(),
                 move |ctx, class| settings::show(ctx, &panel, class),
             );
+        }
+        if self.media_pill_visual.active(now) || self.media_card_visual.active(now) {
+            ctx.request_repaint();
         }
         ctx.request_repaint_after(
             if should_hide
@@ -2092,6 +2358,35 @@ fn round_icon_alpha(rgba: &mut image::RgbaImage) {
         let coverage = (0.5 - ((dx * dx + dy * dy).sqrt() - radius)).clamp(0.0, 1.0);
         pixel.0[3] = (pixel.0[3] as f32 * coverage).round() as u8;
     }
+}
+
+fn media_is_visible(
+    track: &media::Snapshot,
+    art: &HashMap<String, Option<egui::TextureHandle>>,
+) -> bool {
+    !track.title.trim().is_empty()
+        && track
+            .art_url
+            .as_ref()
+            .is_some_and(|url| !url.is_empty() && art.get(url).is_some_and(Option::is_some))
+}
+
+fn media_visual(
+    track: &media::Snapshot,
+    art: &HashMap<String, Option<egui::TextureHandle>>,
+) -> Option<MediaVisual> {
+    let url = track.art_url.as_ref()?;
+    let texture = art.get(url)?.as_ref()?.clone();
+    Some(MediaVisual {
+        key: format!(
+            "{}\0{}\0{}\0{}",
+            track.player, track.title, track.artist, url
+        ),
+        player: track.player.clone(),
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        texture,
+    })
 }
 
 fn truncate_title(title: &str, max_len: usize) -> String {
@@ -2794,6 +3089,82 @@ mod tests {
         );
         assert_eq!(truncate_title("short", 20), "short");
         assert_eq!(truncate_title("áéíóú", 4), "áéí…");
+    }
+
+    #[test]
+    fn media_requires_title_and_loaded_artwork() {
+        let ctx = egui::Context::default();
+        let texture = ctx.load_texture(
+            "media-test",
+            egui::ColorImage::from_rgba_unmultiplied([1, 1], &[255, 255, 255, 255]),
+            egui::TextureOptions::LINEAR,
+        );
+        let mut art = HashMap::new();
+        art.insert("file:///cover.png".to_owned(), Some(texture));
+        art.insert("file:///pending.png".to_owned(), None);
+        let mut track = media::Snapshot {
+            player: "org.mpris.MediaPlayer2.test".into(),
+            title: "Track".into(),
+            artist: String::new(),
+            status: media::PlaybackStatus::Paused,
+            art_url: Some("file:///cover.png".into()),
+            volume_percent: None,
+            volume_target: None,
+            can_play_pause: true,
+            can_previous: false,
+            can_next: false,
+            position_us: None,
+            length_us: None,
+            track_id: None,
+            can_seek: false,
+        };
+        assert!(media_is_visible(&track, &art));
+        track.title = "  ".into();
+        assert!(!media_is_visible(&track, &art));
+        track.title = "Track".into();
+        track.art_url = Some("file:///pending.png".into());
+        assert!(!media_is_visible(&track, &art));
+        track.art_url = None;
+        assert!(!media_is_visible(&track, &art));
+    }
+
+    #[test]
+    fn media_switch_retains_old_texture_for_280_ms() {
+        let ctx = egui::Context::default();
+        let texture = ctx.load_texture(
+            "media-switch-test",
+            egui::ColorImage::from_rgba_unmultiplied([1, 1], &[255, 255, 255, 255]),
+            egui::TextureOptions::LINEAR,
+        );
+        let start = Instant::now();
+        let mut transition = MediaSwitch::new(start);
+        let old = MediaVisual {
+            key: "old".into(),
+            player: "player".into(),
+            title: "Old".into(),
+            artist: "Artist".into(),
+            texture: texture.clone(),
+        };
+        let new = MediaVisual {
+            key: "new".into(),
+            title: "New".into(),
+            ..old.clone()
+        };
+        transition.update(start, Some(old));
+        let switch_at = start + motion::MEDIA_SWITCH;
+        transition.update(switch_at, Some(new.clone()));
+        assert_eq!(
+            transition
+                .previous
+                .as_ref()
+                .map(|visual| visual.title.as_str()),
+            Some("Old")
+        );
+        assert!(transition.active(switch_at + Duration::from_millis(140)));
+        assert!(transition.progress(switch_at + Duration::from_millis(140)) > 0.5);
+        transition.update(switch_at + motion::MEDIA_SWITCH, Some(new));
+        assert!(!transition.active(switch_at + motion::MEDIA_SWITCH));
+        assert!(transition.previous.is_none());
     }
 
     #[test]

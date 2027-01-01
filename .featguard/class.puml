@@ -103,10 +103,21 @@ class MediaSnapshot {
   +title: String
   +artist: String
   +status: PlaybackStatus
+  +art_url: Option<String>
+  +volume_percent: Option<u8>
+  +volume_target: Option<VolumeTarget>
+  +can_play_pause: bool
+  +can_previous: bool
+  +can_next: bool
   +position_us: Option<i64>
   +length_us: Option<i64>
   +track_id: Option<OwnedObjectPath>
   +can_seek: bool
+}
+enum VolumeTarget {
+  Pactl(index, wpctl_id)
+  Wpctl(id)
+  Mpris(player)
 }
 enum PlaybackStatus {
   Playing
@@ -177,15 +188,35 @@ class BarApp {
   +feedback: HashMap<String, Animated>
   +last_viewport_extra: f32
   +status_snapshot: DesktopStatusSnapshot
+  +media_discovered: Vec<MediaSnapshot>
+  +media_snapshots: Vec<MediaSnapshot>
+  +media_pill_visual: MediaSwitch
+  +media_card_visual: MediaSwitch
+  +media_selected: Option<String>
+  +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval)
   +update(context, frame)
   +process_panel(context)
+}
+class MediaSwitch {
+  +current: Option<MediaVisual>
+  +previous: Option<MediaVisual>
+  +started: Instant
+  +progress(now): f32
+}
+class MediaVisual {
+  +player: String
+  +title: String
+  +artist: String
+  +texture: TextureHandle
 }
 class ClosingCard {
   +id: String
   +morph: Morph
 }
 BarApp *-- ClosingCard
+BarApp *-- MediaSwitch
+MediaSwitch *-- MediaVisual
 class PanelState {
   +config: Config
   +revision: u64
@@ -216,7 +247,13 @@ class "MPRIS collector" as Mpris {
   +play_pause()
   +next()
   +previous()
+  +discover_audio_inputs()
+  +set_volume(target, percent)
   +set_position(player, track_id, position_us)
+}
+class "Artwork worker" as ArtWorker {
+  +spawn_art()
+  +load_art(url)
 }
 class "UPower collector" as Power {
   +spawn()
@@ -246,7 +283,11 @@ X11Platform ..> AppWindow
 Monitor ..> PointerZones
 Collector ..> Snapshot
 Mpris ..> MediaSnapshot
+ArtWorker ..> MediaSnapshot
+BarApp ..> ArtWorker
 MediaSnapshot --> PlaybackStatus
+MediaSnapshot --> VolumeTarget
+Mpris ..> VolumeTarget
 Power ..> BatterySnapshot
 Fish ..> KhoaiFishConfig
 Catalog ..> AppWindow
@@ -281,6 +322,10 @@ class Palette {
   +rim: Color32[2]
   +for_appearance(appearance, expansion)
 }
+class MediaEase {
+  +ease_out_cubic(progress): f32
+  +MEDIA_SWITCH: Duration
+}
 class Spring {
   +omega: f32
   +zeta: f32
@@ -313,14 +358,23 @@ class "Expanded cards renderer" as Cards {
   +height(id): f32
   +show(ui, id, card, width, palette, data, interactive)
 }
+class MediaTextTransition {
+  +old_title: Option<String>
+  +old_artist: Option<String>
+  +progress: f32
+}
 class CardData {
   +status: DesktopStatusSnapshot
   +battery: Option<BatterySnapshot>
-  +media: Option<MediaSnapshot>
+  +media: Vec<MediaSnapshot>
+  +media_selected: Option<String>
+  +media_text: Option<MediaTextTransition>
   +system: Snapshot
 }
 BarApp ..> Cards
 Cards --> CardData
+CardData --> MediaTextTransition
+MediaSwitch ..> MediaEase
 Cards ..> DesktopStatus
 Cards ..> Mpris
 Cards ..> Palette

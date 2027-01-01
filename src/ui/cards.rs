@@ -2,6 +2,7 @@ use crate::collectors::{media, power, status, system};
 use crate::theme::{self, palette::Palette};
 use crate::ui::dashboard;
 use egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 
 pub fn height(id: &str) -> f32 {
@@ -16,10 +17,23 @@ pub fn height(id: &str) -> f32 {
 pub struct Data<'a> {
     pub status: &'a status::Snapshot,
     pub battery: Option<&'a power::Snapshot>,
-    pub media: Option<&'a media::Snapshot>,
+    pub media: &'a [media::Snapshot],
+    pub media_selected: &'a mut Option<String>,
+    pub media_text: Option<MediaTextTransition<'a>>,
+    pub art: &'a HashMap<String, Option<egui::TextureHandle>>,
     pub system: &'a system::Snapshot,
     pub status_commands: &'a Sender<status::Request>,
     pub media_commands: &'a Sender<media::Command>,
+}
+
+#[derive(Clone, Copy)]
+pub struct MediaTextTransition<'a> {
+    pub player: &'a str,
+    pub old_title: Option<&'a str>,
+    pub old_artist: Option<&'a str>,
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub progress: f32,
 }
 
 pub fn show(
@@ -28,7 +42,7 @@ pub fn show(
     card: Rect,
     width: f32,
     p: Palette,
-    data: Data<'_>,
+    mut data: Data<'_>,
     interactive: bool,
 ) {
     let Some(clip) = dashboard::content_rect(card) else {
@@ -61,21 +75,30 @@ pub fn show(
     widgets.hovered.bg_fill = p.raised;
     widgets.hovered.weak_bg_fill = p.raised;
     widgets.active.bg_fill = p.accent;
-    let content_height = height(id) - 2.0 * theme::PANEL_INSET - dashboard::BOTTOM_CLICK_STRIP;
-    let paint = |ui: &mut egui::Ui| {
+    let content_height = if id == "media" {
+        media_content_height(data.media.len(), data.media_selected.is_none())
+    } else {
+        height(id) - 2.0 * theme::PANEL_INSET - dashboard::BOTTOM_CLICK_STRIP
+    };
+    let allow_outer_scroll = id != "media" || data.media_selected.is_some();
+    let mut paint = |ui: &mut egui::Ui| {
         let (_, r) = ui.allocate_space(Vec2::new((width - 32.0).max(1.0), content_height));
         match id {
             "system_stats" => quick(ui, r, p, &data),
-            "media" => media_card(ui, r, p, &data),
+            "media" => media_card(ui, r, p, &mut data),
             _ => telemetry(ui, r, p, data.system),
         }
     };
     // Only constrained monitors scroll; opening animation reveals clipped content.
-    if card.height() + 0.5 < height(id) && interactive {
+    if card.height() + 0.5
+        < content_height + 2.0 * theme::PANEL_INSET + dashboard::BOTTOM_CLICK_STRIP
+        && interactive
+        && allow_outer_scroll
+    {
         egui::ScrollArea::vertical()
             .id_salt(id)
             .max_height(clip.height())
-            .show(&mut child, paint);
+            .show(&mut child, &mut paint);
     } else {
         paint(&mut child);
     }
@@ -102,6 +125,15 @@ fn label(ui: &egui::Ui, r: Rect, text: &str, size: f32, color: egui::Color32) {
             galley,
             color,
         );
+}
+
+fn faded(color: egui::Color32, opacity: f32) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(
+        color.r(),
+        color.g(),
+        color.b(),
+        (color.a() as f32 * opacity.clamp(0.0, 1.0)).round() as u8,
+    )
 }
 
 fn tile(
@@ -248,8 +280,71 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>) {
     );
 }
 
-fn media_card(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>) {
-    let Some(track) = data.media else {
+pub fn media_content_height(count: usize, list: bool) -> f32 {
+    if count >= 1 && list {
+        40.0 + 48.0 * count.min(4) as f32
+    } else {
+        146.0
+    }
+}
+
+pub fn media_height(count: usize, list: bool) -> f32 {
+    media_content_height(count, list) + 2.0 * theme::PANEL_INSET + dashboard::BOTTOM_CLICK_STRIP
+}
+
+pub fn paint_art(painter: &egui::Painter, rect: Rect, radius: f32, texture: &egui::TextureHandle) {
+    paint_art_alpha(painter, rect, radius, texture, 1.0);
+}
+
+pub fn paint_art_alpha(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    texture: &egui::TextureHandle,
+    opacity: f32,
+) {
+    let size = texture.size_vec2();
+    if size.x <= 0.0 || size.y <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let aspect = rect.width() / rect.height();
+    let image_aspect = size.x / size.y;
+    let (u0, v0, u1, v1) = if image_aspect > aspect {
+        let span = aspect / image_aspect;
+        ((1.0 - span) / 2.0, 0.0, (1.0 + span) / 2.0, 1.0)
+    } else {
+        let span = image_aspect / aspect;
+        (0.0, (1.0 - span) / 2.0, 1.0, (1.0 + span) / 2.0)
+    };
+    let clipped = vec![egui::epaint::ClippedShape {
+        clip_rect: painter.clip_rect(),
+        shape: egui::Shape::rect_filled(rect, radius, egui::Color32::WHITE),
+    }];
+    for primitive in painter
+        .ctx()
+        .tessellate(clipped, painter.ctx().pixels_per_point())
+    {
+        if let egui::epaint::Primitive::Mesh(mut mesh) = primitive.primitive {
+            mesh.texture_id = texture.id();
+            for vertex in &mut mesh.vertices {
+                vertex.uv = Pos2::new(
+                    u0 + (vertex.pos.x - rect.left()) / rect.width() * (u1 - u0),
+                    v0 + (vertex.pos.y - rect.top()) / rect.height() * (v1 - v0),
+                );
+                vertex.color = egui::Color32::from_rgba_unmultiplied(
+                    255,
+                    255,
+                    255,
+                    (vertex.color.a() as f32 * opacity.clamp(0.0, 1.0)).round() as u8,
+                );
+            }
+            painter.add(egui::Shape::mesh(mesh));
+        }
+    }
+}
+
+fn media_card(ui: &mut egui::Ui, r: Rect, p: Palette, data: &mut Data<'_>) {
+    if data.media.is_empty() {
         label(
             ui,
             row(r, 0.0, 22.0),
@@ -258,76 +353,325 @@ fn media_card(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>) {
             p.dim,
         );
         return;
-    };
-    label(
-        ui,
-        row(r, 0.0, 22.0),
-        if track.title.is_empty() {
-            "Unknown track"
-        } else {
-            &track.title
-        },
-        theme::HEADER,
-        p.text,
-    );
-    label(ui, row(r, 22.0, 18.0), &track.artist, theme::CAPTION, p.dim);
-    if let (Some(position), Some(length)) = (track.position_us, track.length_us) {
-        let key = ui.id().with(("seek", &track.player, &track.track_id));
-        let mut seconds = ui
-            .data(|d| d.get_temp::<f64>(key))
-            .unwrap_or(position as f64 / 1_000_000.0);
-        ui.spacing_mut().slider_width = (r.width() - 75.0).max(20.0);
-        ui.add_enabled_ui(track.can_seek && track.track_id.is_some(), |ui| {
-            let response = ui.put(
-                row(r, 52.0, 38.0),
-                egui::Slider::new(&mut seconds, 0.0..=length as f64 / 1_000_000.0).suffix(" s"),
-            );
-            if response.dragged() {
-                ui.data_mut(|d| d.insert_temp(key, seconds));
-            }
-            if response.drag_stopped() || (response.changed() && !response.dragged()) {
-                if let Some(track_id) = &track.track_id {
-                    let _ = data.media_commands.send(media::Command::SetPosition {
-                        player: track.player.clone(),
-                        track_id: track_id.clone(),
-                        position_us: (seconds * 1_000_000.0) as i64,
-                    });
+    }
+    if data.media_selected.is_none() {
+        label(ui, row(r, 0.0, 30.0), "Media", theme::HEADER, p.text);
+        let list_rect = row(r, 40.0, 48.0 * data.media.len().min(4) as f32);
+        let mut list = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("media-list")
+                .max_rect(list_rect),
+        );
+        list.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        let mut paint_rows = |ui: &mut egui::Ui| {
+            for track in data.media.iter() {
+                let (slot, _) =
+                    ui.allocate_exact_size(Vec2::new(list_rect.width(), 48.0), Sense::hover());
+                let rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), 44.0));
+                let response = ui.interact(rect, ui.id().with(&track.player), Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    12.0,
+                    if response.hovered() {
+                        p.raised
+                    } else {
+                        p.track
+                    },
+                );
+                let thumb = Rect::from_min_size(rect.min + Vec2::new(5.0, 4.0), Vec2::splat(36.0));
+                if let Some(Some(texture)) =
+                    track.art_url.as_ref().and_then(|url| data.art.get(url))
+                {
+                    paint_art(ui.painter(), thumb, 8.0, texture);
+                    ui.painter()
+                        .rect_filled(thumb, 8.0, egui::Color32::from_black_alpha(30));
+                } else {
+                    ui.painter().rect_filled(thumb, 8.0, p.card);
                 }
-                ui.data_mut(|d| d.remove::<f64>(key));
+                label(
+                    ui,
+                    Rect::from_min_max(
+                        Pos2::new(rect.left() + 50.0, rect.top()),
+                        rect.max - Vec2::new(10.0, 0.0),
+                    ),
+                    if track.title.is_empty() {
+                        "Unknown track"
+                    } else {
+                        &track.title
+                    },
+                    theme::BODY,
+                    p.text,
+                );
+                if response.clicked() {
+                    *data.media_selected = Some(track.player.clone());
+                }
             }
-        });
-    } else {
+        };
+        if data.media.len() > 4 {
+            egui::ScrollArea::vertical()
+                .id_salt("media-sources")
+                .max_height(list_rect.height())
+                .show(&mut list, &mut paint_rows);
+        } else {
+            paint_rows(&mut list);
+        }
+        return;
+    }
+    let track = data
+        .media
+        .iter()
+        .find(|track| data.media_selected.as_deref() == Some(&track.player))
+        .unwrap_or(&data.media[0]);
+    let title_left = {
+        let back = Rect::from_min_size(r.min, Vec2::new(26.0, 30.0));
+        if ui
+            .interact(back, ui.id().with("media-back"), Sense::click())
+            .clicked()
+        {
+            *data.media_selected = None;
+        }
+        let center = back.center();
+        ui.painter().line_segment(
+            [center + Vec2::new(3.0, -6.0), center + Vec2::new(-3.0, 0.0)],
+            Stroke::new(1.7_f32, p.text),
+        );
+        ui.painter().line_segment(
+            [center + Vec2::new(-3.0, 0.0), center + Vec2::new(3.0, 6.0)],
+            Stroke::new(1.7_f32, p.text),
+        );
+        30.0
+    };
+    let title_rect = Rect::from_min_max(
+        r.min + Vec2::new(title_left, 0.0),
+        Pos2::new(r.right(), r.top() + 26.0),
+    );
+    let artist_rect = row(r, 28.0, 18.0);
+    if let Some(frame) = data.media_text.filter(|frame| {
+        frame.player == track.player && frame.title == track.title && frame.artist == track.artist
+    }) {
+        if let Some(old) = frame.old_title {
+            label(
+                ui,
+                title_rect,
+                old,
+                theme::HEADER,
+                faded(p.text, 1.0 - frame.progress),
+            );
+        }
+        if let Some(old) = frame.old_artist {
+            label(
+                ui,
+                artist_rect,
+                old,
+                theme::CAPTION,
+                faded(p.dim, 1.0 - frame.progress),
+            );
+        }
+        let offset = Vec2::new(0.0, 5.0 * (1.0 - frame.progress));
         label(
             ui,
-            row(r, 52.0, 38.0),
-            "Live playback",
+            title_rect.translate(offset),
+            frame.title,
+            theme::HEADER,
+            faded(p.text, frame.progress),
+        );
+        label(
+            ui,
+            artist_rect.translate(offset),
+            frame.artist,
             theme::CAPTION,
-            p.dim,
+            faded(p.dim, frame.progress),
+        );
+    } else {
+        label(ui, title_rect, &track.title, theme::HEADER, p.text);
+        label(ui, artist_rect, &track.artist, theme::CAPTION, p.dim);
+    }
+    let volume = row(r, 60.0, 38.0);
+    label(
+        ui,
+        Rect::from_min_size(volume.min, Vec2::new(52.0, 38.0)),
+        "Volume",
+        theme::CAPTION,
+        p.text,
+    );
+    let key = ui.id().with(("media-volume", &track.player));
+    let mut value = ui
+        .data(|d| d.get_temp::<f32>(key))
+        .unwrap_or(track.volume_percent.unwrap_or(100) as f32)
+        .clamp(0.0, 150.0);
+    let slider_track = Rect::from_center_size(
+        Pos2::new(
+            (volume.left() + 60.0 + volume.right() - 58.0) / 2.0,
+            volume.center().y,
+        ),
+        Vec2::new((volume.width() - 118.0).max(20.0), 5.0),
+    );
+    let hit = slider_track.expand2(Vec2::new(7.0, 13.0));
+    let response = ui.interact(
+        hit,
+        key,
+        if track.volume_target.is_some() {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        },
+    );
+    if track.volume_target.is_some()
+        && (response.dragged() || response.drag_stopped() || response.clicked())
+    {
+        if let Some(pos) = response.interact_pointer_pos() {
+            value =
+                ((pos.x - slider_track.left()) / slider_track.width() * 150.0).clamp(0.0, 150.0);
+            ui.data_mut(|d| d.insert_temp(key, value));
+        }
+    }
+    if response.drag_stopped() || response.clicked() {
+        if let Some(target) = &track.volume_target {
+            let _ = data.media_commands.send(media::Command::SetVolume {
+                target: target.clone(),
+                percent: value.round() as u8,
+            });
+        }
+        ui.data_mut(|d| d.remove::<f32>(key));
+    }
+    ui.painter().rect_filled(slider_track, 2.5, p.track);
+    let fill_width = slider_track.width() * value / 150.0;
+    if fill_width > 0.0 {
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                slider_track.min,
+                Vec2::new(fill_width, slider_track.height()),
+            ),
+            2.5,
+            p.accent,
         );
     }
-    let playing = track.status == media::PlaybackStatus::Playing;
+    ui.painter().circle_filled(
+        Pos2::new(slider_track.left() + fill_width, slider_track.center().y),
+        if response.dragged() {
+            7.0
+        } else if response.hovered() {
+            6.0
+        } else {
+            5.0
+        },
+        if track.volume_target.is_some() {
+            p.text
+        } else {
+            p.faint
+        },
+    );
+    ui.painter().text(
+        Pos2::new(volume.right() - 2.0, volume.center().y),
+        Align2::RIGHT_CENTER,
+        if track.volume_percent.is_some() || response.dragged() {
+            format!("{:>3}%", value.round() as u8)
+        } else {
+            "  —%".into()
+        },
+        FontId::monospace(theme::BODY),
+        p.text,
+    );
+    let center_x = r.center().x;
     let controls = [
-        ("Previous", media::Command::Previous),
         (
-            if playing { "Pause" } else { "Play" },
-            media::Command::PlayPause,
+            Rect::from_center_size(
+                Pos2::new(center_x - 55.0, r.top() + 123.0),
+                Vec2::splat(32.0),
+            ),
+            track.can_previous,
+            0,
         ),
-        ("Next", media::Command::Next),
+        (
+            Rect::from_center_size(Pos2::new(center_x, r.top() + 123.0), Vec2::splat(42.0)),
+            track.can_play_pause,
+            1,
+        ),
+        (
+            Rect::from_center_size(
+                Pos2::new(center_x + 55.0, r.top() + 123.0),
+                Vec2::splat(32.0),
+            ),
+            track.can_next,
+            2,
+        ),
     ];
-    let w = (r.width() - 16.0) / 3.0;
-    for (i, (title, command)) in controls.into_iter().enumerate() {
-        let rect = Rect::from_min_size(
-            r.min + Vec2::new(i as f32 * (w + 8.0), 100.0),
-            Vec2::new(w, 30.0),
-        );
-        if ui.put(rect, egui::Button::new(title)).clicked() {
-            match command {
-                media::Command::Previous => media::previous(data.media_commands),
-                media::Command::PlayPause => media::play_pause(data.media_commands),
-                media::Command::Next => media::next(data.media_commands),
-                media::Command::SetPosition { .. } => unreachable!(),
-            }
+    for (rect, enabled, kind) in controls {
+        if !enabled {
+            continue;
         }
+        let response = ui.interact(rect, ui.id().with(("media-control", kind)), Sense::click());
+        ui.painter().rect_filled(
+            rect,
+            rect.height() / 2.0,
+            if kind == 1 {
+                p.accent
+            } else if response.hovered() {
+                p.raised
+            } else {
+                p.track
+            },
+        );
+        let color = if kind == 1 { p.on_accent } else { p.text };
+        paint_control_icon(
+            ui.painter(),
+            rect,
+            kind,
+            track.status == media::PlaybackStatus::Playing,
+            color,
+        );
+        if response.clicked() {
+            let command = match kind {
+                0 => media::Command::Previous {
+                    player: track.player.clone(),
+                },
+                1 => media::Command::PlayPause {
+                    player: track.player.clone(),
+                },
+                _ => media::Command::Next {
+                    player: track.player.clone(),
+                },
+            };
+            let _ = data.media_commands.send(command);
+        }
+    }
+}
+
+fn paint_control_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    kind: u8,
+    playing: bool,
+    color: egui::Color32,
+) {
+    let center = rect.center();
+    if kind == 1 && playing {
+        for x in [-5.0, 2.0] {
+            painter.rect_filled(
+                Rect::from_min_size(center + Vec2::new(x, -7.0), Vec2::new(3.5, 14.0)),
+                1.0,
+                color,
+            );
+        }
+        return;
+    }
+    let dir = if kind == 0 { -1.0 } else { 1.0 };
+    let x = if kind == 1 { 0.0 } else { -dir * 2.0 };
+    let points = vec![
+        center + Vec2::new(x - dir * 5.0, -6.0),
+        center + Vec2::new(x + dir * 6.0, 0.0),
+        center + Vec2::new(x - dir * 5.0, 6.0),
+    ];
+    painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+    if kind != 1 {
+        let bar_x = center.x + dir * 6.0;
+        painter.line_segment(
+            [
+                Pos2::new(bar_x, center.y - 7.0),
+                Pos2::new(bar_x, center.y + 7.0),
+            ],
+            Stroke::new(1.7_f32, color),
+        );
     }
 }
 
@@ -407,6 +751,14 @@ mod tests {
             title: "Một bản nhạc rất dài ".repeat(200),
             artist: "Artist ".repeat(200),
             status: media::PlaybackStatus::Playing,
+            art_url: None,
+            volume_percent: Some(60),
+            volume_target: Some(media::VolumeTarget::Mpris {
+                player: "org.mpris.MediaPlayer2.test".into(),
+            }),
+            can_play_pause: true,
+            can_previous: true,
+            can_next: true,
             position_us: Some(5_000_000),
             length_us: Some(120_000_000),
             track_id: Some("/track/one".try_into().unwrap()),
@@ -421,6 +773,9 @@ mod tests {
         let (media_tx, _) = std::sync::mpsc::channel();
         let card = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(384.0, height("media")));
         let clip = dashboard::content_rect(card).unwrap();
+        let media = [track()];
+        let mut selected = Some(media[0].player.clone());
+        let art = HashMap::new();
         let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
@@ -437,7 +792,10 @@ mod tests {
                         Data {
                             status: &status::Snapshot::default(),
                             battery: None,
-                            media: Some(&track()),
+                            media: &media,
+                            media_selected: &mut selected,
+                            media_text: None,
+                            art: &art,
                             system: &system::Snapshot::default(),
                             status_commands: &status_tx,
                             media_commands: &media_tx,
@@ -464,15 +822,145 @@ mod tests {
     }
 
     #[test]
+    fn custom_volume_percentage_fits_inside_media_card() {
+        let ctx = egui::Context::default();
+        let (status_tx, _) = std::sync::mpsc::channel();
+        let (media_tx, _) = std::sync::mpsc::channel();
+        let card = Rect::from_min_size(
+            Pos2::new(20.0, 20.0),
+            Vec2::new(384.0, media_height(1, false)),
+        );
+        let mut source = track();
+        source.volume_percent = Some(100);
+        let media = [source];
+        let mut selected = Some(media[0].player.clone());
+        let art = HashMap::new();
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show(
+                        ui,
+                        "media",
+                        card,
+                        384.0,
+                        Palette::for_appearance(&Appearance::default(), 1.0),
+                        Data {
+                            status: &status::Snapshot::default(),
+                            battery: None,
+                            media: &media,
+                            media_selected: &mut selected,
+                            media_text: None,
+                            art: &art,
+                            system: &system::Snapshot::default(),
+                            status_commands: &status_tx,
+                            media_commands: &media_tx,
+                        },
+                        true,
+                    );
+                });
+            },
+        );
+        let percentage = output
+            .shapes
+            .into_iter()
+            .find_map(|shape| {
+                if let egui::Shape::Text(text) = shape.shape {
+                    (text.galley.job.text == "100%").then_some((
+                        text.pos,
+                        text.galley.size(),
+                        shape.clip_rect,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .expect("custom volume percentage");
+        assert!(percentage
+            .2
+            .contains_rect(Rect::from_min_size(percentage.0, percentage.1)));
+    }
+
+    #[test]
+    fn custom_volume_sends_the_selected_source_target() {
+        let ctx = egui::Context::default();
+        let (status_tx, _) = std::sync::mpsc::channel();
+        let (media_tx, media_rx) = std::sync::mpsc::channel();
+        let card = Rect::from_min_size(
+            Pos2::new(20.0, 20.0),
+            Vec2::new(384.0, media_height(1, false)),
+        );
+        let media = [track()];
+        let mut selected = Some(media[0].player.clone());
+        let art = HashMap::new();
+        let pos = card.min + Vec2::new(180.0, 95.0);
+        for pressed in [None, Some(true), Some(false), None] {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        show(
+                            ui,
+                            "media",
+                            card,
+                            384.0,
+                            Palette::for_appearance(&Appearance::default(), 1.0),
+                            Data {
+                                status: &status::Snapshot::default(),
+                                battery: None,
+                                media: &media,
+                                media_selected: &mut selected,
+                                media_text: None,
+                                art: &art,
+                                system: &system::Snapshot::default(),
+                                status_commands: &status_tx,
+                                media_commands: &media_tx,
+                            },
+                            true,
+                        );
+                    });
+                },
+            );
+        }
+        assert!(matches!(media_rx.try_recv(), Ok(media::Command::SetVolume {
+            target: media::VolumeTarget::Mpris { player }, percent,
+        }) if player == media[0].player && percent > 0 && percent < 150));
+        assert!(media_rx.try_recv().is_err());
+    }
+
+    #[test]
     fn expanded_buttons_dispatch_once_on_release() {
         for id in ["media", "system_stats"] {
             let ctx = egui::Context::default();
             let (status_tx, status_rx) = std::sync::mpsc::channel();
             let (media_tx, media_rx) = std::sync::mpsc::channel();
             let card = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(384.0, height(id)));
-            let pos = card.min + Vec2::new(50.0, if id == "media" { 131.0 } else { 90.0 });
+            let pos = card.min
+                + Vec2::new(
+                    if id == "media" { 137.0 } else { 50.0 },
+                    if id == "media" { 139.0 } else { 90.0 },
+                );
             let mut status = status::Snapshot::default();
             status.wifi.available = true;
+            let media = [track()];
+            let mut selected = Some(media[0].player.clone());
+            let art = HashMap::new();
             for pressed in [None, Some(true), Some(false), None] {
                 let mut events = vec![egui::Event::PointerMoved(pos)];
                 if let Some(pressed) = pressed {
@@ -500,7 +988,10 @@ mod tests {
                                 Data {
                                     status: &status,
                                     battery: None,
-                                    media: Some(&track()),
+                                    media: &media,
+                                    media_selected: &mut selected,
+                                    media_text: None,
+                                    art: &art,
                                     system: &system::Snapshot::default(),
                                     status_commands: &status_tx,
                                     media_commands: &media_tx,
@@ -512,7 +1003,10 @@ mod tests {
                 );
             }
             if id == "media" {
-                assert!(matches!(media_rx.try_recv(), Ok(media::Command::Previous)));
+                assert!(matches!(
+                    media_rx.try_recv(),
+                    Ok(media::Command::Previous { .. })
+                ));
                 assert!(media_rx.try_recv().is_err());
             } else {
                 assert!(matches!(

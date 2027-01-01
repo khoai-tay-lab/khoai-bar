@@ -1,24 +1,31 @@
 @startuml
-title Show and Control Media
+title Show and Control Media Sources
 start
-:Poll MPRIS on worker and prefer a playing player;
-if (Player available?) then (yes)
-  :Read metadata and optional timing, track identifier, and CanSeek;
-  :Show compact truncated title and playback indicator in the Media pill;
-  :Click pill to expand the Media card using shared card lifecycle;
-  :Ellipsize title and artist within a fixed content width;
-  if (Position and duration available?) then (yes)
-    :Show progress slider;
-    if (CanSeek and track identifier available?) then (yes)
-      :Queue SetPosition bound to the displayed player and track on release;
-      :Recheck CanSeek on worker;
-    endif
+:Poll MPRIS players and match audio sink inputs on a worker;
+:Keep sink inputs internal for per-player volume;
+:Request artwork decoding and optional HTTP fetch on a worker;
+:Retain only players with a nonempty title and loaded artwork texture;
+if (Any valid source available?) then (yes)
+  :Show the fixed-width Media pill;
+  if (Multiple valid sources?) then (yes)
+    :Cycle title and thumbnail across valid sources;
+    :Open List view with four rows before scrolling;
+    :Click a row to open its Detail view;
   else (no)
-    :Show live playback caption;
+    :Open the only source directly in Detail view;
   endif
-  :Dispatch Previous, PlayPause, or Next on worker;
+  :Keep the Detail back control available;
+  :Crossfade previous and new thumbnails under the dark scrim for 280 milliseconds;
+  :Fade old title and artist, then fade and slide new text inside clips;
+  :Request repaint only while the media transition is active;
+  :Paint per-source volume and supported playback controls;
+  if (Matched sink input?) then (yes)
+    :Queue exact pactl or wpctl volume command;
+  else (no)
+    :Queue MPRIS Volume when available;
+  endif
 else (no)
-  :Hide media pill and clear its card state;
+  :Hide Media pill and clear its card state;
 endif
 :Keep media outside the Date and Time card;
 stop

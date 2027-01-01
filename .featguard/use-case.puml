@@ -15,7 +15,9 @@ rectangle "khoai-bar" {
   usecase "Show date, time, telemetry, and status" as Display
   usecase "Expand CPU and RAM card" as Telemetry
   usecase "Expand Quick Settings card" as Quick
-  usecase "Seek supported media" as Seek
+  usecase "Browse media sources" as BrowseMedia
+  usecase "Adjust source volume" as SourceVolume
+  usecase "Load media artwork" as Artwork
   usecase "Manage bar visibility" as Visibility
   usecase "Pin or temporarily hide bar" as ManualVisibility
   usecase "Retained settings panel" as Settings
@@ -86,5 +88,8 @@ Quick ..> Wifi : <<include>>
 Quick ..> Bluetooth : <<include>>
 Quick ..> Volume : <<include>>
 Quick ..> Battery : <<include>>
-Seek ..> Media : <<extend>>
+BrowseMedia ..> Media : <<extend>>
+SourceVolume ..> Media : <<extend>>
+Artwork ..> Media : <<include>>
+Audio --> SourceVolume
 @enduml

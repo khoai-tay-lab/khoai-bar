@@ -1,6 +1,12 @@
 //! Analytical springs adapted from Smooth; see docs/SMOOTH-LICENSE-MIT.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+pub const MEDIA_SWITCH: Duration = Duration::from_millis(280);
+
+pub fn ease_out_cubic(progress: f32) -> f32 {
+    1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(3)
+}
 
 /// A mass-1 spring. `omega` is the undamped angular frequency in rad/s, `zeta` the damping ratio.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,5 +207,13 @@ mod tests {
         for ms in 0..1000 {
             assert!((0.0..=1.0).contains(&RETREAT.sample(1.0, 0.0, 0.0, ms as f32 / 1000.0).0));
         }
+    }
+
+    #[test]
+    fn media_ease_is_bounded_and_monotonic() {
+        let values: Vec<_> = (0..=20).map(|i| ease_out_cubic(i as f32 / 20.0)).collect();
+        assert_eq!(values.first(), Some(&0.0));
+        assert_eq!(values.last(), Some(&1.0));
+        assert!(values.windows(2).all(|pair| pair[0] <= pair[1]));
     }
 }

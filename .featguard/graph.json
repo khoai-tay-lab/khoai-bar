@@ -23,7 +23,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, including XInput support; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place Date and Time card morph, centered App Dock, manual visibility, and existing system modules. Documents exact Smooth tokens and Linux rendering adaptations. The design documentation specifies a six-row calendar and excludes whole-surface hover tint from the expanded Clock card.",
+      "description": "Defines Rust dependencies and version, including XInput and PNG, JPEG, and WebP artwork decoding; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place cards, centered App Dock, manual visibility, and system modules.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -164,7 +164,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. Direct pill clicks switch cards in one gesture: the previous card closes on its retained five-channel spring while the new card opens from its visible pill, and rapid reversals reuse the closing spring. Directional neighbor displacement, all animating X11 input shapes, scoped hover feedback, and the unified outside-click release guard preserve the fixed bar geometry.",
+      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. The fixed-width Media pill cycles only titled MPRIS sources with loaded artwork; its card opens a valid-source list or one-source detail, with a painted volume control and vector playback controls. Pill and card artwork crossfade over 280 milliseconds, and displayed titles and artists fade and slide in. Direct pill clicks switch cards on retained five-channel springs while directional displacement, X11 input shapes, scoped hover feedback, and unified release dismissal preserve the bar geometry.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -224,28 +224,36 @@
         "One clock or bottom-strip gesture changes card open state at most once; an outside XInput dismissal cannot reopen the card on its matching egui release.",
         "Quick Settings, Media, and CPU/RAM share the Date and Time spring, input-mask, baseline, opacity, and single-dismissal rules.",
         "Quick Settings opens from the status pill and dispatches Wi-Fi, Bluetooth, mute, and absolute volume actions to workers.",
-        "Media titles and artists are ellipsized within fixed width; timing is optional and seeking requires player support and a track identifier.",
+        "The Media pill and card use fixed target widths; source titles and artists remain clipped within them, and the card presents per-source volume without a seek bar.",
         "CPU and RAM numbers use fixed-width cells and no process summary is fabricated when backend data is absent.",
         "Expanded content replaces collapsed graphics from opening through closing; only inner controls receive hover feedback.",
         "A different expandable pill switches cards with one click, including during opening or closing; the former card keeps its closing spring until settled.",
         "Raw outside presses ignore every visible island pill and each animating card rectangle; the matching release is suppressed only for a true outside dismissal.",
-        "Reversing to a still-closing card reuses its five-channel spring state; input shapes include every animating card while the collapsed strut and row baseline remain fixed."
+        "Reversing to a still-closing card reuses its five-channel spring state; input shapes include every animating card while the collapsed strut and row baseline remain fixed.",
+        "The painted Media volume slider reserves a fixed-width tabular percentage and sends the selected source's exact volume target.",
+        "Only MPRIS sources with a nonempty title and loaded artwork texture appear in the Media pill or card; sink-only rows stay hidden.",
+        "When at least two valid sources are active, every Media card opening starts in List view with up to four visible rows and scrolling only beyond four; one valid source opens directly in Detail view.",
+        "Media thumbnail backgrounds crossfade beneath a 60-percent dark scrim while titles and artists fade and slide five points within clipped bounds.",
+        "Media transition repaint requests stop when the 280-millisecond transition settles."
       ]
     },
     "media-playback": {
       "id": "media-playback",
-      "name": "MPRIS media playback",
-      "description": "Polls MPRIS players on the session D-Bus every second and reports title, artist, playback status, optional position and duration, track identifier, and seek capability. Worker commands handle PlayPause, Previous, Next, and capability-checked SetPosition bound to the displayed player and track. The Media pill opens its own playback card.",
+      "name": "MPRIS media sources and controls",
+      "description": "Collects MPRIS players and matches PulseAudio or PipeWire output streams on a worker for per-source volume. Playback and volume commands target a selected MPRIS player; matched pactl or wpctl streams receive volume commands, with MPRIS Volume used when no stream matches. Unmatched audio streams remain internal and never become Media list entries. A separate worker caches and decodes local or optional HTTP artwork.",
       "files": [
         "src/collectors/media.rs"
       ],
       "dependsOn": null,
       "invariants": [
-        "D-Bus polling and playback commands never block the UI thread.",
-        "Missing players or bus errors produce no media snapshot without panicking or repeated stderr output.",
-        "The selected playing player receives PlayPause, Next, and Previous commands.",
+        "D-Bus polling, artwork reads and decoding, network requests, and audio subprocess calls never block the UI thread.",
+        "Missing players or bus errors produce no MPRIS sources without panicking or repeated stderr output.",
+        "Playback and volume commands target the selected MPRIS player.",
+        "Unmatched audio streams are used only for volume matching and never become Media sources.",
+        "A matched sink input receives volume commands through pactl or wpctl; MPRIS Volume is used only when no sink input matches.",
         "Missing timing properties do not discard otherwise valid media metadata.",
-        "Seek requests retain the displayed player and track identifier and run only when CanSeek is true."
+        "Seek requests retain the displayed player and track identifier and run only when CanSeek is true.",
+        "Missing or invalid artwork never causes a decode failure on the UI thread."
       ]
     },
     "settings-panel": {
@@ -271,7 +279,7 @@
     "smooth-design": {
       "id": "smooth-design",
       "name": "Smooth visual system and motion",
-      "description": "Ports Smooth dark palette formulas, typography tokens, rounded gradient glass rendering, and interruptible analytical springs to egui on Ubuntu X11. Documents exact source tokens and platform adaptations with the upstream MIT notice.",
+      "description": "Ports Smooth dark palette formulas, typography tokens, rounded gradient glass rendering, interruptible analytical springs, and bounded media ease-out interpolation to egui on Ubuntu X11. Documents exact source tokens and platform adaptations with the upstream MIT notice.",
       "files": [
         "src/theme/palette.rs",
         "src/theme/glass.rs",
@@ -285,7 +293,8 @@
         "All five morph channels share one frame time and preserve position and velocity when targets change.",
         "Opening uses omega 15 and damping 0.78; closing uses omega 19 and damping 1; hover and press feedback uses omega 32 and damping 1.",
         "The default dark palette uses Smooth text, elevation, hue-derived tint, and white rim gradient tokens; explicit custom colors remain configurable.",
-        "Glass rendering uses egui without Windows platform APIs, and shadows do not enlarge X11 input rectangles."
+        "Glass rendering uses egui without Windows platform APIs, and shadows do not enlarge X11 input rectangles.",
+        "Media crossfades use a bounded 280-millisecond ease-out without changing the five spring channels or their constants."
       ]
     },
     "system-telemetry": {
