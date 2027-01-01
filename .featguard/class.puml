@@ -502,11 +502,17 @@ MediaSwitch ..> MediaEase
 Cards ..> DesktopStatus
 Cards ..> Mpris
 Cards ..> Palette
-class "ui::icons" as OutlinePainter {
+class "ui::icons" as LucideRenderer {
   +paint(painter, glyph, center, size, color)
+  -rasterize(name, physical_pixels)
+  -svg(name): bundled bytes
+}
+class "egui icon texture cache" as IconTextureCache {
+  +key: (icon name, physical pixels)
+  +texture: TextureHandle
 }
 enum Glyph {
-  Battery(percent, charging)
+  Battery(charging)
   Speaker(percent, muted)
   Sun
   Screenshot
@@ -514,7 +520,9 @@ enum Glyph {
   Lock
   Power
   Wifi(signal)
+  WifiOff
   Bluetooth
+  BluetoothOff
   Gauge
   NightLight
   DarkStyle
@@ -524,7 +532,8 @@ enum Glyph {
   Chevron
   Check
 }
-BarApp ..> OutlinePainter
-Cards ..> OutlinePainter
-OutlinePainter --> Glyph
+BarApp ..> LucideRenderer
+Cards ..> LucideRenderer
+LucideRenderer --> Glyph
+LucideRenderer ..> IconTextureCache
 @enduml

@@ -7,3 +7,13 @@ Follow this loop for every coding request:
 3. Edit code while preserving invariants. Call `upsert_feature` for **every changed feature**. Declare only existing repository files, remove deleted or renamed paths, and keep dependencies current. **Always write feature names, descriptions, invariants, and PlantUML content in English**, regardless of the user's language.
 4. **Always call `upsert_uml` after the last `upsert_feature` in every coding session.** Update the system-wide Use Case or Class diagram when capabilities or interfaces change. Create or update one `.featguard/activities/<use-case-slug>.puml` per affected workflow; use `delete_activities` for obsolete use cases. Replace starter placeholders during bootstrap. Supply a reviewed, current diagram even when a code edit leaves the diagram's meaning unchanged. Each PlantUML document must start with `@startuml` and end with `@enduml`.
 5. Call `finalize_check` after graph and UML synchronization. If it reports graph drift or missing UML synchronization, fix it with `upsert_feature` or `upsert_uml` and retry. Complete the task only after it passes.
+
+# Icons workflow
+
+- Prefer bundled Lucide SVG icons in `assets/icons/` over hand-painted `egui::Painter` glyphs or ImageMagick (`convert`) rasterization.
+- To fetch default icons or any missing Lucide icon, run:
+  ```bash
+  ./scripts/fetch-icons.sh            # fetch default icon set
+  ./scripts/fetch-icons.sh <name...>  # fetch specific icons into assets/icons/
+- Embed fetched SVGs via include_bytes! and render them in-process with resvg / usvg at exact physical pixel size (target_pt * pixels_per_point).
+- If the environment has no internet access, report the missing icon names so the user can run ./scripts/fetch-icons.sh locally.

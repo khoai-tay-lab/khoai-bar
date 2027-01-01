@@ -8,8 +8,8 @@ start
 :Measure the active font width of 100% for CPU, RAM, battery, and expanded volume cells;
 :Center shorter percentages inside their fixed cells and omit the collapsed volume percentage;
 :Place media and telemetry on the left by default;
-:Enable one-pixel egui tessellation feathering and snap straight shared glyph strokes to pixel centers;
-:Place connected Wi-Fi, connected Bluetooth, volume, then battery at the Status pill right edge using shared outline painter glyphs;
+:Enable one-pixel egui tessellation feathering and rasterize bundled Lucide icons once per name and physical pixel size;
+:Place connected Wi-Fi, connected Bluetooth, level-selected volume, then battery at the Status pill right edge using cached Lucide textures;
 :Place App Dock at the selected monitor midpoint when card is collapsed;
 :Keep every collapsed island at fixed bar height and viewport bottom baseline;
 :Expand right-half cards toward the left and left-half cards toward the right;

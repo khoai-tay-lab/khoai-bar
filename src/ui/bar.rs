@@ -857,7 +857,6 @@ impl BarApp {
             icons::paint(
                 painter,
                 Glyph::Battery {
-                    percent: battery.percentage as f32,
                     charging: battery.charging,
                 },
                 center,

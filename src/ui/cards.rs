@@ -462,7 +462,6 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         icons::paint(
             ui.painter(),
             icons::Glyph::Battery {
-                percent: b.percentage as f32,
                 charging: b.charging,
             },
             pill.min + Vec2::new(20.0, 17.0),
@@ -713,6 +712,11 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
                 ),
             Vec2::new(w, 48.0),
         );
+        let icon = match name {
+            "Wi-Fi" if !wifi.enabled => "wifi-off",
+            "Bluetooth" if !bt.enabled => "bluetooth-off",
+            _ => icon,
+        };
         let (clicked, open) =
             quick_tile(ui, tile, name, subtitle, icon, active, available, drawer, p);
         if open {
