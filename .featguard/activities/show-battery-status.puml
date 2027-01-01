@@ -3,11 +3,11 @@ title Show Battery Status
 start
 :Poll UPower display device on system D-Bus every five seconds;
 if (Present battery found?) then (yes)
-  :Read percentage and charging state;
+  :Read clamped percentage and charging state;
   if (Battery and system status enabled?) then (yes)
-    :Paint compact battery icon and percentage centered in a measured 100% width cell;
-    :Align the Quick Settings battery percentage inside a right-edge 100% cell;
-    :Show battery percentage and charging state in the expanded Quick Settings summary;
+    :Paint battery icon and percentage centered in a measured 100% cell in the Status pill;
+    :Paint compact battery header pill in Quick Settings;
+    :Paint charging indicator inside the header battery icon;
   endif
 else (no)
   :Hide battery readout;

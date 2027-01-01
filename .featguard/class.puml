@@ -173,6 +173,32 @@ class DesktopStatusSnapshot {
   +wifi: WifiStatus
   +bluetooth: BluetoothStatus
   +volume: VolumeStatus
+  +brightness: Option<u8>
+  +keyboard: Option<KeyboardStatus>
+  +power_mode: Option<String>
+  +power_modes: Vec<String>
+  +night_light: Option<bool>
+  +dark_style: Option<bool>
+  +airplane: Option<bool>
+  +auto_rotate: Option<bool>
+  +networks: Vec<WifiNetwork>
+  +devices: Vec<BluetoothDevice>
+}
+class WifiNetwork {
+  +ssid: String
+  +signal: u8
+  +security: String
+  +active: bool
+}
+class BluetoothDevice {
+  +address: String
+  +name: String
+  +connected: bool
+}
+class KeyboardStatus {
+  +device: String
+  +level: u8
+  +max: u8
 }
 class "Desktop status worker" as DesktopStatus {
   +spawn()
@@ -181,6 +207,14 @@ class "Desktop status worker" as DesktopStatus {
   +toggle_bluetooth()
   +toggle_mute()
   +adjust_volume()
+  +scan_wifi()
+  +connect_wifi(ssid)
+  +toggle_device(address)
+  +set_brightness(level)
+  +set_keyboard(device, level)
+  +set_power_mode(mode)
+  +set_desktop_setting(key, value)
+  +launch_session_action(action)
 }
 class BarApp {
   +active_card: String
@@ -314,6 +348,9 @@ DesktopStatus ..> DesktopStatusSnapshot
 DesktopStatusSnapshot *-- WifiStatus
 DesktopStatusSnapshot *-- BluetoothStatus
 DesktopStatusSnapshot *-- VolumeStatus
+DesktopStatusSnapshot *-- WifiNetwork
+DesktopStatusSnapshot *-- BluetoothDevice
+DesktopStatusSnapshot *-- KeyboardStatus
 BarApp --> Catalog
 BarApp --> App
 BarApp --> ConfigStore
@@ -382,6 +419,13 @@ class MediaTextTransition {
   +old_artist: Option<String>
   +progress: f32
 }
+enum QuickView {
+  Overview
+  Wifi
+  Bluetooth
+  Power
+  Keyboard
+}
 class CardData {
   +status: DesktopStatusSnapshot
   +battery: Option<BatterySnapshot>
@@ -394,6 +438,7 @@ class CardData {
 }
 BarApp ..> Cards
 Cards --> CardData
+Cards --> QuickView
 CardData --> TelemetryView
 CardData --> MediaTextTransition
 MediaSwitch ..> MediaEase

@@ -643,7 +643,12 @@ impl BarApp {
             content += BATTERY_ADVANCE + width("100%");
             content += STATUS_SPACING;
         }
-        content += STATUS_ICON_WIDTH * 2.0 + STATUS_SPACING * 2.0;
+        if self.status_snapshot.wifi.connected {
+            content += STATUS_ICON_WIDTH + STATUS_SPACING;
+        }
+        if self.status_snapshot.bluetooth.device.is_some() {
+            content += STATUS_ICON_WIDTH + STATUS_SPACING;
+        }
         content += 16.0 + 3.0 + width("100%");
         content + STATUS_INSET * 2.0
     }
@@ -656,7 +661,7 @@ impl BarApp {
         }
     }
 
-    fn status_controls(&self, ui: &egui::Ui, rect: Rect) -> [(StatusControl, Rect); 3] {
+    fn status_controls(&self, ui: &egui::Ui, rect: Rect) -> Vec<(StatusControl, Rect)> {
         let label_width = ui
             .painter()
             .layout_no_wrap(
@@ -667,34 +672,42 @@ impl BarApp {
             .size()
             .x;
         let volume_width = 16.0 + 3.0 + label_width;
-        let total = STATUS_ICON_WIDTH * 2.0 + STATUS_SPACING * 2.0 + volume_width;
-        let x = rect.right() - STATUS_INSET - total;
-        [
-            (
+        let mut controls = Vec::with_capacity(3);
+        let mut x = rect.right() - STATUS_INSET - volume_width;
+        if self.status_snapshot.wifi.connected {
+            x -= STATUS_ICON_WIDTH + STATUS_SPACING;
+        }
+        if self.status_snapshot.bluetooth.device.is_some() {
+            x -= STATUS_ICON_WIDTH + STATUS_SPACING;
+        }
+        if self.status_snapshot.wifi.connected {
+            controls.push((
                 StatusControl::Wifi,
                 Rect::from_min_size(
                     Pos2::new(x, rect.top()),
                     Vec2::new(STATUS_ICON_WIDTH, rect.height()),
                 ),
-            ),
-            (
+            ));
+            x += STATUS_ICON_WIDTH + STATUS_SPACING;
+        }
+        if self.status_snapshot.bluetooth.device.is_some() {
+            controls.push((
                 StatusControl::Bluetooth,
                 Rect::from_min_size(
-                    Pos2::new(x + STATUS_ICON_WIDTH + STATUS_SPACING, rect.top()),
+                    Pos2::new(x, rect.top()),
                     Vec2::new(STATUS_ICON_WIDTH, rect.height()),
                 ),
+            ));
+            x += STATUS_ICON_WIDTH + STATUS_SPACING;
+        }
+        controls.push((
+            StatusControl::Volume,
+            Rect::from_min_size(
+                Pos2::new(x, rect.top()),
+                Vec2::new(volume_width, rect.height()),
             ),
-            (
-                StatusControl::Volume,
-                Rect::from_min_size(
-                    Pos2::new(
-                        x + STATUS_ICON_WIDTH * 2.0 + STATUS_SPACING * 2.0,
-                        rect.top(),
-                    ),
-                    Vec2::new(volume_width, rect.height()),
-                ),
-            ),
-        ]
+        ));
+        controls
     }
 
     fn paint_telemetry(&self, ui: &egui::Ui, rect: Rect, text_color: Color32, accent: Color32) {

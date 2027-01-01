@@ -7,7 +7,8 @@ use std::sync::mpsc::Sender;
 
 pub fn height(id: &str) -> f32 {
     let content = match id {
-        "system_stats" | "telemetry" => 206.0,
+        "system_stats" => 420.0,
+        "telemetry" => 206.0,
         "media" => 130.0,
         _ => 164.0,
     };
@@ -94,7 +95,7 @@ pub fn show(
     let mut paint = |ui: &mut egui::Ui| {
         let (_, r) = ui.allocate_space(Vec2::new((width - 32.0).max(1.0), content_height));
         match id {
-            "system_stats" => quick(ui, r, p, &data),
+            "system_stats" => quick(ui, r, p, &data, interactive),
             "media" => media_card(ui, r, p, &mut data),
             _ => telemetry(ui, r, p, &mut data),
         }
@@ -146,171 +147,899 @@ fn faded(color: egui::Color32, opacity: f32) -> egui::Color32 {
     )
 }
 
-fn tile(
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum QuickView {
+    #[default]
+    Overview,
+    Wifi,
+    Bluetooth,
+    Power,
+    Keyboard,
+}
+
+fn glyph(ui: &egui::Ui, name: &str, c: Pos2, color: egui::Color32) {
+    let painter = ui.painter();
+    let s = Stroke::new(1.65_f32, color);
+    let line = |a: Vec2, b: Vec2| painter.line_segment([c + a, c + b], s);
+    match name {
+        "wifi" => {
+            for (rad, spread) in [(8.0_f32, 0.9_f32), (5.0, 0.9)] {
+                let points: Vec<_> = (0..=12)
+                    .map(|i| {
+                        let a = std::f32::consts::PI
+                            * (1.0 + (1.0 - spread) / 2.0 + spread * i as f32 / 12.0);
+                        c + Vec2::new(rad * a.cos(), rad * a.sin())
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(points, s));
+            }
+            painter.circle_filled(c + Vec2::new(0.0, 5.0), 1.4, color);
+        }
+        "bluetooth" => {
+            for (a, b) in [
+                (Vec2::new(0.0, -9.0), Vec2::new(0.0, 9.0)),
+                (Vec2::new(0.0, -9.0), Vec2::new(5.0, -4.0)),
+                (Vec2::new(5.0, -4.0), Vec2::new(-5.0, 5.0)),
+                (Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0)),
+                (Vec2::new(5.0, 5.0), Vec2::new(0.0, 9.0)),
+            ] {
+                line(a, b);
+            }
+        }
+        "speaker" | "muted" => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    c + Vec2::new(-8.0, -3.0),
+                    c + Vec2::new(-4.0, -3.0),
+                    c + Vec2::new(0.0, -7.0),
+                    c + Vec2::new(0.0, 7.0),
+                    c + Vec2::new(-4.0, 3.0),
+                    c + Vec2::new(-8.0, 3.0),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+            if name == "muted" {
+                line(Vec2::new(3.0, -5.0), Vec2::new(9.0, 5.0));
+            } else {
+                line(Vec2::new(3.0, -4.0), Vec2::new(7.0, 0.0));
+                line(Vec2::new(7.0, 0.0), Vec2::new(3.0, 4.0));
+            }
+        }
+        "sun" => {
+            painter.circle_stroke(c, 3.5, s);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                let v = Vec2::angled(a);
+                line(v * 6.0, v * 9.0);
+            }
+        }
+        "screenshot" => {
+            for (a, b) in [
+                (Vec2::new(-8.0, -4.0), Vec2::new(-8.0, -8.0)),
+                (Vec2::new(-8.0, -8.0), Vec2::new(-4.0, -8.0)),
+                (Vec2::new(8.0, -4.0), Vec2::new(8.0, -8.0)),
+                (Vec2::new(8.0, -8.0), Vec2::new(4.0, -8.0)),
+                (Vec2::new(-8.0, 4.0), Vec2::new(-8.0, 8.0)),
+                (Vec2::new(-8.0, 8.0), Vec2::new(-4.0, 8.0)),
+                (Vec2::new(8.0, 4.0), Vec2::new(8.0, 8.0)),
+                (Vec2::new(8.0, 8.0), Vec2::new(4.0, 8.0)),
+            ] {
+                line(a, b);
+            }
+            painter.circle_stroke(c, 2.5, s);
+        }
+        "settings" => {
+            painter.circle_stroke(c, 4.0, s);
+            for i in 0..8 {
+                let v = Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
+                line(v * 6.0, v * 9.0);
+            }
+        }
+        "lock" => {
+            painter.rect_stroke(
+                Rect::from_center_size(c + Vec2::new(0.0, 3.0), Vec2::new(12.0, 10.0)),
+                2.0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            painter.add(egui::Shape::line(
+                vec![
+                    c + Vec2::new(-4.0, -2.0),
+                    c + Vec2::new(-4.0, -6.0),
+                    c + Vec2::new(-2.0, -9.0),
+                    c + Vec2::new(2.0, -9.0),
+                    c + Vec2::new(4.0, -6.0),
+                    c + Vec2::new(4.0, -2.0),
+                ],
+                s,
+            ));
+        }
+        "power" => {
+            painter.add(egui::Shape::line(
+                (0..=18)
+                    .map(|i| {
+                        let a = -std::f32::consts::PI * 0.28
+                            + i as f32 * std::f32::consts::TAU * 0.78 / 18.0;
+                        c + Vec2::new(a.sin() * 8.0, a.cos() * 8.0)
+                    })
+                    .collect(),
+                s,
+            ));
+            line(Vec2::new(0.0, -10.0), Vec2::new(0.0, 1.0));
+        }
+        "mode" => {
+            painter.add(egui::Shape::line(
+                (0..=12)
+                    .map(|i| {
+                        let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+                        c + Vec2::new(a.cos() * 8.0, a.sin() * 8.0)
+                    })
+                    .collect(),
+                s,
+            ));
+            line(Vec2::ZERO, Vec2::new(5.0, -5.0));
+        }
+        "night" | "dark" => {
+            painter.circle_stroke(c, 8.0, s);
+            painter.circle_filled(c + Vec2::new(4.0, -4.0), 6.0, ui.visuals().window_fill);
+        }
+        "keyboard" => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, Vec2::new(18.0, 13.0)),
+                2.0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            for y in [-3.0, 1.0] {
+                for x in [-5.0, 0.0, 5.0] {
+                    painter.circle_filled(c + Vec2::new(x, y), 0.9, color);
+                }
+            }
+            line(Vec2::new(-5.0, 5.0), Vec2::new(5.0, 5.0));
+        }
+        "airplane" => {
+            painter.add(egui::Shape::line(
+                vec![
+                    c + Vec2::new(0.0, -10.0),
+                    c + Vec2::new(2.0, -2.0),
+                    c + Vec2::new(9.0, 3.0),
+                    c + Vec2::new(9.0, 5.0),
+                    c + Vec2::new(1.0, 3.0),
+                    c + Vec2::new(1.0, 8.0),
+                    c + Vec2::new(4.0, 10.0),
+                    c + Vec2::new(-4.0, 10.0),
+                    c + Vec2::new(-1.0, 8.0),
+                    c + Vec2::new(-1.0, 3.0),
+                    c + Vec2::new(-9.0, 5.0),
+                    c + Vec2::new(-9.0, 3.0),
+                    c + Vec2::new(-2.0, -2.0),
+                    c + Vec2::new(0.0, -10.0),
+                ],
+                s,
+            ));
+        }
+        "rotate" => {
+            painter.circle_stroke(c, 7.0, s);
+            line(Vec2::new(6.0, -5.0), Vec2::new(9.0, -5.0));
+            line(Vec2::new(9.0, -5.0), Vec2::new(8.0, -2.0));
+        }
+        _ => {}
+    }
+}
+
+fn circle_button(ui: &mut egui::Ui, r: Rect, id: &str, tooltip: &str, p: Palette) -> bool {
+    let response = ui
+        .interact(r, ui.id().with(id), Sense::click())
+        .on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().circle_filled(
+        r.center(),
+        r.width() / 2.0,
+        if response.hovered() {
+            p.raised
+        } else {
+            p.track
+        },
+    );
+    glyph(ui, id, r.center(), p.text);
+    response.clicked()
+}
+
+fn thin_slider(
     ui: &mut egui::Ui,
     r: Rect,
-    title: &str,
-    subtitle: &str,
-    active: bool,
-    available: bool,
+    id: &str,
+    current: u8,
+    max: u8,
+    enabled: bool,
     p: Palette,
-) -> bool {
+) -> Option<u8> {
+    let key = ui.id().with(id);
+    let mut value = ui
+        .data(|d| d.get_temp::<f32>(key))
+        .unwrap_or(current as f32)
+        .clamp(0.0, max as f32);
+    let track = Rect::from_center_size(r.center(), Vec2::new(r.width(), 5.0));
     let response = ui.interact(
-        r,
-        ui.id().with(title),
-        if available {
-            Sense::click()
+        track.expand2(Vec2::new(5.0, 13.0)),
+        key,
+        if enabled {
+            Sense::click_and_drag()
         } else {
             Sense::hover()
         },
     );
+    if enabled && (response.dragged() || response.drag_stopped() || response.clicked()) {
+        if let Some(pos) = response.interact_pointer_pos() {
+            value = ((pos.x - track.left()) / track.width() * max as f32).clamp(0.0, max as f32);
+            ui.data_mut(|d| d.insert_temp(key, value));
+        }
+    }
+    ui.painter().rect_filled(track, 2.5, p.track);
+    let fill = track.width() * value / max.max(1) as f32;
+    if fill > 0.0 {
+        ui.painter().rect_filled(
+            Rect::from_min_size(track.min, Vec2::new(fill, 5.0)),
+            2.5,
+            p.accent,
+        );
+    }
+    ui.painter().circle_filled(
+        Pos2::new(track.left() + fill, track.center().y),
+        if response.hovered() { 6.0 } else { 5.0 },
+        if enabled { p.text } else { p.faint },
+    );
+    if response.drag_stopped() || response.clicked() {
+        ui.data_mut(|d| d.remove::<f32>(key));
+        Some(value.round() as u8)
+    } else {
+        None
+    }
+}
+
+fn quick_tile(
+    ui: &mut egui::Ui,
+    r: Rect,
+    name: &str,
+    subtitle: &str,
+    icon: &str,
+    active: bool,
+    available: bool,
+    drawer: bool,
+    p: Palette,
+) -> (bool, bool) {
+    let main = if drawer {
+        Rect::from_min_max(r.min, Pos2::new(r.right() - 34.0, r.bottom()))
+    } else {
+        r
+    };
+    let response = ui
+        .interact(
+            main,
+            ui.id().with(("quick-tile", name)),
+            if available {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let fill = if active {
         p.accent
-    } else if response.hovered() {
+    } else if response.hovered() && available {
         p.raised
     } else {
         p.track
     };
-    ui.painter().rect_filled(r, 17.0, fill);
-    let text = if active { p.on_accent } else { p.text };
-    let inner = r.shrink2(Vec2::new(12.0, 8.0));
-    label(ui, row(inner, 0.0, 22.0), title, theme::BODY, text);
+    ui.painter().rect_filled(main, 17.0, fill);
+    let fg = if !available {
+        p.faint
+    } else if active {
+        p.on_accent
+    } else {
+        p.text
+    };
+    glyph(ui, icon, Pos2::new(main.left() + 19.0, main.center().y), fg);
     label(
         ui,
-        row(inner, 24.0, 18.0),
+        Rect::from_min_max(
+            Pos2::new(main.left() + 36.0, main.top() + 8.0),
+            Pos2::new(main.right() - 4.0, main.top() + 32.0),
+        ),
+        name,
+        theme::BODY,
+        fg,
+    );
+    label(
+        ui,
+        Rect::from_min_max(
+            Pos2::new(main.left() + 36.0, main.top() + 32.0),
+            Pos2::new(main.right() - 4.0, main.bottom() - 5.0),
+        ),
         subtitle,
         theme::CAPTION,
-        if active { text } else { p.dim },
+        if active { fg } else { p.dim },
     );
-    available && response.clicked()
+    let mut open = false;
+    if drawer {
+        let side = Rect::from_min_max(Pos2::new(main.right() + 3.0, r.top()), r.max);
+        let hit = ui
+            .interact(
+                side,
+                ui.id().with(("quick-more", name)),
+                if available {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(
+            side,
+            side.width() / 2.0,
+            if hit.hovered() { p.raised } else { p.track },
+        );
+        let c = side.center();
+        let s = Stroke::new(1.8_f32, if available { p.text } else { p.faint });
+        ui.painter()
+            .line_segment([c + Vec2::new(-2.0, -5.0), c + Vec2::new(3.0, 0.0)], s);
+        ui.painter()
+            .line_segment([c + Vec2::new(3.0, 0.0), c + Vec2::new(-2.0, 5.0)], s);
+        open = hit.clicked();
+    }
+    (available && response.clicked(), open)
 }
 
-fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>) {
-    label(
-        ui,
-        row(r, 0.0, 36.0),
-        "Quick Settings",
-        theme::HEADER,
-        p.text,
+fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, interactive: bool) {
+    let view_id = ui.id().with("quick-view");
+    if !interactive {
+        ui.data_mut(|d| d.remove::<QuickView>(view_id));
+    }
+    let view = ui
+        .data(|d| d.get_temp::<QuickView>(view_id))
+        .unwrap_or_default();
+    let transition = ui.ctx().animate_bool_with_time(
+        view_id.with("transition"),
+        view != QuickView::Overview,
+        0.18,
     );
-    let w = (r.width() - 8.0) / 2.0;
-    let wifi = &data.status.wifi;
-    let subtitle = if !wifi.available {
-        "Unavailable"
-    } else if wifi.connected {
-        &wifi.ssid
-    } else if wifi.enabled {
-        "Not connected"
-    } else {
-        "Off"
-    };
-    if tile(
-        ui,
-        Rect::from_min_size(r.min + Vec2::new(0.0, 48.0), Vec2::new(w, 62.0)),
-        "Wi-Fi",
-        subtitle,
-        wifi.enabled,
-        wifi.available,
-        p,
-    ) {
-        let _ = data
-            .status_commands
-            .send(status::Request::SetWifi(!wifi.enabled));
+    if view != QuickView::Overview {
+        ui.set_opacity(0.25 + 0.75 * transition);
+        quick_drawer(
+            ui,
+            r.translate(Vec2::new((1.0 - transition) * 10.0, 0.0)),
+            p,
+            data,
+            view,
+            view_id,
+        );
+        return;
     }
-    let bt = &data.status.bluetooth;
-    if tile(
-        ui,
-        Rect::from_min_size(r.min + Vec2::new(w + 8.0, 48.0), Vec2::new(w, 62.0)),
-        "Bluetooth",
-        bt.device
-            .as_deref()
-            .unwrap_or(if bt.enabled { "On" } else { "Off" }),
-        bt.enabled,
-        true,
-        p,
-    ) {
-        let _ = data
-            .status_commands
-            .send(status::Request::ToggleBluetooth(bt.enabled));
-    }
-    let volume = &data.status.volume;
-    let audio = row(r, 122.0, 38.0);
-    let button = Rect::from_min_size(audio.min, Vec2::new(66.0, 38.0));
-    ui.add_enabled_ui(volume.available, |ui| {
-        if ui
-            .put(
-                button,
-                egui::Button::new(
-                    egui::RichText::new(if volume.muted { "Unmute" } else { "Mute" })
-                        .color(if volume.muted { p.on_accent } else { p.text }),
-                )
-                .fill(if volume.muted { p.accent } else { p.track }),
-            )
-            .clicked()
-        {
-            let _ = data.status_commands.send(status::Request::ToggleMute);
+    ui.set_opacity(1.0 - 0.75 * transition);
+    if let Some(b) = data.battery {
+        let pill = Rect::from_min_size(r.min + Vec2::new(0.0, 2.0), Vec2::new(92.0, 34.0));
+        ui.painter().rect_filled(pill, 17.0, p.track);
+        let icon = Rect::from_min_size(pill.min + Vec2::new(10.0, 10.0), Vec2::new(19.0, 13.0));
+        ui.painter().rect_stroke(
+            icon,
+            2.0,
+            Stroke::new(1.4_f32, p.text),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().rect_filled(
+            Rect::from_min_size(icon.right_top() + Vec2::new(0.0, 4.0), Vec2::new(2.0, 5.0)),
+            0.5,
+            p.text,
+        );
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                icon.min + Vec2::new(2.0, 2.0),
+                Vec2::new(15.0 * (b.percentage as f32 / 100.0), 9.0),
+            ),
+            1.0,
+            p.accent,
+        );
+        if b.charging {
+            ui.painter().line_segment(
+                [
+                    icon.center() + Vec2::new(1.0, -5.0),
+                    icon.center() + Vec2::new(-2.0, 1.0),
+                ],
+                Stroke::new(1.5_f32, p.text),
+            );
+            ui.painter().line_segment(
+                [
+                    icon.center() + Vec2::new(-2.0, 1.0),
+                    icon.center() + Vec2::new(1.0, 4.0),
+                ],
+                Stroke::new(1.5_f32, p.text),
+            );
         }
-        let key = ui.id().with("volume-drag");
-        let mut value = ui
-            .data(|d| d.get_temp::<f32>(key))
-            .unwrap_or(volume.percent as f32);
-        let percent_width = percentage_width(ui, theme::BODY, p.text);
-        let percent_rect = Rect::from_min_size(
-            Pos2::new(audio.right() - percent_width, audio.top()),
-            Vec2::new(percent_width, audio.height()),
-        );
-        let slider_rect = Rect::from_min_max(
-            button.right_top() + Vec2::new(10.0, 0.0),
-            Pos2::new(percent_rect.left() - 8.0, audio.bottom()),
-        );
-        ui.spacing_mut().slider_width = slider_rect.width().max(20.0);
-        let slider = ui.put(
-            slider_rect,
-            egui::Slider::new(&mut value, 0.0..=150.0).show_value(false),
-        );
         percentage(
             ui,
-            percent_rect,
-            &format!("{:.0}%", value),
+            Rect::from_min_size(
+                Pos2::new(
+                    pill.right() - percentage_width(ui, theme::BODY, p.text) - 9.0,
+                    pill.top(),
+                ),
+                Vec2::new(percentage_width(ui, theme::BODY, p.text), pill.height()),
+            ),
+            &format!("{:.0}%", b.percentage),
             theme::BODY,
             p.text,
             false,
         );
-        if slider.dragged() {
-            ui.data_mut(|d| d.insert_temp(key, value));
+    }
+    for (i, (id, tip, request)) in [
+        (
+            "screenshot",
+            "Screenshot",
+            status::Request::LaunchScreenshot,
+        ),
+        ("settings", "Settings", status::Request::LaunchSettings),
+        ("lock", "Lock screen", status::Request::LockSession),
+        ("power", "Power menu", status::Request::PowerMenu),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let area = Rect::from_min_size(
+            Pos2::new(r.right() - 4.0 - (4 - i) as f32 * 36.0, r.top() + 3.0),
+            Vec2::splat(30.0),
+        );
+        if circle_button(ui, area, id, tip, p) {
+            let _ = data.status_commands.send(request);
         }
-        if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-            let _ = data
-                .status_commands
-                .send(status::Request::SetVolume(value.round() as u8));
-            ui.data_mut(|d| d.remove::<f32>(key));
+    }
+    let volume = &data.status.volume;
+    let pct_width = percentage_width(ui, theme::BODY, p.text);
+    for (y, id, icon, current, max, enabled) in [
+        (
+            49.0,
+            "volume",
+            if volume.muted { "muted" } else { "speaker" },
+            volume.percent,
+            150,
+            volume.available,
+        ),
+        (
+            95.0,
+            "brightness",
+            "sun",
+            data.status.brightness.unwrap_or(0),
+            100,
+            data.status.brightness.is_some(),
+        ),
+    ] {
+        let row = Rect::from_min_size(r.min + Vec2::new(0.0, y), Vec2::new(r.width(), 36.0));
+        let button = Rect::from_min_size(row.min, Vec2::splat(34.0));
+        let hit = ui
+            .interact(
+                button,
+                ui.id().with(("quick-icon", id)),
+                if id == "volume" && enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            )
+            .on_hover_text(if id == "volume" {
+                "Mute or unmute"
+            } else {
+                "Screen brightness"
+            });
+        ui.painter().circle_filled(
+            button.center(),
+            17.0,
+            if hit.hovered() { p.raised } else { p.track },
+        );
+        glyph(
+            ui,
+            icon,
+            button.center(),
+            if enabled { p.text } else { p.faint },
+        );
+        if hit.clicked() {
+            let _ = data.status_commands.send(status::Request::ToggleMute);
         }
-    });
-    let summary = row(r, 170.0, 36.0);
-    ui.painter().rect_filled(summary, 14.0, p.card);
-    let inner = summary.shrink2(Vec2::new(12.0, 0.0));
-    if let Some(battery) = data.battery {
+        let track = Rect::from_min_max(
+            Pos2::new(button.right() + 12.0, row.top()),
+            Pos2::new(row.right() - pct_width - 12.0, row.bottom()),
+        );
+        if let Some(value) = thin_slider(ui, track, id, current, max, enabled, p) {
+            let request = if id == "volume" {
+                status::Request::SetVolume(value)
+            } else {
+                status::Request::SetBrightness(value)
+            };
+            let _ = data.status_commands.send(request);
+        }
+        let value = ui
+            .data(|d| d.get_temp::<f32>(ui.id().with(id)))
+            .unwrap_or(current as f32);
+        let value_label = if enabled {
+            format!("{:.0}%", value)
+        } else {
+            "--".into()
+        };
+        percentage(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(row.right() - pct_width, row.top()),
+                Vec2::new(pct_width, row.height()),
+            ),
+            &value_label,
+            theme::BODY,
+            if enabled { p.text } else { p.faint },
+            false,
+        );
+    }
+    let wifi = &data.status.wifi;
+    let bt = &data.status.bluetooth;
+    let mode = data.status.power_mode.as_deref().unwrap_or("Unavailable");
+    let keyboard = data.status.keyboard.as_ref();
+    let tiles = [
+        (
+            "Wi-Fi",
+            if wifi.connected {
+                wifi.ssid.as_str()
+            } else if wifi.enabled {
+                "Not connected"
+            } else {
+                "Off"
+            },
+            "wifi",
+            wifi.enabled,
+            wifi.available,
+            true,
+            QuickView::Wifi,
+        ),
+        (
+            "Bluetooth",
+            bt.device
+                .as_deref()
+                .unwrap_or(if bt.enabled { "On" } else { "Off" }),
+            "bluetooth",
+            bt.enabled,
+            true,
+            true,
+            QuickView::Bluetooth,
+        ),
+        (
+            "Power Mode",
+            match mode {
+                "performance" => "Performance",
+                "power-saver" => "Power Saver",
+                "balanced" => "Balanced",
+                _ => "Unavailable",
+            },
+            "mode",
+            mode == "performance",
+            data.status.power_mode.is_some(),
+            true,
+            QuickView::Power,
+        ),
+        (
+            "Night Light",
+            if data.status.night_light == Some(true) {
+                "On"
+            } else {
+                "Off"
+            },
+            "night",
+            data.status.night_light == Some(true),
+            data.status.night_light.is_some(),
+            false,
+            QuickView::Overview,
+        ),
+        (
+            "Dark Style",
+            if data.status.dark_style == Some(true) {
+                "On"
+            } else {
+                "Off"
+            },
+            "dark",
+            data.status.dark_style == Some(true),
+            data.status.dark_style.is_some(),
+            false,
+            QuickView::Overview,
+        ),
+        (
+            "Keyboard",
+            if let Some(k) = keyboard {
+                if k.level > 0 {
+                    "On"
+                } else {
+                    "Off"
+                }
+            } else {
+                "Unavailable"
+            },
+            "keyboard",
+            keyboard.is_some_and(|k| k.level > 0),
+            keyboard.is_some(),
+            true,
+            QuickView::Keyboard,
+        ),
+        (
+            "Airplane Mode",
+            if data.status.airplane == Some(true) {
+                "On"
+            } else {
+                "Off"
+            },
+            "airplane",
+            data.status.airplane == Some(true),
+            data.status.airplane.is_some(),
+            false,
+            QuickView::Overview,
+        ),
+        (
+            "Auto Rotate",
+            if data.status.auto_rotate == Some(true) {
+                "On"
+            } else {
+                "Off"
+            },
+            "rotate",
+            data.status.auto_rotate == Some(true),
+            data.status.auto_rotate.is_some(),
+            false,
+            QuickView::Overview,
+        ),
+    ];
+    let w = (r.width() - 8.0) / 2.0;
+    for (i, (name, subtitle, icon, active, available, drawer, target)) in
+        tiles.into_iter().enumerate()
+    {
+        let tile = Rect::from_min_size(
+            r.min + Vec2::new((i % 2) as f32 * (w + 8.0), 145.0 + (i / 2) as f32 * 69.0),
+            Vec2::new(w, 62.0),
+        );
+        let (clicked, open) =
+            quick_tile(ui, tile, name, subtitle, icon, active, available, drawer, p);
+        if open {
+            ui.data_mut(|d| d.insert_temp(view_id, target));
+            if target == QuickView::Wifi {
+                let _ = data.status_commands.send(status::Request::ScanWifi);
+            }
+        }
+        if clicked {
+            let request = match name {
+                "Wi-Fi" => status::Request::SetWifi(!wifi.enabled),
+                "Bluetooth" => status::Request::ToggleBluetooth(bt.enabled),
+                "Night Light" => status::Request::SetNightLight(!active),
+                "Dark Style" => status::Request::SetDarkStyle(!active),
+                "Keyboard" => status::Request::SetKeyboard {
+                    device: keyboard.unwrap().device.clone(),
+                    level: if active { 0 } else { keyboard.unwrap().max },
+                },
+                "Airplane Mode" => status::Request::SetAirplane(!active),
+                "Auto Rotate" => status::Request::SetAutoRotate(!active),
+                _ => continue,
+            };
+            let _ = data.status_commands.send(request);
+        }
+    }
+}
+
+fn quick_drawer(
+    ui: &mut egui::Ui,
+    r: Rect,
+    p: Palette,
+    data: &Data<'_>,
+    view: QuickView,
+    view_id: egui::Id,
+) {
+    let title = match view {
+        QuickView::Wifi => "Wi-Fi",
+        QuickView::Bluetooth => "Bluetooth",
+        QuickView::Power => "Power Mode",
+        QuickView::Keyboard => "Keyboard",
+        QuickView::Overview => "",
+    };
+    if back_button(ui, r.min, "quick-back", p.text) {
+        ui.data_mut(|d| d.insert_temp(view_id, QuickView::Overview));
+    }
+    label(
+        ui,
+        Rect::from_min_size(
+            r.min + Vec2::new(34.0, 0.0),
+            Vec2::new(r.width() - 34.0, 34.0),
+        ),
+        title,
+        theme::HEADER,
+        p.text,
+    );
+    let mut entries: Vec<(String, String, bool, String)> = Vec::new();
+    match view {
+        QuickView::Wifi => {
+            for n in &data.status.networks {
+                entries.push((
+                    n.ssid.clone(),
+                    if n.security.is_empty() {
+                        "Open".into()
+                    } else {
+                        n.security.clone()
+                    },
+                    n.active,
+                    n.signal.to_string(),
+                ));
+            }
+        }
+        QuickView::Bluetooth => {
+            for d in &data.status.devices {
+                entries.push((
+                    d.name.clone(),
+                    if d.connected {
+                        "Connected".into()
+                    } else {
+                        "Paired".into()
+                    },
+                    d.connected,
+                    d.address.clone(),
+                ));
+            }
+        }
+        QuickView::Power => {
+            for (name, id) in [
+                ("Performance", "performance"),
+                ("Balanced", "balanced"),
+                ("Power Saver", "power-saver"),
+            ] {
+                if !data.status.power_modes.iter().any(|mode| mode == id) {
+                    continue;
+                }
+                entries.push((
+                    name.into(),
+                    String::new(),
+                    data.status.power_mode.as_deref() == Some(id),
+                    id.into(),
+                ));
+            }
+        }
+        QuickView::Keyboard => {
+            if let Some(k) = &data.status.keyboard {
+                let mut levels =
+                    [0, k.max / 4, k.max / 2, (k.max as u16 * 3 / 4) as u8, k.max].to_vec();
+                levels.dedup();
+                for (step, level) in levels.into_iter().enumerate() {
+                    entries.push((
+                        if level == 0 {
+                            "Off".into()
+                        } else {
+                            format!("Level {step}")
+                        },
+                        String::new(),
+                        k.level == level,
+                        level.to_string(),
+                    ));
+                }
+            }
+        }
+        QuickView::Overview => {}
+    }
+    if entries.is_empty() {
         label(
             ui,
-            inner,
-            if battery.charging {
-                "Battery · Charging"
-            } else {
-                "Battery · On battery"
-            },
+            row(r, 45.0, 40.0),
+            "No available items",
             theme::BODY,
             p.dim,
         );
-        percentage(
-            ui,
-            inner,
-            &format!("{:.0}%", battery.percentage),
-            theme::BODY,
-            p.text,
-            true,
-        );
-    } else {
-        label(ui, inner, "No battery present", theme::BODY, p.dim);
+        return;
+    }
+    let list = Rect::from_min_max(r.min + Vec2::new(0.0, 42.0), r.max);
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("quick-list").max_rect(list));
+    egui::ScrollArea::vertical()
+        .max_height(list.height())
+        .show(&mut child, |ui| {
+            for (index, (name, subtitle, active, id)) in entries.iter().enumerate() {
+                let (_, area) = ui.allocate_space(Vec2::new(list.width() - 6.0, 51.0));
+                let hit = ui
+                    .interact(area, ui.id().with(("quick-entry", index)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                ui.painter().rect_filled(
+                    area,
+                    13.0,
+                    if *active {
+                        p.accent
+                    } else if hit.hovered() {
+                        p.raised
+                    } else {
+                        p.track
+                    },
+                );
+                let fg = if *active { p.on_accent } else { p.text };
+                if view == QuickView::Wifi {
+                    let strength = id.parse::<f32>().unwrap_or(0.0) / 100.0;
+                    for bar in 0..4 {
+                        let x = area.left() + 13.0 + bar as f32 * 4.0;
+                        let h = 3.0 + bar as f32 * 2.4;
+                        ui.painter().rect_filled(
+                            Rect::from_min_size(
+                                Pos2::new(x, area.center().y + 5.0 - h),
+                                Vec2::new(2.5, h),
+                            ),
+                            0.5,
+                            if strength > bar as f32 / 4.0 {
+                                fg
+                            } else {
+                                p.faint
+                            },
+                        );
+                    }
+                } else {
+                    glyph(
+                        ui,
+                        match view {
+                            QuickView::Bluetooth => "bluetooth",
+                            QuickView::Power => "mode",
+                            _ => "keyboard",
+                        },
+                        Pos2::new(area.left() + 21.0, area.center().y),
+                        fg,
+                    );
+                }
+                let text = Rect::from_min_max(
+                    Pos2::new(area.left() + 42.0, area.top() + 5.0),
+                    Pos2::new(area.right() - 8.0, area.bottom() - 5.0),
+                );
+                label(ui, row(text, 0.0, 22.0), name, theme::BODY, fg);
+                label(
+                    ui,
+                    row(text, 23.0, 15.0),
+                    subtitle,
+                    theme::CAPTION,
+                    if *active { fg } else { p.dim },
+                );
+                if hit.clicked() {
+                    let request = match view {
+                        QuickView::Wifi => status::Request::ConnectWifi(name.clone()),
+                        QuickView::Bluetooth => status::Request::ToggleDevice {
+                            address: id.clone(),
+                            connected: *active,
+                        },
+                        QuickView::Power => status::Request::SetPowerMode(id.clone()),
+                        QuickView::Keyboard => status::Request::SetKeyboard {
+                            device: data.status.keyboard.as_ref().unwrap().device.clone(),
+                            level: id.parse().unwrap_or(0),
+                        },
+                        QuickView::Overview => continue,
+                    };
+                    let _ = data.status_commands.send(request);
+                    if matches!(view, QuickView::Wifi | QuickView::Bluetooth) {
+                        ui.data_mut(|d| {
+                            d.insert_temp(
+                                view_id.with("pending"),
+                                (name.clone(), ui.input(|i| i.time)),
+                            )
+                        });
+                    }
+                }
+            }
+        });
+    let pending_id = view_id.with("pending");
+    if let Some((name, start)) = ui.data(|d| d.get_temp::<(String, f64)>(pending_id)) {
+        let elapsed = ui.input(|i| i.time) - start;
+        if elapsed < 5.0 {
+            let center = Pos2::new(r.right() - 16.0, r.top() + 17.0);
+            let phase = elapsed as f32 * 7.0;
+            for i in 0..8 {
+                let a = phase + i as f32 * std::f32::consts::TAU / 8.0;
+                ui.painter().circle_filled(
+                    center + Vec2::angled(a) * 7.0,
+                    1.3,
+                    p.text.gamma_multiply((i as f32 + 1.0) / 8.0),
+                );
+            }
+            ui.ctx().request_repaint();
+            let _ = name;
+        } else {
+            ui.data_mut(|d| d.remove::<(String, f64)>(pending_id));
+        }
     }
 }
 
@@ -1221,7 +1950,7 @@ mod tests {
             let pos = card.min
                 + Vec2::new(
                     if id == "media" { 137.0 } else { 50.0 },
-                    if id == "media" { 139.0 } else { 90.0 },
+                    if id == "media" { 139.0 } else { 192.0 },
                 );
             let mut status = status::Snapshot::default();
             status.wifi.available = true;

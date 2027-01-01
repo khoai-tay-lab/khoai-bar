@@ -117,7 +117,7 @@
     "desktop-status": {
       "id": "desktop-status",
       "name": "Desktop network, Bluetooth, and audio status",
-      "description": "Polls NetworkManager, BlueZ, and the default audio sink on a worker. Reports Wi-Fi radio availability and enabled state separately from connectivity. Handles Wi-Fi radio power, Bluetooth power, mute, relative volume, and clamped absolute volume commands.",
+      "description": "Polls NetworkManager, BlueZ, the default audio sink, screen and keyboard brightness, GNOME settings, and power profiles on a worker. Publishes nearby Wi-Fi networks and paired Bluetooth devices; handles all Quick Settings controls and desktop actions without blocking the UI.",
       "files": [
         "src/collectors/status.rs"
       ],
@@ -125,7 +125,9 @@
       "invariants": [
         "Status polling and control commands never block the UI thread.",
         "Missing services or commands yield safe disconnected, off, or unavailable states without panicking.",
-        "Wi-Fi signal remains within zero to one hundred and displayed volume remains within zero to one hundred fifty."
+        "Wi-Fi signal remains within zero to one hundred and displayed volume remains within zero to one hundred fifty.",
+        "All Quick Settings subprocess calls, scans, and device actions run on the background worker.",
+        "Unsupported brightness, keyboard backlight, power profile, or GNOME settings services produce disabled controls without panicking."
       ]
     },
     "fish-control": {
@@ -164,7 +166,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. Percentage labels reserve measured 100% cells. The CPU/RAM card shows compact top-five executable groups with proportional usage bars, a shared Media-style back icon, and an icon-only htop launcher. Media source selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry.",
+      "description": "Renders the fixed-bottom island row and Date and Time, Ubuntu-style Quick Settings, Media, and CPU/RAM cards. The Status pill hides disconnected Wi-Fi and Bluetooth icons, while Quick Settings has a battery header, painted controls, thin sliders, an eight-tile grid, and inline device drawers. Media selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -200,7 +202,7 @@
         "Unfocused running apps have a subtle translucent background and the focused running app has a stronger background.",
         "Media controls, status icons and text, clock, and Hide/Pin graphics align to each island midpoint.",
         "Pills are centered inside a vertical band with equal configured margins above and below.",
-        "The telemetry island shows CPU and RAM separately from the system status island, which shows battery, Wi-Fi, Bluetooth, and volume; Bluetooth and volume actions are dispatched to a worker.",
+        "The telemetry island shows CPU and RAM separately from the system status island, which shows battery and volume plus only actively connected Wi-Fi and Bluetooth icons; status actions are dispatched to a worker.",
         "CPU, RAM, battery, and volume percentage labels reserve the rendered width of 100% in the active font; collapsed and inline values are centered in that width.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
         "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the opening or expanded Clock card has no whole-surface feedback overlay.",
@@ -238,7 +240,10 @@
         "CPU and RAM overview sections open compact top-five process views with a pointer cursor and no hover fill; the back control matches Media Detail.",
         "The htop launcher starts a detached terminal with null standard streams without blocking the UI thread.",
         "Top CPU and RAM rows have transparent surfaces, proportional accent usage bars, truncated names, and fixed-width right-aligned values.",
-        "The htop launcher uses an icon-only external-open button with an Open htop tooltip."
+        "The htop launcher uses an icon-only external-open button with an Open htop tooltip.",
+        "Quick Settings keeps its whole-card hover overlay absent and paints hover feedback only on inner controls.",
+        "Quick Settings uses a compact battery header, fixed-width centered percentage cells, two painted thin sliders, and a two-column four-row split-pill tile grid.",
+        "Quick Settings drawers retain the shared card morph, dismissal, input shape, and fixed baseline."
       ]
     },
     "media-playback": {

@@ -1,17 +1,31 @@
 @startuml
 title Expand Quick Settings and Control Desktop Status
 start
-:Poll nmcli, bluetoothctl, and wpctl or pactl on worker;
-:Report Wi-Fi radio availability and power separately from connection state;
-:Paint battery, network, Bluetooth, and volume in the compact status pill;
-:Click the pill to expand Quick Settings using the shared card lifecycle;
-:Use 16-point padding, two 62-point tiles with an 8-point gap and 17-point corners;
-:Use configured accent for enabled tiles;
-:Queue Wi-Fi radio or Bluetooth power actions from tiles;
-:Center the inline slider percentage in a measured 100% width cell;
-:Queue mute and clamped absolute volume from audio controls;
-:Keep collapsed volume wheel adjustment;
-:Show UPower battery summary or absence;
-:Refresh status without blocking the UI;
+:Poll Wi-Fi, Bluetooth, audio, brightness, power profiles, and GNOME settings on a worker;
+:Publish connected status, nearby networks, paired devices, and supported controls;
+:Paint battery and volume in the compact status pill;
+if (Wi-Fi connected?) then (yes)
+  :Paint Wi-Fi icon;
+endif
+if (Bluetooth device connected?) then (yes)
+  :Paint Bluetooth icon;
+endif
+:Center percentages in measured 100% cells;
+:Click the status pill to expand the shared five-spring card;
+:Paint compact battery header and circular screenshot, settings, lock, and power buttons;
+:Paint speaker mute control, sun icon, and thin rounded volume and brightness sliders;
+:Paint eight split-pill tiles in a two-column, four-row grid using configured accent;
+if (Tile main area clicked?) then (yes)
+  :Queue supported toggle or level action on worker;
+endif
+if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
+  :Fade to inline list with vector back control;
+  :Scan Wi-Fi or show paired devices, available profiles, or backlight levels;
+  if (List row clicked?) then (yes)
+    :Queue action on worker and show brief connection spinner for device actions;
+  endif
+endif
+:Keep volume wheel adjustment on collapsed pill;
+:Refresh snapshots without blocking UI;
 stop
 @enduml

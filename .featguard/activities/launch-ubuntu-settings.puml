@@ -10,5 +10,8 @@ if (Settings button enabled?) then (yes)
     endif
   endif
 endif
+if (Quick Settings Settings button clicked?) then (yes)
+  :Queue gnome-control-center launch on desktop status worker;
+endif
 stop
 @enduml

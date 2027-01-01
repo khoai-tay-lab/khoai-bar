@@ -8,7 +8,7 @@ start
 :Measure the active font width of 100% for CPU, RAM, battery, and volume cells;
 :Center shorter collapsed percentages inside their fixed cells;
 :Place media and telemetry on the left by default;
-:Place battery, Wi-Fi, Bluetooth, volume, clock, and circular Hide or Pin on the right;
+:Place battery and volume on the right with Wi-Fi and Bluetooth icons only when connected;
 :Place App Dock at the selected monitor midpoint when card is collapsed;
 :Keep every collapsed island at fixed bar height and viewport bottom baseline;
 :Expand right-half cards toward the left and left-half cards toward the right;
@@ -29,7 +29,7 @@ start
 :Overlay running indicators at the dock pill bottom without moving icon centers;
 :Apply stationary island, active card, and closing card rectangles to X11 Shape Input;
 :Switch cards on one pill click and keep each closing spring until settled;
-:Measure Date and Time height from content and use stable content-fitted allocations for Quick Settings, Media, and CPU/RAM;
+:Measure Date and Time height from content and use stable content-fitted allocations for the taller Quick Settings grid, Media, and CPU/RAM;
 :Keep the viewport height stable while the card morphs;
 :Keep transparent empty space click-through;
 stop
