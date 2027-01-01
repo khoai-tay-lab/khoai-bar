@@ -10,15 +10,18 @@ use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal, Syst
 pub enum Request {
     Toggle(String),
     SetCommand(String),
+    SetEnabled(bool),
 }
 
-pub fn spawn(command: String) -> (Receiver<bool>, Sender<Request>) {
+pub fn spawn(command: String, enabled: bool) -> (Receiver<bool>, Sender<Request>) {
     let (state_tx, state_rx) = mpsc::channel();
     let (request_tx, request_rx) = mpsc::channel();
     thread::spawn(move || {
         let mut system = System::new();
         let mut command = command;
+        let mut enabled = enabled;
         let mut child = None::<std::process::Child>;
+        let mut last_sent = None;
         loop {
             if child
                 .as_mut()
@@ -26,10 +29,15 @@ pub fn spawn(command: String) -> (Receiver<bool>, Sender<Request>) {
             {
                 child = None;
             }
-            refresh(&mut system);
-            let mut running = is_running(&system, &command);
-            if state_tx.send(running).is_err() {
-                break;
+            if enabled {
+                refresh(&mut system);
+            }
+            let mut running = enabled && is_running(&system, &command);
+            if last_sent != Some(running) {
+                if state_tx.send(running).is_err() {
+                    break;
+                }
+                last_sent = Some(running);
             }
             match request_rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(Request::Toggle(next_command)) => {
@@ -57,6 +65,7 @@ pub fn spawn(command: String) -> (Receiver<bool>, Sender<Request>) {
                     }
                 }
                 Ok(Request::SetCommand(next_command)) => command = next_command,
+                Ok(Request::SetEnabled(next_enabled)) => enabled = next_enabled,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }

@@ -139,7 +139,6 @@ pub fn show(
     } else {
         content(&mut content_ui, &mut state, appearance);
     }
-    ui.ctx().request_repaint_after(Duration::from_millis(250));
 }
 
 pub fn content_rect(card_rect: Rect) -> Option<Rect> {

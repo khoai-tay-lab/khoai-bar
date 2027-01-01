@@ -1,7 +1,8 @@
 @startuml
 title Expand Quick Settings and Control Desktop Status
 start
-:Poll Wi-Fi, Bluetooth, audio, brightness, power profiles, and GNOME settings on a worker;
+:Poll compact Wi-Fi, Bluetooth, and audio status on a worker every ten seconds while Quick Settings is closed;
+:Refresh immediately when Quick Settings opens, then poll detailed controls and device lists every five seconds;
 :Publish connected status, nearby networks, paired devices, and supported controls;
 :Paint battery and volume in the compact status pill;
 if (Wi-Fi connected?) then (yes)
@@ -26,6 +27,7 @@ if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
   endif
 endif
 :Keep volume wheel adjustment on collapsed pill;
+:Keep detailed status polling through the closing card morph;
 :Refresh snapshots without blocking UI;
 stop
 @enduml

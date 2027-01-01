@@ -1,7 +1,8 @@
 @startuml
 title Toggle Khoai Fish
 start
-:Poll exact configured process name for current user on worker;
+:Scan the exact configured process name for the current user only while Fish is enabled;
+:Publish state only when it changes;
 :Paint running or stopped indicator;
 if (User clicks Fish pill?) then (yes)
   :Refresh matching processes;

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -55,7 +55,10 @@ fn rank_processes(
     (top_cpu, top_ram)
 }
 
-pub fn spawn(refresh_interval_ms: Arc<AtomicU64>) -> mpsc::Receiver<Snapshot> {
+pub fn spawn(
+    refresh_interval_ms: Arc<AtomicU64>,
+    process_view_active: Arc<AtomicBool>,
+) -> mpsc::Receiver<Snapshot> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut system = System::new();
@@ -70,8 +73,14 @@ pub fn spawn(refresh_interval_ms: Arc<AtomicU64>) -> mpsc::Receiver<Snapshot> {
         loop {
             let interval = Duration::from_millis(refresh_interval_ms.load(Ordering::Relaxed));
             let system_due = last_system_refresh.is_none_or(|last| last.elapsed() >= interval);
-            let processes_due =
-                last_process_refresh.is_none_or(|last| last.elapsed() >= Duration::from_secs(2));
+            let process_view = process_view_active.load(Ordering::Relaxed);
+            let processes_due = process_view
+                && last_process_refresh.is_none_or(|last| last.elapsed() >= Duration::from_secs(2));
+            let processes_closed = !process_view && last_process_refresh.take().is_some();
+            if processes_closed {
+                top_cpu.clear();
+                top_ram.clear();
+            }
             if system_due {
                 system.refresh_cpu_usage();
                 system.refresh_memory();
@@ -112,7 +121,7 @@ pub fn spawn(refresh_interval_ms: Arc<AtomicU64>) -> mpsc::Receiver<Snapshot> {
                 (top_cpu, top_ram) = rank_processes(processes);
                 last_process_refresh = Some(Instant::now());
             }
-            if system_due || processes_due {
+            if system_due || processes_due || processes_closed {
                 let snapshot = Snapshot {
                     cpu_percent,
                     cpu_history: cpu_history.clone(),
@@ -126,9 +135,15 @@ pub fn spawn(refresh_interval_ms: Arc<AtomicU64>) -> mpsc::Receiver<Snapshot> {
                 }
             }
             let until_system = interval.saturating_sub(last_system_refresh.unwrap().elapsed());
-            let until_processes =
-                Duration::from_secs(2).saturating_sub(last_process_refresh.unwrap().elapsed());
-            thread::sleep(until_system.min(until_processes));
+            let until_processes = last_process_refresh
+                .filter(|_| process_view)
+                .map(|last| Duration::from_secs(2).saturating_sub(last.elapsed()))
+                .unwrap_or(interval);
+            thread::sleep(
+                until_system
+                    .min(until_processes)
+                    .min(Duration::from_secs(1)),
+            );
         }
     });
     receiver

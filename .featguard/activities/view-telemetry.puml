@@ -1,8 +1,10 @@
 @startuml
 title Inspect CPU, RAM, and Top Processes
 start
-:Receive bounded CPU history, RAM, and cached top-five process snapshots from the system worker;
-:Refresh real processes about every two seconds independently of configurable system samples;
+:Receive bounded CPU history and RAM from the system worker;
+:Enable process scans when Top CPU or Top RAM opens;
+:Refresh real processes about every two seconds while a Top view is active;
+:Disable scans and clear cached rankings when the Top view closes;
 :Exclude thread entries and group CPU and RSS by executable name before ranking;
 :Click telemetry pill and expand using shared card lifecycle;
 :Show CPU percentage at the right inner edge and history in an elevated graph surface;

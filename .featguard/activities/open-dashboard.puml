@@ -23,7 +23,8 @@ start
 :Paint the Smooth rim gradient above the card content;
 :Keep the bottom strip empty and clickable across the card width;
 :Use separate pill and bottom-strip hit areas and resolve either click on release;
-:Update X11 Shape Input for the current card rect and leave empty space click-through;
+:Update X11 Shape Input only when the current rounded card or pill rectangles change and leave empty space click-through;
+:Repaint settled content on the next clock tick;
 if (Monitor is too short for the six-row card?) then (yes)
   :Scroll card content to reach every calendar row and timer control;
 else (no)

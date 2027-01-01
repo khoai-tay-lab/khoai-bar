@@ -1,7 +1,10 @@
 @startuml
 title Show and Control Media Sources
 start
-:Poll MPRIS players and match audio sink inputs on a worker;
+:Poll MPRIS players on a worker;
+:Skip pactl and wpctl input probes without players;
+:Cache audio sink input probes for five seconds with players and invalidate the cache after commands or bus errors;
+:Match audio sink inputs to players;
 :Keep sink inputs internal for per-player volume;
 :Request artwork decoding and optional HTTP fetch on a worker;
 :Retain only players with a nonempty title and loaded artwork texture;

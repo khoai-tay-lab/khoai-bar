@@ -23,7 +23,7 @@
     "application-bootstrap": {
       "id": "application-bootstrap",
       "name": "Application startup",
-      "description": "Defines Rust dependencies and version, including XInput and PNG, JPEG, and WebP artwork decoding; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place cards, centered App Dock, manual visibility, and system modules.",
+      "description": "Defines Rust dependencies and version, including XInput and PNG, JPEG, and WebP artwork decoding; starts the Ubuntu X11 dock and workers, initializes Vietnamese-capable fonts, and documents the fixed-bottom taskbar row, directional in-place cards, centered App Dock, manual visibility, and system modules. The system worker starts with Top process scanning disabled and receives the active-view signal from the bar.",
       "files": [
         "Cargo.toml",
         "Cargo.lock",
@@ -91,7 +91,7 @@
     "dashboard": {
       "id": "dashboard",
       "name": "Date and time card",
-      "description": "Renders a measured, bounded clock card in the main bar viewport with a live time and full date, navigable monthly calendar, rounded today highlight, and compact focus timer. The card scrolls on short monitors and keeps a narrow empty bottom click strip. Uses Smooth typography, secondary text hierarchy, 16-point padding, and rounded 28-point controls. The bottom click strip geometry spans the animated card width and stays outside its content clip. The calendar reserves six week rows so month changes keep card height steady, and scrolling is used only when the monitor cannot fit the full card.",
+      "description": "Renders a measured, bounded clock card in the main bar viewport with a live time and full date, navigable monthly calendar, rounded today highlight, and compact focus timer. The card scrolls on short monitors and keeps a narrow empty bottom click strip. Uses Smooth typography, secondary text hierarchy, 16-point padding, and rounded 28-point controls. The bottom click strip geometry spans the animated card width and stays outside its content clip. The calendar reserves six week rows so month changes keep card height steady, and scrolling is used only when the monitor cannot fit the full card. The open card relies on the bar's next-second clock repaint when its geometry is settled.",
       "files": [
         "src/ui/dashboard.rs"
       ],
@@ -117,7 +117,7 @@
     "desktop-status": {
       "id": "desktop-status",
       "name": "Desktop network, Bluetooth, and audio status",
-      "description": "Polls NetworkManager, BlueZ, the default audio sink, screen and keyboard brightness, GNOME settings, and power profiles on a worker. Publishes nearby Wi-Fi networks and paired Bluetooth devices; handles all Quick Settings controls and desktop actions without blocking the UI.",
+      "description": "Polls NetworkManager, BlueZ, the default audio sink, screen and keyboard brightness, GNOME settings, and power profiles on a worker. Publishes nearby Wi-Fi networks and paired Bluetooth devices; handles all Quick Settings controls and desktop actions without blocking the UI. Idle desktop status probes run every ten seconds. Opening Quick Settings refreshes immediately and polls every five seconds; detailed controls and device lists are probed only while open.",
       "files": [
         "src/collectors/status.rs"
       ],
@@ -127,13 +127,14 @@
         "Missing services or commands yield safe disconnected, off, or unavailable states without panicking.",
         "Wi-Fi signal remains within zero to one hundred and displayed volume remains within zero to one hundred fifty.",
         "All Quick Settings subprocess calls, scans, and device actions run on the background worker.",
-        "Unsupported brightness, keyboard backlight, power profile, or GNOME settings services produce disabled controls without panicking."
+        "Unsupported brightness, keyboard backlight, power profile, or GNOME settings services produce disabled controls without panicking.",
+        "Closed Quick Settings does not poll expanded-only controls or device lists."
       ]
     },
     "fish-control": {
       "id": "fish-control",
       "name": "Khoai Fish process toggle",
-      "description": "Polls the current user's configured Khoai Fish process name and toggles it with SIGTERM or a detached spawn on a worker thread.",
+      "description": "Polls the current user's configured Khoai Fish process name and toggles it with SIGTERM or a detached spawn on a worker thread. The worker scans processes only while the Fish module is enabled and publishes state changes rather than duplicate snapshots.",
       "files": [
         "src/collectors/fish.rs"
       ],
@@ -141,7 +142,8 @@
       "invariants": [
         "Process scans and toggles never block the UI thread.",
         "Only matching processes owned by the current user receive SIGTERM.",
-        "Spawned processes have detached sessions and null standard streams."
+        "Spawned processes have detached sessions and null standard streams.",
+        "Disabled Fish does not scan processes."
       ]
     },
     "gtk-theme-sync": {
@@ -166,7 +168,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Date and Time, Ubuntu-style Quick Settings, Media, and CPU/RAM cards. The Status pill hides disconnected Wi-Fi and Bluetooth icons, while Quick Settings has a battery header, painted controls, thin sliders, an eight-tile grid, and inline device drawers. Media selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry.",
+      "description": "Renders the fixed-bottom island row and Date and Time, Ubuntu-style Quick Settings, Media, and CPU/RAM cards. The Status pill hides disconnected Wi-Fi and Bluetooth icons, while Quick Settings has a battery header, painted controls, thin sliders, an eight-tile grid, and inline device drawers. Media selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry. Settled cards repaint on the next clock tick or worker state; active morphs, media transitions, feedback, visibility slides, and connection spinners retain animation frames. Background snapshots wake the root viewport. Quick Settings stays in its detailed polling mode through the closing morph.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -243,13 +245,16 @@
         "The htop launcher uses an icon-only external-open button with an Open htop tooltip.",
         "Quick Settings keeps its whole-card hover overlay absent and paints hover feedback only on inner controls.",
         "Quick Settings uses a compact battery header, fixed-width centered percentage cells, two painted thin sliders, and a two-column four-row split-pill tile grid.",
-        "Quick Settings drawers retain the shared card morph, dismissal, input shape, and fixed baseline."
+        "Quick Settings drawers retain the shared card morph, dismissal, input shape, and fixed baseline.",
+        "A settled open card does not request continuous frames.",
+        "Worker snapshots wake the root viewport for fresh state.",
+        "Quick Settings retains detailed status while its card is closing."
       ]
     },
     "media-playback": {
       "id": "media-playback",
       "name": "MPRIS media sources and controls",
-      "description": "Collects MPRIS players and matches PulseAudio or PipeWire output streams on a worker for per-source volume. Playback and volume commands target a selected MPRIS player; matched pactl or wpctl streams receive volume commands, with MPRIS Volume used when no stream matches. Unmatched audio streams remain internal and never become Media list entries. A separate worker caches and decodes local or optional HTTP artwork.",
+      "description": "Collects MPRIS players and matches PulseAudio or PipeWire output streams on a worker for per-source volume. Playback and volume commands target a selected MPRIS player; matched pactl or wpctl streams receive volume commands, with MPRIS Volume used when no stream matches. Unmatched audio streams remain internal and never become Media list entries. A separate worker caches and decodes local or optional HTTP artwork. Audio subprocess discovery is skipped when no MPRIS player exists and cached for five seconds while players exist; commands and bus reconnection invalidate the cache.",
       "files": [
         "src/collectors/media.rs"
       ],
@@ -262,7 +267,8 @@
         "A matched sink input receives volume commands through pactl or wpctl; MPRIS Volume is used only when no sink input matches.",
         "Missing timing properties do not discard otherwise valid media metadata.",
         "Seek requests retain the displayed player and track identifier and run only when CanSeek is true.",
-        "Missing or invalid artwork never causes a decode failure on the UI thread."
+        "Missing or invalid artwork never causes a decode failure on the UI thread.",
+        "Audio sink probes are skipped without an MPRIS player and refreshed after media commands."
       ]
     },
     "settings-panel": {
@@ -309,7 +315,7 @@
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry and collector registration",
-      "description": "Registers background collectors and publishes configurable CPU and RAM samples, a bounded CPU history, and cached top-five CPU and RAM executable-group snapshots. The worker excludes Linux thread entries and sums CPU and memory usage across real processes with the same executable name. Rankings refresh about every two seconds independently of the system sample interval.",
+      "description": "Registers background collectors and publishes configurable CPU and RAM samples with bounded CPU history. While Top CPU or Top RAM is open, the system worker scans real processes and ranks up to five executable groups for each metric about every two seconds, independently of the system sample interval. Process rankings are cleared when the Top view closes.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -326,7 +332,8 @@
         "Polling interval is configurable and clamped to a safe range.",
         "CPU history contains at most 30 recent percentage samples.",
         "Process scans and ranking never block the UI thread.",
-        "Top CPU and Top RAM snapshots each contain at most five executable groups formed from real processes, excluding threads, and refresh about every two seconds."
+        "While a Top process view is active, Top CPU and Top RAM snapshots each contain at most five executable groups formed from real processes, excluding threads, and refresh about every two seconds.",
+        "Top CPU and Top RAM process scans occur only while a Top process view is active."
       ]
     },
     "x11-integration": {

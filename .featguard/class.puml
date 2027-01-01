@@ -74,6 +74,7 @@ class X11Platform {
   +attach(window, config, scale)
   +update_strut(config, scale, manual_hidden)
   +set_input_rects(rects)
+  -input_rects: Vec<Rectangle>
   +pointer_zones(config, scale): PointerZones
   +pointer_position(): (x, y)
   +poll_button_presses(): Vec<(x, y)>
@@ -202,6 +203,7 @@ class KeyboardStatus {
 }
 class "Desktop status worker" as DesktopStatus {
   +spawn()
+  +set_open(open)
   +set_wifi(enabled)
   +set_volume(percent)
   +toggle_bluetooth()
@@ -235,8 +237,10 @@ class BarApp {
   +media_card_visual: MediaSwitch
   +media_selected: Option<String>
   +telemetry_view: TelemetryView
+  +process_view_active: AtomicBool
+  +status_card_open: bool
   +art_cache: HashMap<String, TextureHandle>
-  +new(config, platform, receiver, interval)
+  +new(config, platform, receiver, interval, process_view_active, context)
   +update(context, frame)
   +process_panel(context)
 }
@@ -287,7 +291,7 @@ class "GTK theme sync" as GtkTheme {
   +remove()
 }
 class "System collector" as Collector {
-  +spawn(refresh_interval)
+  +spawn(refresh_interval, process_view_active)
 }
 class "MPRIS collector" as Mpris {
   +spawn()
@@ -295,6 +299,7 @@ class "MPRIS collector" as Mpris {
   +next()
   +previous()
   +discover_audio_inputs()
+  +cache_audio_inputs(5 seconds)
   +set_volume(target, percent)
   +set_position(player, track_id, position_us)
 }
@@ -306,7 +311,7 @@ class "UPower collector" as Power {
   +spawn()
 }
 class "Khoai Fish worker" as Fish {
-  +spawn(command)
+  +spawn(command, enabled)
   +toggle(command)
 }
 ConfigStore --> Config
@@ -324,11 +329,18 @@ Modules *-- KhoaiFishConfig
 Modules *-- DockConfig
 Modules *-- SettingsButton
 X11Platform *-- Monitor
+note right of X11Platform
+  Shape Input updates only when applied rectangles change.
+  Viewport resize stops once target size is observed.
+end note
 X11Platform ..> Config
 X11Platform ..> PointerZones
 X11Platform ..> AppWindow
 Monitor ..> PointerZones
 Collector ..> Snapshot
+note right of Collector
+  Process scans run only for an active Top CPU or Top RAM view.
+end note
 Snapshot *-- ProcessSnapshot
 note right of ProcessSnapshot
   One row sums real processes sharing an executable name.

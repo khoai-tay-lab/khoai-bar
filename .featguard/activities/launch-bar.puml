@@ -10,7 +10,9 @@ endif
 :Initialize manual_hidden to false;
 :Select XRandR target monitor;
 :Start background system, MPRIS, UPower, Fish, and desktop status workers;
-:Cache top CPU and RAM executable-group rankings from real processes on the system worker about every two seconds;
+:Wake the root viewport when workers publish snapshots;
+:Start system samples with Top process scanning disabled;
+:Scan and rank real processes about every two seconds only while a Top CPU or Top RAM view is active;
 :Load desktop catalog and GNOME favorites;
 :Create transparent dock viewport with a symmetric collapsed bar band;
 :Grow the viewport to the monitor height during the initial UI update;

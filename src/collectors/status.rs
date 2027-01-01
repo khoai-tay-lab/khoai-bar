@@ -66,6 +66,7 @@ pub struct BluetoothDevice {
 }
 
 pub enum Request {
+    SetOpen(bool),
     SetWifi(bool),
     SetVolume(u8),
     ToggleBluetooth(bool),
@@ -90,14 +91,19 @@ pub enum Request {
 pub fn spawn() -> (Receiver<Snapshot>, Sender<Request>) {
     let (snapshot_sender, snapshot_receiver) = mpsc::channel();
     let (request_sender, request_receiver) = mpsc::channel();
-    thread::spawn(move || loop {
-        if snapshot_sender.send(collect()).is_err() {
-            break;
-        }
-        match request_receiver.recv_timeout(Duration::from_secs(3)) {
-            Ok(request) => handle(request),
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+    thread::spawn(move || {
+        let mut open = false;
+        loop {
+            if snapshot_sender.send(collect(open)).is_err() {
+                break;
+            }
+            let interval = if open { 5 } else { 10 };
+            match request_receiver.recv_timeout(Duration::from_secs(interval)) {
+                Ok(Request::SetOpen(next)) => open = next,
+                Ok(request) => handle(request),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         }
     });
     (snapshot_receiver, request_sender)
@@ -111,32 +117,48 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&result.stdout).into_owned())
 }
 
-fn collect() -> Snapshot {
+fn collect(open: bool) -> Snapshot {
     Snapshot {
         wifi: wifi(),
         bluetooth: bluetooth(),
         volume: volume(),
-        brightness: brightness(),
-        keyboard: keyboard(),
-        power_mode: output("powerprofilesctl", &["get"]).map(|s| s.trim().to_owned()),
-        power_modes: power_modes(),
-        night_light: gsetting_bool(
-            "org.gnome.settings-daemon.plugins.color",
-            "night-light-enabled",
-        ),
-        dark_style: output(
-            "gsettings",
-            &["get", "org.gnome.desktop.interface", "color-scheme"],
-        )
-        .map(|s| s.contains("prefer-dark")),
-        airplane: output("nmcli", &["radio", "all"]).map(|s| s.trim() == "disabled"),
-        auto_rotate: gsetting_bool(
-            "org.gnome.settings-daemon.peripherals.touchscreen",
-            "orientation-lock",
-        )
-        .map(|v| !v),
-        networks: networks(),
-        devices: devices(),
+        brightness: open.then(brightness).flatten(),
+        keyboard: open.then(keyboard).flatten(),
+        power_mode: open
+            .then(|| output("powerprofilesctl", &["get"]).map(|s| s.trim().to_owned()))
+            .flatten(),
+        power_modes: if open { power_modes() } else { Vec::new() },
+        night_light: open
+            .then(|| {
+                gsetting_bool(
+                    "org.gnome.settings-daemon.plugins.color",
+                    "night-light-enabled",
+                )
+            })
+            .flatten(),
+        dark_style: open
+            .then(|| {
+                output(
+                    "gsettings",
+                    &["get", "org.gnome.desktop.interface", "color-scheme"],
+                )
+                .map(|s| s.contains("prefer-dark"))
+            })
+            .flatten(),
+        airplane: open
+            .then(|| output("nmcli", &["radio", "all"]).map(|s| s.trim() == "disabled"))
+            .flatten(),
+        auto_rotate: open
+            .then(|| {
+                gsetting_bool(
+                    "org.gnome.settings-daemon.peripherals.touchscreen",
+                    "orientation-lock",
+                )
+                .map(|v| !v)
+            })
+            .flatten(),
+        networks: if open { networks() } else { Vec::new() },
+        devices: if open { devices() } else { Vec::new() },
     }
 }
 
@@ -379,6 +401,7 @@ fn volume() -> VolumeStatus {
 
 fn handle(request: Request) {
     match request {
+        Request::SetOpen(_) => {}
         Request::SetWifi(enabled) => {
             let _ = output(
                 "nmcli",

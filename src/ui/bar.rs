@@ -19,9 +19,9 @@ use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use x11rb::protocol::xproto::Rectangle;
 
 #[derive(Clone)]
@@ -34,6 +34,22 @@ struct Island {
 struct ClosingCard {
     id: &'static str,
     morph: Morph,
+}
+
+fn wake_receiver<T: Send + 'static>(
+    source: mpsc::Receiver<T>,
+    ctx: egui::Context,
+) -> mpsc::Receiver<T> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(value) = source.recv() {
+            if sender.send(value).is_err() {
+                break;
+            }
+            ctx.request_repaint();
+        }
+    });
+    receiver
 }
 
 enum Icon {
@@ -191,6 +207,7 @@ pub struct BarApp {
     platform: X11Platform,
     stats_receiver: mpsc::Receiver<Snapshot>,
     refresh_interval: Arc<AtomicU64>,
+    process_view_active: Arc<AtomicBool>,
     snapshot: Snapshot,
     media_receiver: mpsc::Receiver<Vec<media::Snapshot>>,
     media_commands: mpsc::Sender<media::Command>,
@@ -208,6 +225,7 @@ pub struct BarApp {
     status_receiver: mpsc::Receiver<status::Snapshot>,
     status_commands: mpsc::Sender<status::Request>,
     status_snapshot: status::Snapshot,
+    status_card_open: bool,
     fish_receiver: mpsc::Receiver<bool>,
     fish_request: mpsc::Sender<fish::Request>,
     fish_running: bool,
@@ -249,24 +267,29 @@ impl BarApp {
         platform: X11Platform,
         stats_receiver: mpsc::Receiver<Snapshot>,
         refresh_interval: Arc<AtomicU64>,
+        process_view_active: Arc<AtomicBool>,
+        ctx: egui::Context,
     ) -> Self {
         let now = Instant::now();
         let (media_receiver, media_commands) = media::spawn();
         let (art_requests, art_receiver) = media::spawn_art();
         let battery_receiver = power::spawn();
         let (status_receiver, status_commands) = status::spawn();
-        let (fish_receiver, fish_request) =
-            fish::spawn(config.current.modules.khoai_fish.command.clone());
+        let (fish_receiver, fish_request) = fish::spawn(
+            config.current.modules.khoai_fish.command.clone(),
+            config.current.modules.khoai_fish.enabled,
+        );
         let app_catalog = apps::Catalog::load();
         Self {
             panel: Arc::new(Mutex::new(PanelState::new(config.current.clone()))),
             panel_revision: 0,
             config,
             platform,
-            stats_receiver,
+            stats_receiver: wake_receiver(stats_receiver, ctx.clone()),
             refresh_interval,
+            process_view_active,
             snapshot: Snapshot::default(),
-            media_receiver,
+            media_receiver: wake_receiver(media_receiver, ctx.clone()),
             dashboard: Arc::new(Mutex::new(DashboardState::new())),
             media_commands,
             media_discovered: Vec::new(),
@@ -276,14 +299,15 @@ impl BarApp {
             media_pill_visual: MediaSwitch::new(now),
             media_card_visual: MediaSwitch::new(now),
             art_requests,
-            art_receiver,
+            art_receiver: wake_receiver(art_receiver, ctx.clone()),
             art_cache: HashMap::new(),
-            battery_receiver,
+            battery_receiver: wake_receiver(battery_receiver, ctx.clone()),
             battery_snapshot: None,
-            status_receiver,
+            status_receiver: wake_receiver(status_receiver, ctx.clone()),
             status_commands,
             status_snapshot: status::Snapshot::default(),
-            fish_receiver,
+            status_card_open: false,
+            fish_receiver: wake_receiver(fish_receiver, ctx),
             fish_request,
             fish_running: false,
             app_catalog,
@@ -422,6 +446,9 @@ impl BarApp {
         let _ = self.fish_request.send(fish::Request::SetCommand(
             config.modules.khoai_fish.command.clone(),
         ));
+        let _ = self
+            .fish_request
+            .send(fish::Request::SetEnabled(config.modules.khoai_fish.enabled));
         self.refresh_interval.store(
             config.modules.system_stats.refresh_interval_ms,
             Ordering::Relaxed,
@@ -2080,24 +2107,51 @@ impl eframe::App for BarApp {
                 move |ctx, class| settings::show(ctx, &panel, class),
             );
         }
+        let expanded = self
+            .dashboard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .open;
+        self.process_view_active.store(
+            expanded
+                && self.active_card == "telemetry"
+                && self.telemetry_view != cards::TelemetryView::Overview,
+            Ordering::Relaxed,
+        );
+        let status_card_open =
+            (expanded || self.card_progress > 0.0) && self.active_card == "system_stats";
+        if status_card_open != self.status_card_open {
+            self.status_card_open = status_card_open;
+            let _ = self
+                .status_commands
+                .send(status::Request::SetOpen(status_card_open));
+        }
         if self.media_pill_visual.active(now) || self.media_card_visual.active(now) {
             ctx.request_repaint();
         }
-        ctx.request_repaint_after(
-            if should_hide
-                || card_open
-                || self.hidden != target
-                || !self.closing_cards.is_empty()
-                || self
-                    .card_morph
-                    .as_ref()
-                    .is_some_and(|morph| !morph.settled(now))
-            {
-                Duration::from_millis(16)
-            } else {
-                Duration::from_millis(250)
-            },
-        );
+        let animation_active = self.hidden != target
+            || !self.closing_cards.is_empty()
+            || self
+                .card_morph
+                .as_ref()
+                .is_some_and(|morph| !morph.settled(now));
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos();
+        let mut next_repaint = Duration::from_secs(1) - Duration::from_nanos(u64::from(nanos));
+        if should_hide {
+            if let Some(left_at) = self.left_keep_open_at {
+                let hide_delay = Duration::from_millis(self.config.current.behavior.hide_delay_ms)
+                    .saturating_sub(now.saturating_duration_since(left_at));
+                next_repaint = next_repaint.min(hide_delay);
+            }
+        }
+        ctx.request_repaint_after(if animation_active {
+            Duration::from_millis(16)
+        } else {
+            next_repaint
+        });
     }
 }
 

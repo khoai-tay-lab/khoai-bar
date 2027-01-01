@@ -7,7 +7,7 @@ mod ui;
 use crate::config::ConfigStore;
 use crate::platform::x11::X11Platform;
 use std::error::Error;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -27,7 +27,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let refresh_interval = Arc::new(AtomicU64::new(
         config.current.modules.system_stats.refresh_interval_ms,
     ));
-    let stats_receiver = collectors::system::spawn(Arc::clone(&refresh_interval));
+    let process_view_active = Arc::new(AtomicBool::new(false));
+    let stats_receiver = collectors::system::spawn(
+        Arc::clone(&refresh_interval),
+        Arc::clone(&process_view_active),
+    );
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("khoai-bar")
@@ -53,6 +57,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 platform,
                 stats_receiver,
                 refresh_interval,
+                process_view_active,
+                context.egui_ctx.clone(),
             )))
         }),
     )?;

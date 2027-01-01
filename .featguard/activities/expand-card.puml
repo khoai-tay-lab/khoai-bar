@@ -24,5 +24,7 @@ if (Raw press outside all pills and cards, or Escape?) then (yes)
   :Close the active card and suppress its matching release;
 endif
 :Retire each closing card after its spring settles;
+:Request continuous frames only while a morph or other visible transition is active;
+:Use the next clock tick or fresh worker state after the card settles;
 stop
 @enduml

@@ -76,14 +76,21 @@ pub fn spawn() -> (Receiver<Vec<Snapshot>>, Sender<Command>) {
     let (command_tx, command_rx) = mpsc::channel();
     thread::spawn(move || {
         let mut connection = None;
+        let mut inputs = Vec::new();
+        let mut last_audio_probe = None;
         loop {
             if connection.is_none() {
                 connection = Connection::session().ok();
             }
-            let current = match connection.as_ref().map(poll) {
+            let current = match connection
+                .as_ref()
+                .map(|bus| poll(bus, &mut inputs, &mut last_audio_probe))
+            {
                 Some(Ok(snapshots)) => snapshots,
                 Some(Err(_)) => {
                     connection = None;
+                    inputs.clear();
+                    last_audio_probe = None;
                     Vec::new()
                 }
                 None => Vec::new(),
@@ -94,6 +101,7 @@ pub fn spawn() -> (Receiver<Vec<Snapshot>>, Sender<Command>) {
             match command_rx.recv_timeout(Duration::from_secs(1)) {
                 Ok(command) => {
                     let _ = control(connection.as_ref(), command);
+                    last_audio_probe = None;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -363,7 +371,11 @@ fn matched_input<'a>(
         .map(|(_, i, input)| (i, input))
 }
 
-fn poll(bus: &Connection) -> zbus::Result<Vec<Snapshot>> {
+fn poll(
+    bus: &Connection,
+    inputs: &mut Vec<AudioInput>,
+    last_audio_probe: &mut Option<std::time::Instant>,
+) -> zbus::Result<Vec<Snapshot>> {
     let dbus = Proxy::new(
         bus,
         "org.freedesktop.DBus",
@@ -373,7 +385,15 @@ fn poll(bus: &Connection) -> zbus::Result<Vec<Snapshot>> {
     let mut names: Vec<String> = dbus.call("ListNames", &())?;
     names.retain(|name| name.starts_with("org.mpris.MediaPlayer2."));
     names.sort();
-    let inputs = audio_inputs();
+    if names.is_empty() {
+        inputs.clear();
+        *last_audio_probe = None;
+        return Ok(Vec::new());
+    }
+    if last_audio_probe.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
+        *inputs = audio_inputs();
+        *last_audio_probe = Some(std::time::Instant::now());
+    }
     let mut used = vec![false; inputs.len()];
     let mut snapshots = Vec::new();
     for name in names {
