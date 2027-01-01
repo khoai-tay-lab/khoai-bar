@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Reads configured pins or GNOME favorites, limits the pinned set to six unique apps, resolves high-resolution PNG and scalable icon fallback, merges all running apps, and launches closed apps in detached sessions.",
+      "description": "Loads desktop entries and icons, combines the first six unique configured pins or GNOME favorites with running apps, and launches desktop apps in detached sessions. Explicit pin changes can disable the favorites fallback.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -17,7 +17,8 @@
         "The first six unique pinned entries precede temporary running entries and retain their pin state; additional running apps remain visible.",
         "Closed apps launch without inheriting the bar's standard streams.",
         "Missing desktop entries or icons use safe names and a UI fallback badge.",
-        "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons."
+        "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons.",
+        "Explicit empty pins do not restore GNOME favorites when use_favorites is false."
       ]
     },
     "application-bootstrap": {
@@ -73,7 +74,7 @@
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with compact dark-glass appearance, a centered dock, left media and telemetry islands, optional launcher, Fish, and Settings button, and manual visibility defaults.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with dock pin persistence. Empty pins use GNOME favorites only while use_favorites is enabled; an explicit empty pin set stays empty.",
       "files": [
         "src/config.rs"
       ],
@@ -89,7 +90,8 @@
         "Default appearance uses a 56-point bar, 28-point corners, 10-point bottom margin, 14-point island gaps, 20-point edge margins, and 40-point dock icons.",
         "Default layout places media and telemetry on the left, the dock at monitor center, and system status and clock on the right.",
         "Launcher, Khoai Fish, and Settings button are disabled by default but remain configurable.",
-        "Manual is the default hide mode; always, autohide, and smart remain valid configuration values."
+        "Manual is the default hide mode; always, autohide, and smart remain valid configuration values.",
+        "The Dock use_favorites flag defaults to true for backward-compatible GNOME favorite fallback, and false preserves an explicitly empty pin set."
       ]
     },
     "dashboard": {
@@ -190,7 +192,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. The Status pill uses the bundled plane icon in the Wi-Fi slot while Airplane Mode is active, and the Airplane Mode tile shares the indigo active style with other tiles while awaiting bounded worker confirmation. Quick Settings, inline drawers, and the unified Volume OSD use bundled Lucide SVG icons rasterized with resvg and cached at physical pixel size. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Cached status or neutral loading controls, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force. The Status pill and Quick Settings battery header share a proportional white battery fill inside the bundled Lucide outline, with a centered white Lucide bolt and dark cutout inside the body while charging. Status controls use bounded nonblocking requests, and the Wi-Fi drawer spinner follows worker connection state through completion. The Date and Time card consumes cached world clock snapshots and queues GNOME Clocks launches without blocking the UI thread.",
+      "description": "Renders the fixed-bottom island row, cards, centered App Dock, inline dock action strip, and icon-centered dock tooltips. The dock strip springs open to the right of an app icon, shifts later icons, and offers Pin or Unpin, optional New Window, and Close for running apps with bundled Lucide SVGs.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -226,7 +228,11 @@
         "assets/icons/battery-bolt-cutout.svg",
         "assets/icons/chevron-down.svg",
         "assets/icons/gauge-center.svg",
-        "assets/icons/gauge-left.svg"
+        "assets/icons/gauge-left.svg",
+        "assets/icons/pin.svg",
+        "assets/icons/pin-off.svg",
+        "assets/icons/square-plus.svg",
+        "assets/icons/x.svg"
       ],
       "dependsOn": [
         "configuration",
@@ -326,7 +332,11 @@
         "Calendar month navigation uses the shared in-process Lucide SVG renderer.",
         "Opening the Clock card from its pill or a different card resets the viewed calendar month to the current local month.",
         "World clock snapshots wake the root viewport, and the UI consumes them and queues GNOME Clocks launches without blocking.",
-        "Airplane Mode uses the same indigo active tile fill and white foreground as other active tiles, updates immediately after a queued click, and reverts to worker state if confirmation does not arrive within twenty seconds."
+        "Airplane Mode uses the same indigo active tile fill and white foreground as other active tiles, updates immediately after a queued click, and reverts to worker state if confirmation does not arrive within twenty seconds.",
+        "Dock tooltips center on the hovered icon rectangle and clamp to the monitor width only at screen edges.",
+        "The dock action strip expands inside the pill after its app icon, shifts later icons with a spring, closes on action, outside click, Escape, or a second right-click, and stops continuous repaint when settled.",
+        "Dock Pin and Unpin persist explicit pins; New Window spawns a detached launcher and Close sends an EWMH request only for running windows.",
+        "The dock pill and visible tooltip enter X11 Shape Input at their sampled positions while the row baseline stays fixed."
       ]
     },
     "media-playback": {
@@ -435,7 +445,7 @@
     "x11-integration": {
       "id": "x11-integration",
       "name": "X11 dock integration",
-      "description": "Selects an XRandR monitor, applies dock and pager hints, maintains root-relative collapsed-height struts and X11 Shape input rectangles for pills and expanded cards in a stable viewport, observes global XInput button presses without grabbing them, checks fixed pointer zones, and tracks or activates normal X11 application windows.",
+      "description": "Selects the XRandR monitor, maintains dock hints, struts, and X11 Shape Input for pills, cards, the expanded dock, and its tooltip, observes global presses, tracks app windows, and sends EWMH activate or close requests to the window manager.",
       "files": [
         "src/platform/mod.rs",
         "src/platform/x11.rs"
@@ -453,7 +463,9 @@
         "App tracking excludes the bar itself, its own viewports, and non-normal or taskbar-skipped windows.",
         "The Applications shortcut uses XTest key events and reports errors for fallback handling.",
         "The viewport remains stable during card animation while the card input shape changes; expansion never increases the collapsed bar strut reservation.",
-        "Global left and right button observation does not grab or consume clicks destined for other windows."
+        "Global left and right button observation does not grab or consume clicks destined for other windows.",
+        "Close requests use _NET_CLOSE_WINDOW for the selected app windows without waiting for window termination.",
+        "The input shape includes the sampled expanded dock pill and visible dock tooltip while transparent gaps remain click-through."
       ]
     }
   }

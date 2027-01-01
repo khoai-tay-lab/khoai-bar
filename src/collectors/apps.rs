@@ -69,7 +69,16 @@ impl Catalog {
     }
 
     pub fn apps(&self, pinned: &[String], windows: &[AppWindow]) -> Vec<App> {
-        let pinned = if pinned.is_empty() {
+        self.apps_with_favorites(pinned, true, windows)
+    }
+
+    pub fn apps_with_favorites(
+        &self,
+        pinned: &[String],
+        use_favorites: bool,
+        windows: &[AppWindow],
+    ) -> Vec<App> {
+        let pinned = if pinned.is_empty() && use_favorites {
             &self.favorites
         } else {
             pinned
@@ -421,5 +430,16 @@ mod tests {
         let temporary = catalog.apps(&[], &windows);
         assert_eq!(temporary.len(), 1);
         assert!(!temporary[0].pinned);
+    }
+
+    #[test]
+    fn explicit_empty_pins_do_not_restore_favorites() {
+        let catalog = Catalog {
+            entries: vec![],
+            icons: HashMap::new(),
+            favorites: vec!["editor".into()],
+        };
+        assert_eq!(catalog.apps(&[], &[]).len(), 1);
+        assert!(catalog.apps_with_favorites(&[], false, &[]).is_empty());
     }
 }

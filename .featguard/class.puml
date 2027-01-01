@@ -59,6 +59,7 @@ class BatteryConfig {
 class DockConfig {
   +enabled: bool
   +pinned: Vec<String>
+  +use_favorites: bool
   +icon_size: f32
 }
 class SettingsButton {
@@ -81,6 +82,7 @@ class X11Platform {
   +has_maximized_window()
   +app_windows(): Vec<AppWindow>
   +activate_window(window)
+  +close_windows(windows)
   +show_app_grid()
 }
 class Monitor {
@@ -153,6 +155,7 @@ class App {
 class Catalog {
   +load()
   +apps(pinned, windows): Vec<App>
+  +apps_with_favorites(pinned, use_favorites, windows): Vec<App>
 }
 class WifiStatus {
   +available: bool
@@ -281,6 +284,8 @@ class BarApp {
   +world_clock_commands: SyncSender<WorldClockRequest>
   +volume_osd: Option<VolumeOsd>
   +volume_osd_height: Animated
+  +dock_actions: Option<DockActionStrip>
+  +dock_action_width: Animated
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)
   +update(context, frame)
@@ -310,12 +315,23 @@ class VolumeOsd {
   +last_sent_at: Instant
   +last_sent_percent: u8
 }
+class DockActionStrip {
+  +app_id: String
+  +open: bool
+}
+enum DockAction {
+  Pin
+  NewWindow
+  Close
+}
 class ClosingCard {
   +id: String
   +morph: Morph
 }
 BarApp *-- ClosingCard
 BarApp *-- VolumeOsd
+BarApp *-- DockActionStrip
+DockActionStrip ..> DockAction
 BarApp *-- MediaSwitch
 MediaSwitch *-- MediaVisual
 class PanelState {
@@ -569,6 +585,10 @@ enum Glyph {
   Chevron
   ChevronDown
   Check
+  Pin
+  PinOff
+  SquarePlus
+  Close
 }
 BarApp ..> LucideRenderer
 Cards ..> LucideRenderer

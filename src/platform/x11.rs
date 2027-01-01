@@ -75,6 +75,7 @@ struct Atoms {
     strut_partial: Atom,
     client_list: Atom,
     active_window: Atom,
+    close_window: Atom,
     normal: Atom,
     wm_class: Atom,
     net_wm_name: Atom,
@@ -100,6 +101,7 @@ impl Atoms {
             strut_partial: atom("_NET_WM_STRUT_PARTIAL")?,
             client_list: atom("_NET_CLIENT_LIST")?,
             active_window: atom("_NET_ACTIVE_WINDOW")?,
+            close_window: atom("_NET_CLOSE_WINDOW")?,
             normal: atom("_NET_WM_WINDOW_TYPE_NORMAL")?,
             wm_class: atom("WM_CLASS")?,
             net_wm_name: atom("_NET_WM_NAME")?,
@@ -516,6 +518,25 @@ impl X11Platform {
             EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
             event,
         )?;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    pub fn close_windows(&self, windows: &[Window]) -> Result<()> {
+        for &window in windows {
+            let event = ClientMessageEvent::new(
+                32,
+                window,
+                self.atoms.close_window,
+                ClientMessageData::from([0, 2, 0, 0, 0]),
+            );
+            self.conn.send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            )?;
+        }
         self.conn.flush()?;
         Ok(())
     }

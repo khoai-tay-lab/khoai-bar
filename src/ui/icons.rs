@@ -28,6 +28,10 @@ pub enum Glyph {
     Chevron,
     ChevronDown,
     Check,
+    Pin,
+    PinOff,
+    SquarePlus,
+    Close,
 }
 
 impl Glyph {
@@ -67,6 +71,10 @@ impl Glyph {
             "chevron" => Self::Chevron,
             "chevron-down" => Self::ChevronDown,
             "check" => Self::Check,
+            "pin" => Self::Pin,
+            "pin-off" => Self::PinOff,
+            "square-plus" => Self::SquarePlus,
+            "x" => Self::Close,
             _ => return None,
         })
     }
@@ -110,6 +118,10 @@ impl Glyph {
             Self::Chevron => "chevron-right",
             Self::ChevronDown => "chevron-down",
             Self::Check => "check",
+            Self::Pin => "pin",
+            Self::PinOff => "pin-off",
+            Self::SquarePlus => "square-plus",
+            Self::Close => "x",
         }
     }
 }
@@ -146,6 +158,10 @@ fn svg(name: &str) -> &'static [u8] {
         "chevron-right" => include_bytes!("../../assets/icons/chevron-right.svg"),
         "chevron-down" => include_bytes!("../../assets/icons/chevron-down.svg"),
         "check" => include_bytes!("../../assets/icons/check.svg"),
+        "pin" => include_bytes!("../../assets/icons/pin.svg"),
+        "pin-off" => include_bytes!("../../assets/icons/pin-off.svg"),
+        "square-plus" => include_bytes!("../../assets/icons/square-plus.svg"),
+        "x" => include_bytes!("../../assets/icons/x.svg"),
         _ => unreachable!("unknown bundled icon"),
     }
 }

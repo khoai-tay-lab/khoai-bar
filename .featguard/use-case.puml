@@ -55,6 +55,10 @@ rectangle "khoai-bar" {
   usecase "Browse monthly calendar" as Calendar
   usecase "Use App Dock" as AppDock
   usecase "Open GNOME Applications" as Applications
+  usecase "Manage inline dock actions" as DockActions
+  usecase "Pin or unpin dock app" as DockPin
+  usecase "Open new app window" as DockNewWindow
+  usecase "Close running app windows" as DockClose
 }
 User --> Start
 User --> Reload
@@ -78,6 +82,7 @@ User --> WorldClocks
 User --> Calendar
 User --> AppDock
 User --> Applications
+User --> DockActions
 WM --> Start
 WM --> Visibility
 WM --> AppDock
@@ -115,6 +120,11 @@ Display ..> Bluetooth : <<include>>
 Display ..> Volume : <<include>>
 ManualVisibility ..> Visibility : <<extend>>
 Applications ..> AppDock : <<extend>>
+DockActions ..> AppDock : <<extend>>
+DockPin ..> DockActions : <<extend>>
+DockNewWindow ..> DockActions : <<extend>>
+DockClose ..> DockActions : <<extend>>
+WM --> DockClose
 Settings ..> Display : <<include>>
 Settings ..> AppDock : <<include>>
 Gtk ..> Settings : <<extend>>

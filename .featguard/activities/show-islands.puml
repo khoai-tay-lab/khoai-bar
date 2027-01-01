@@ -30,8 +30,10 @@ start
 :Paint fully opaque task-specific card content above the expanded card fill;
 :Paint optional media, Fish, launcher, and Settings modules when enabled;
 :Paint vertically centered dock icons with rounded alpha corners and distinct running highlights;
+:Center dock tooltips over hovered icon rectangles and clamp at screen edges;
+:Spring-expand inline dock actions after the selected app icon and shift later icons;
 :Overlay running indicators at the dock pill bottom without moving icon centers;
-:Apply stationary island, active card, and closing card rectangles to X11 Shape Input only when the rectangles change;
+:Apply stationary island, active card, closing card, expanded dock, and visible dock tooltip rectangles to X11 Shape Input only when the rectangles change;
 :Use one spring-sampled expanded Status pill rectangle in Shape Input while the volume strip is visible;
 :Switch cards on one pill click and keep each closing spring until settled;
 :Measure Date and Time height from content and use stable content-fitted allocations for the taller Quick Settings grid, Media, and CPU/RAM;

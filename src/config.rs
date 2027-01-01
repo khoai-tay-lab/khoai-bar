@@ -124,6 +124,7 @@ impl Default for SettingsButton {
 pub struct Dock {
     pub enabled: bool,
     pub pinned: Vec<String>,
+    pub use_favorites: bool,
     pub icon_size: f32,
 }
 
@@ -132,6 +133,7 @@ impl Default for Dock {
         Self {
             enabled: true,
             pinned: Vec::new(),
+            use_favorites: true,
             icon_size: 40.0,
         }
     }

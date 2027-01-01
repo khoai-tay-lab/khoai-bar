@@ -46,6 +46,38 @@ struct VolumeOsd {
     last_sent_percent: u8,
 }
 
+struct DockActionStrip {
+    app_id: String,
+    open: bool,
+}
+
+#[derive(Clone, Copy)]
+enum DockAction {
+    Pin,
+    NewWindow,
+    Close,
+}
+
+impl DockAction {
+    fn label(self, pinned: bool) -> &'static str {
+        match self {
+            Self::Pin if pinned => "Unpin",
+            Self::Pin => "Pin",
+            Self::NewWindow => "New Window",
+            Self::Close => "Close",
+        }
+    }
+
+    fn glyph(self, pinned: bool) -> Glyph {
+        match self {
+            Self::Pin if pinned => Glyph::PinOff,
+            Self::Pin => Glyph::Pin,
+            Self::NewWindow => Glyph::SquarePlus,
+            Self::Close => Glyph::Close,
+        }
+    }
+}
+
 fn wake_receiver<T: Send + 'static>(
     source: mpsc::Receiver<T>,
     ctx: egui::Context,
@@ -201,6 +233,9 @@ const RAM_RING_ADVANCE: f32 = 22.0;
 const BATTERY_ADVANCE: f32 = 25.0;
 const DOCK_INSET: f32 = 10.0;
 const DOCK_ICON_GAP: f32 = 8.0;
+const DOCK_ACTION_SIZE: f32 = 30.0;
+const DOCK_ACTION_GAP: f32 = 3.0;
+const DOCK_ACTION_INSET: f32 = 5.0;
 const STATUS_SPACING: f32 = 7.0;
 const STATUS_ICON_WIDTH: f32 = 19.0;
 const STATUS_OSD_HEIGHT: f32 = 34.0;
@@ -247,6 +282,8 @@ pub struct BarApp {
     fish_running: bool,
     app_catalog: apps::Catalog,
     dock_apps: Vec<apps::App>,
+    dock_actions: Option<DockActionStrip>,
+    dock_action_width: Animated,
     icon_cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
     dashboard: Arc<Mutex<DashboardState>>,
     world_clock_receiver: mpsc::Receiver<Vec<world_clocks::Clock>>,
@@ -339,6 +376,8 @@ impl BarApp {
             fish_running: false,
             app_catalog,
             dock_apps: Vec::new(),
+            dock_actions: None,
+            dock_action_width: Animated::new(0.0),
             icon_cache: HashMap::new(),
             attached: false,
             last_config_poll: now,
@@ -463,9 +502,16 @@ impl BarApp {
         {
             self.last_apps_poll = Instant::now();
             if let Ok(windows) = self.platform.app_windows() {
-                self.dock_apps = self
-                    .app_catalog
-                    .apps(&self.config.current.modules.dock.pinned, &windows);
+                self.dock_apps = if self.config.current.modules.dock.use_favorites {
+                    self.app_catalog
+                        .apps(&self.config.current.modules.dock.pinned, &windows)
+                } else {
+                    self.app_catalog.apps_with_favorites(
+                        &self.config.current.modules.dock.pinned,
+                        false,
+                        &windows,
+                    )
+                };
             }
         }
     }
@@ -963,7 +1009,7 @@ impl BarApp {
         );
     }
 
-    fn islands(&self, ui: &egui::Ui, y: f32) -> Vec<Island> {
+    fn islands(&self, ui: &egui::Ui, y: f32, now: Instant) -> Vec<Island> {
         let config = &self.config.current;
         let gap = config.appearance.island_gap;
         let screen_left = ui.max_rect().left();
@@ -1050,7 +1096,7 @@ impl BarApp {
         };
         let right_width = group_width(&right);
         let padding = config.appearance.edge_margin;
-        let dock_width = self.dock_width();
+        let dock_width = self.dock_width(now);
         let dock_start = centered_dock_left(screen_left, screen_width, dock_width);
         let center_start = dock_start - group_width(&center) - gap;
         let mut islands = Vec::new();
@@ -1095,11 +1141,22 @@ impl BarApp {
         }
     }
 
-    fn dock_width(&self) -> f32 {
+    fn dock_width(&self, now: Instant) -> f32 {
         dock_width_for(
             self.config.current.modules.dock.icon_size,
             self.dock_apps.len(),
             self.dock_separator_width(),
+        ) + self.dock_action_width.value(now)
+    }
+
+    fn dock_action_geometry(&self, now: Instant) -> (Option<usize>, f32) {
+        let index = self
+            .dock_actions
+            .as_ref()
+            .and_then(|strip| self.dock_apps.iter().position(|app| app.id == strip.app_id));
+        (
+            index,
+            index.map_or(0.0, |_| self.dock_action_width.value(now)),
         )
     }
 
@@ -1108,6 +1165,7 @@ impl BarApp {
         ctx: &egui::Context,
         islands: &[Island],
         cards: &[Rect],
+        tooltip: Option<Rect>,
         status_osd_rect: Option<Rect>,
         slide_y: f32,
         viewport_height: f32,
@@ -1129,6 +1187,7 @@ impl BarApp {
                     }
                 })
                 .chain(cards.iter().copied())
+                .chain(tooltip)
                 .filter_map(|rect| {
                     let stationary = rect.translate(Vec2::new(0.0, -slide_y));
                     let clipped = stationary.intersect(viewport);
@@ -1163,6 +1222,7 @@ impl BarApp {
         ctx: &egui::Context,
         ui: &egui::Ui,
         rect: Rect,
+        now: Instant,
         hover: Option<usize>,
         grid_hover: bool,
         accent: Color32,
@@ -1171,6 +1231,7 @@ impl BarApp {
         let size = self.config.current.modules.dock.icon_size;
         let pinned = self.dock_pinned_count();
         let separator = self.dock_separator_width();
+        let (action_index, action_width) = self.dock_action_geometry(now);
         let grid = Rect::from_min_size(
             Pos2::new(rect.left() + DOCK_INSET, rect.center().y - GRID_WIDTH / 2.0),
             Vec2::splat(GRID_WIDTH),
@@ -1181,7 +1242,12 @@ impl BarApp {
         }
         paint_app_grid(ui.painter(), grid, if grid_hover { accent } else { text });
         if separator > 0.0 {
-            let x = dock_separator_x(rect, pinned, size, separator);
+            let x = dock_separator_x(rect, pinned, size, separator)
+                + if action_index.is_some_and(|index| index < pinned) {
+                    action_width
+                } else {
+                    0.0
+                };
             ui.painter().line_segment(
                 [
                     Pos2::new(x, rect.center().y - 13.0),
@@ -1195,7 +1261,15 @@ impl BarApp {
         }
         for (index, app) in self.dock_apps.iter().enumerate() {
             let center = Pos2::new(
-                dock_icon_left(rect, index, size, pinned, separator) + size / 2.0,
+                dock_shifted_icon_left(
+                    rect,
+                    index,
+                    size,
+                    pinned,
+                    separator,
+                    action_index,
+                    action_width,
+                ) + size / 2.0,
                 rect.center().y,
             );
             let hovered = hover == Some(index);
@@ -1270,6 +1344,48 @@ impl BarApp {
                     .rect_filled(underline, height / 2.0, with_alpha(accent, alpha));
             }
         }
+        if let Some(index) = action_index {
+            if action_width > 0.5 {
+                let app = &self.dock_apps[index];
+                let icon_right = dock_shifted_icon_left(
+                    rect,
+                    index,
+                    size,
+                    pinned,
+                    separator,
+                    action_index,
+                    action_width,
+                ) + size;
+                let clip = Rect::from_min_max(
+                    Pos2::new(icon_right, rect.top()),
+                    Pos2::new(icon_right + action_width, rect.bottom()),
+                );
+                let painter = ui.painter().with_clip_rect(clip);
+                let strip = Rect::from_min_max(
+                    Pos2::new(icon_right + 2.0, rect.center().y - 19.0),
+                    Pos2::new(icon_right + action_width - 2.0, rect.center().y + 19.0),
+                );
+                if strip.width() > 0.0 {
+                    painter.rect_filled(strip, 14.0, with_alpha(accent, 0.10));
+                }
+                for (slot, action) in dock_actions_for(app).into_iter().enumerate() {
+                    let button = dock_action_rect(rect, icon_right, slot);
+                    let hovered = ui
+                        .input(|input| input.pointer.hover_pos())
+                        .is_some_and(|pos| button.contains(pos) && clip.contains(pos));
+                    if hovered {
+                        painter.rect_filled(button, 10.0, with_alpha(accent, 0.18));
+                    }
+                    icons::paint(
+                        &painter,
+                        action.glyph(app.pinned),
+                        button.center(),
+                        16.0,
+                        text,
+                    );
+                }
+            }
+        }
     }
 
     fn activate_app(&self, index: usize) {
@@ -1282,6 +1398,116 @@ impl BarApp {
             }
         } else if let Err(error) = apps::launch(app) {
             eprintln!("khoai-bar: could not launch app: {error}");
+        }
+    }
+
+    fn toggle_dock_actions(&mut self, index: usize, now: Instant) {
+        let Some(app) = self.dock_apps.get(index) else {
+            return;
+        };
+        if self
+            .dock_actions
+            .as_ref()
+            .is_some_and(|strip| strip.app_id == app.id && strip.open)
+        {
+            self.close_dock_actions(now);
+        } else {
+            self.dock_actions = Some(DockActionStrip {
+                app_id: app.id.clone(),
+                open: true,
+            });
+            self.dock_action_width.go(
+                now,
+                dock_action_extent(dock_actions_for(app).len()),
+                Some(motion::PANEL),
+            );
+        }
+    }
+
+    fn close_dock_actions(&mut self, now: Instant) {
+        if let Some(strip) = self.dock_actions.as_mut() {
+            strip.open = false;
+            self.dock_action_width.go(now, 0.0, Some(motion::RETREAT));
+        }
+    }
+
+    fn dock_action_at(&self, rect: Rect, point: Pos2, now: Instant) -> Option<DockAction> {
+        let strip = self.dock_actions.as_ref()?;
+        if !strip.open {
+            return None;
+        }
+        let (Some(index), width) = self.dock_action_geometry(now) else {
+            return None;
+        };
+        let size = self.config.current.modules.dock.icon_size;
+        let pinned = self.dock_pinned_count();
+        let separator = self.dock_separator_width();
+        let app = &self.dock_apps[index];
+        let icon_right =
+            dock_shifted_icon_left(rect, index, size, pinned, separator, Some(index), width) + size;
+        let visible = Rect::from_min_max(
+            Pos2::new(icon_right, rect.top()),
+            Pos2::new(icon_right + width, rect.bottom()),
+        );
+        dock_actions_for(app)
+            .into_iter()
+            .enumerate()
+            .find_map(|(slot, action)| {
+                (visible.contains(point)
+                    && dock_action_rect(rect, icon_right, slot).contains(point))
+                .then_some(action)
+            })
+    }
+
+    fn run_dock_action(&mut self, index: usize, action: DockAction) {
+        let Some(app) = self.dock_apps.get(index).cloned() else {
+            return;
+        };
+        match action {
+            DockAction::Pin => {
+                let previous = self.config.current.modules.dock.clone();
+                let mut pins: Vec<String> = self
+                    .dock_apps
+                    .iter()
+                    .filter(|item| item.pinned)
+                    .map(|item| item.id.clone())
+                    .collect();
+                if app.pinned {
+                    pins.retain(|id| id != &app.id);
+                } else {
+                    pins.insert(0, app.id.clone());
+                    pins.truncate(6);
+                }
+                self.config.current.modules.dock.pinned = pins;
+                self.config.current.modules.dock.use_favorites = false;
+                if let Err(error) = self.config.save() {
+                    self.config.current.modules.dock = previous;
+                    eprintln!("khoai-bar: could not save dock pins: {error}");
+                } else {
+                    self.last_apps_poll = Instant::now() - Duration::from_secs(1);
+                    if let Ok(windows) = self.platform.app_windows() {
+                        self.dock_apps = self.app_catalog.apps_with_favorites(
+                            &self.config.current.modules.dock.pinned,
+                            self.config.current.modules.dock.use_favorites,
+                            &windows,
+                        );
+                    }
+                    let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+                    panel.config = self.config.current.clone();
+                    panel.revision = panel.revision.wrapping_add(1);
+                    self.panel_revision = panel.revision;
+                }
+            }
+            DockAction::NewWindow => {
+                if let Err(error) = apps::launch(&app) {
+                    eprintln!("khoai-bar: could not launch new window: {error}");
+                }
+            }
+            DockAction::Close => {
+                if let Err(error) = self.platform.close_windows(&app.windows) {
+                    eprintln!("khoai-bar: could not close app windows: {error}");
+                }
+            }
         }
     }
 }
@@ -1324,6 +1550,31 @@ impl eframe::App for BarApp {
             }
         };
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        if escape {
+            self.close_dock_actions(now);
+        }
+        if self
+            .dock_actions
+            .as_ref()
+            .is_some_and(|strip| !self.dock_apps.iter().any(|app| app.id == strip.app_id))
+        {
+            self.dock_actions = None;
+            self.dock_action_width.set(0.0);
+        }
+        if self.dock_actions.as_ref().is_some_and(|strip| !strip.open)
+            && self.dock_action_width.settled(now)
+        {
+            self.dock_actions = None;
+            self.dock_action_width.set(0.0);
+        }
+        if let Some(strip) = self.dock_actions.as_ref().filter(|strip| strip.open) {
+            if let Some(app) = self.dock_apps.iter().find(|app| app.id == strip.app_id) {
+                let target = dock_action_extent(dock_actions_for(app).len());
+                if self.dock_action_width.target() != target {
+                    self.dock_action_width.go(now, target, Some(motion::PANEL));
+                }
+            }
+        }
         if ctx.input(|input| input.pointer.any_pressed()) {
             self.card_release_suppressed = false;
         }
@@ -1464,7 +1715,7 @@ impl eframe::App for BarApp {
                 };
                 let card_height =
                     bounded_card_height(content_height, bar_height, monitor_height, bottom_margin);
-                let mut islands = self.islands(ui, y);
+                let mut islands = self.islands(ui, y, now);
                 if !islands.iter().any(|island| island.id == active_card) {
                     self.dashboard
                         .lock()
@@ -1623,6 +1874,33 @@ impl eframe::App for BarApp {
                         }
                     }
                 }
+                if self.dock_actions.as_ref().is_some_and(|strip| strip.open) {
+                    let dock = islands
+                        .iter()
+                        .find(|island| island.id == "dock")
+                        .map(|island| island.rect);
+                    let root_left = self.platform.monitor.x as f32 / scale;
+                    let root_top = (self.platform.monitor.y as f32
+                        + self.platform.monitor.height as f32)
+                        / scale
+                        - viewport_height;
+                    let raw_outside = raw_presses.iter().any(|(x, y)| {
+                        let point =
+                            Pos2::new(*x as f32 / scale - root_left, *y as f32 / scale - root_top);
+                        dock.is_none_or(|rect| !rect.contains(point))
+                    });
+                    let local_outside = ctx.input(|input| {
+                        input.pointer.any_pressed()
+                            && input
+                                .pointer
+                                .interact_pos()
+                                .is_some_and(|point| dock.is_none_or(|rect| !rect.contains(point)))
+                    });
+                    if raw_outside || local_outside {
+                        self.close_dock_actions(now);
+                        ctx.request_repaint();
+                    }
+                }
                 let mut dismissed_by_raw = false;
                 if let Some(card) = card {
                     let mut dashboard = self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
@@ -1764,24 +2042,7 @@ impl eframe::App for BarApp {
                             "Hide taskbar"
                         })
                     } else if island.id == "dock" {
-                        let hover = dock_hover_index(
-                            response.hover_pos(),
-                            island.rect,
-                            self.config.current.modules.dock.icon_size,
-                            self.dock_apps.len(),
-                            self.dock_pinned_count(),
-                        );
-                        if response
-                            .hover_pos()
-                            .is_some_and(|pos| dock_grid_rect(island.rect).contains(pos))
-                        {
-                            response.on_hover_text("Applications")
-                        } else if let Some(app) = hover.and_then(|index| self.dock_apps.get(index))
-                        {
-                            response.on_hover_text(&app.name)
-                        } else {
-                            response
-                        }
+                        response
                     } else {
                         response
                     };
@@ -1823,12 +2084,15 @@ impl eframe::App for BarApp {
                         }
                     }
                     let dock_hover = if island.id == "dock" {
+                        let (action_index, action_width) = self.dock_action_geometry(now);
                         dock_hover_index(
                             response.hover_pos(),
                             island.rect,
                             self.config.current.modules.dock.icon_size,
                             self.dock_apps.len(),
                             self.dock_pinned_count(),
+                            action_index,
+                            action_width,
                         )
                     } else {
                         None
@@ -1920,6 +2184,7 @@ impl eframe::App for BarApp {
                                 ctx,
                                 ui,
                                 island.rect,
+                                now,
                                 dock_hover,
                                 grid_hover,
                                 accent,
@@ -2104,20 +2369,53 @@ impl eframe::App for BarApp {
                         let _ = self.fish_request.send(fish::Request::Toggle(
                             self.config.current.modules.khoai_fish.command.clone(),
                         ));
+                    } else if island.id == "dock" && response.secondary_clicked() {
+                        let clicked = response.interact_pointer_pos();
+                        let (action_index, action_width) = self.dock_action_geometry(now);
+                        if let Some(index) = dock_hover_index(
+                            clicked,
+                            island.rect,
+                            self.config.current.modules.dock.icon_size,
+                            self.dock_apps.len(),
+                            self.dock_pinned_count(),
+                            action_index,
+                            action_width,
+                        ) {
+                            self.toggle_dock_actions(index, now);
+                        } else {
+                            self.close_dock_actions(now);
+                        }
+                        ctx.request_repaint();
                     } else if island.id == "dock" && response.clicked() {
                         let clicked = response.interact_pointer_pos();
-                        if clicked.is_some_and(|pos| dock_grid_rect(island.rect).contains(pos)) {
+                        if let Some((index, action)) = clicked.and_then(|pos| {
+                            let index = self.dock_action_geometry(now).0?;
+                            self.dock_action_at(island.rect, pos, now)
+                                .map(|action| (index, action))
+                        }) {
+                            self.run_dock_action(index, action);
+                            self.close_dock_actions(now);
+                            ctx.request_repaint();
+                        } else if clicked
+                            .is_some_and(|pos| dock_grid_rect(island.rect).contains(pos))
+                        {
                             if self.platform.show_app_grid().is_err() {
                                 open_app_grid();
                             }
+                            self.close_dock_actions(now);
                         } else if let Some(index) = dock_hover_index(
                             clicked,
                             island.rect,
                             self.config.current.modules.dock.icon_size,
                             self.dock_apps.len(),
                             self.dock_pinned_count(),
+                            self.dock_action_geometry(now).0,
+                            self.dock_action_geometry(now).1,
                         ) {
                             self.activate_app(index);
+                            self.close_dock_actions(now);
+                        } else {
+                            self.close_dock_actions(now);
                         }
                     }
                 }
@@ -2207,10 +2505,93 @@ impl eframe::App for BarApp {
                     .map(|island| {
                         expanded_status_rect(island.rect, self.volume_osd_height.value(now))
                     });
+                let tooltip = islands
+                    .iter()
+                    .find(|island| island.id == "dock")
+                    .and_then(|dock| {
+                        let pointer = ctx.input(|input| input.pointer.hover_pos())?;
+                        let size = self.config.current.modules.dock.icon_size;
+                        let pinned = self.dock_pinned_count();
+                        let separator = self.dock_separator_width();
+                        let (action_index, action_width) = self.dock_action_geometry(now);
+                        if let Some(index) = dock_hover_index(
+                            Some(pointer),
+                            dock.rect,
+                            size,
+                            self.dock_apps.len(),
+                            pinned,
+                            action_index,
+                            action_width,
+                        ) {
+                            let left = dock_shifted_icon_left(
+                                dock.rect,
+                                index,
+                                size,
+                                pinned,
+                                separator,
+                                action_index,
+                                action_width,
+                            );
+                            let icon_rect = Rect::from_center_size(
+                                Pos2::new(left + size / 2.0, dock.rect.center().y),
+                                Vec2::splat(size - 2.0),
+                            );
+                            Some(dock_tooltip(
+                                ui,
+                                icon_rect,
+                                dock.rect,
+                                &self.dock_apps[index].name,
+                                screen_width,
+                            ))
+                        } else if let (Some(index), Some(strip)) =
+                            (action_index, self.dock_actions.as_ref())
+                        {
+                            if !strip.open {
+                                return None;
+                            }
+                            let app = &self.dock_apps[index];
+                            let icon_right = dock_shifted_icon_left(
+                                dock.rect,
+                                index,
+                                size,
+                                pinned,
+                                separator,
+                                action_index,
+                                action_width,
+                            ) + size;
+                            dock_actions_for(app).into_iter().enumerate().find_map(
+                                |(slot, action)| {
+                                    let button = dock_action_rect(dock.rect, icon_right, slot);
+                                    (pointer.x < icon_right + action_width
+                                        && button.contains(pointer))
+                                    .then(|| {
+                                        dock_tooltip(
+                                            ui,
+                                            button,
+                                            dock.rect,
+                                            action.label(app.pinned),
+                                            screen_width,
+                                        )
+                                    })
+                                },
+                            )
+                        } else if dock_grid_rect(dock.rect).contains(pointer) {
+                            Some(dock_tooltip(
+                                ui,
+                                dock_grid_rect(dock.rect),
+                                dock.rect,
+                                "Applications",
+                                screen_width,
+                            ))
+                        } else {
+                            None
+                        }
+                    });
                 self.update_input_shape(
                     ctx,
                     &islands,
                     &card_rects,
+                    tooltip,
                     status_osd_rect,
                     eased * height,
                     viewport_height,
@@ -2261,6 +2642,7 @@ impl eframe::App for BarApp {
             ctx.request_repaint();
         }
         let animation_active = self.hidden != target
+            || !self.dock_action_width.settled(now)
             || !self.closing_cards.is_empty()
             || !self.volume_osd_height.settled(now)
             || self
@@ -2472,6 +2854,36 @@ fn dock_width_for(icon_size: f32, count: usize, separator: f32) -> f32 {
     DOCK_INSET * 2.0 + GRID_WIDTH + icons_width
 }
 
+fn dock_actions_for(app: &apps::App) -> Vec<DockAction> {
+    let mut actions = vec![DockAction::Pin];
+    if app.id.ends_with(".desktop") {
+        actions.push(DockAction::NewWindow);
+    }
+    if !app.windows.is_empty() {
+        actions.push(DockAction::Close);
+    }
+    actions
+}
+
+fn dock_action_extent(count: usize) -> f32 {
+    2.0 * DOCK_ACTION_INSET
+        + count as f32 * DOCK_ACTION_SIZE
+        + count.saturating_sub(1) as f32 * DOCK_ACTION_GAP
+}
+
+fn dock_action_rect(pill: Rect, icon_right: f32, slot: usize) -> Rect {
+    Rect::from_center_size(
+        Pos2::new(
+            icon_right
+                + DOCK_ACTION_INSET
+                + DOCK_ACTION_SIZE * (slot as f32 + 0.5)
+                + DOCK_ACTION_GAP * slot as f32,
+            pill.center().y,
+        ),
+        Vec2::splat(DOCK_ACTION_SIZE),
+    )
+}
+
 fn dock_icon_left(rect: Rect, index: usize, icon_size: f32, pinned: usize, separator: f32) -> f32 {
     rect.left()
         + DOCK_INSET
@@ -2479,6 +2891,23 @@ fn dock_icon_left(rect: Rect, index: usize, icon_size: f32, pinned: usize, separ
         + DOCK_ICON_GAP
         + (icon_size + DOCK_ICON_GAP) * index as f32
         + if index >= pinned { separator } else { 0.0 }
+}
+
+fn dock_shifted_icon_left(
+    rect: Rect,
+    index: usize,
+    icon_size: f32,
+    pinned: usize,
+    separator: f32,
+    action_index: Option<usize>,
+    action_width: f32,
+) -> f32 {
+    dock_icon_left(rect, index, icon_size, pinned, separator)
+        + if action_index.is_some_and(|open| index > open) {
+            action_width
+        } else {
+            0.0
+        }
 }
 
 fn dock_separator_x(rect: Rect, pinned: usize, icon_size: f32, separator: f32) -> f32 {
@@ -2494,6 +2923,8 @@ fn dock_hover_index(
     icon_size: f32,
     count: usize,
     pinned: usize,
+    action_index: Option<usize>,
+    action_width: f32,
 ) -> Option<usize> {
     let pos = pos?;
     if !rect.contains(pos) {
@@ -2505,9 +2936,49 @@ fn dock_hover_index(
         0.0
     };
     (0..count).find(|&index| {
-        let left = dock_icon_left(rect, index, icon_size, pinned, separator);
+        let left = dock_shifted_icon_left(
+            rect,
+            index,
+            icon_size,
+            pinned,
+            separator,
+            action_index,
+            action_width,
+        );
         pos.x >= left && pos.x < left + icon_size
     })
+}
+
+fn dock_tooltip(ui: &egui::Ui, anchor: Rect, pill: Rect, label: &str, screen_width: f32) -> Rect {
+    let font = FontId::proportional(13.0);
+    let painter = ui.painter();
+    let mut chars: Vec<char> = label.chars().collect();
+    let max_width = (screen_width - 8.0).max(32.0);
+    let galley = loop {
+        let text = if chars.len() == label.chars().count() {
+            chars.iter().collect::<String>()
+        } else {
+            format!("{}…", chars.iter().collect::<String>())
+        };
+        let galley = painter.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE);
+        if galley.size().x + 16.0 <= max_width || chars.is_empty() {
+            break galley;
+        }
+        chars.pop();
+    };
+    let size = galley.size() + Vec2::new(16.0, 10.0);
+    let left =
+        (anchor.center().x - size.x / 2.0).clamp(4.0, (screen_width - size.x - 4.0).max(4.0));
+    let rect = Rect::from_min_size(Pos2::new(left, pill.top() - size.y - 6.0), size);
+    painter.rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(25, 27, 39, 245));
+    painter.rect_stroke(
+        rect,
+        8.0,
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 35)),
+        StrokeKind::Inside,
+    );
+    painter.galley(rect.min + Vec2::new(8.0, 5.0), galley, Color32::WHITE);
+    rect
 }
 
 fn spawn_htop() {
@@ -3137,6 +3608,25 @@ mod tests {
         let first_unpinned_left = dock_icon_left(rect, 2, 40.0, 2, separator);
         let divider = dock_separator_x(rect, 2, 40.0, separator);
         assert_eq!(divider - last_pinned_right, first_unpinned_left - divider);
+    }
+
+    #[test]
+    fn dock_strip_reserves_space_after_its_icon() {
+        let separator = DOCK_ICON_GAP + 1.0;
+        let width = dock_action_extent(3);
+        let rect = Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(dock_width_for(40.0, 3, separator) + width, 56.0),
+        );
+        let first = dock_shifted_icon_left(rect, 0, 40.0, 2, separator, Some(1), width);
+        let anchor = dock_shifted_icon_left(rect, 1, 40.0, 2, separator, Some(1), width);
+        let last = dock_shifted_icon_left(rect, 2, 40.0, 2, separator, Some(1), width);
+        assert_eq!(first, dock_icon_left(rect, 0, 40.0, 2, separator));
+        assert_eq!(anchor, dock_icon_left(rect, 1, 40.0, 2, separator));
+        assert_eq!(last, dock_icon_left(rect, 2, 40.0, 2, separator) + width);
+        assert_eq!(rect.right() - (last + 40.0), DOCK_INSET);
+        let button = dock_action_rect(rect, anchor + 40.0, 2);
+        assert!(button.right() < last);
     }
 
     #[test]
