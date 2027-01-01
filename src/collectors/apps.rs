@@ -21,6 +21,8 @@ pub struct App {
 pub struct LauncherApp {
     pub app: App,
     pub keywords: String,
+    pub categories: String,
+    pub desktop_ids: Vec<String>,
     pub path: PathBuf,
 }
 
@@ -33,6 +35,7 @@ struct DesktopEntry {
     exec: String,
     wm_class: String,
     keywords: String,
+    categories: String,
     show_in_launcher: bool,
 }
 
@@ -92,26 +95,40 @@ impl Catalog {
             let command = normalize_exec_target(&entry.exec);
             (name != command, name, entry.name.len(), entry.id.clone())
         });
-        let mut names = HashSet::new();
-        let mut commands = HashSet::new();
-        let mut apps = Vec::new();
+        let mut names: HashMap<String, usize> = HashMap::new();
+        let mut commands: HashMap<String, usize> = HashMap::new();
+        let mut apps: Vec<LauncherApp> = Vec::new();
         for entry in entries {
             let name = normalize_name(&entry.name);
             let command = normalize_exec_target(&entry.exec);
-            if (!name.is_empty() && names.contains(&name))
-                || (!command.is_empty() && commands.contains(&command))
-            {
+            let duplicate = names
+                .get(&name)
+                .filter(|_| !name.is_empty())
+                .or_else(|| commands.get(&command).filter(|_| !command.is_empty()))
+                .copied();
+            if let Some(index) = duplicate {
+                apps[index].desktop_ids.push(entry.id.clone());
+                if !entry.categories.is_empty() {
+                    if !apps[index].categories.is_empty() && !apps[index].categories.ends_with(';')
+                    {
+                        apps[index].categories.push(';');
+                    }
+                    apps[index].categories.push_str(&entry.categories);
+                }
                 continue;
             }
+            let index = apps.len();
             if !name.is_empty() {
-                names.insert(name);
+                names.insert(name, index);
             }
             if !command.is_empty() {
-                commands.insert(command);
+                commands.insert(command, index);
             }
             apps.push(LauncherApp {
                 app: self.make_app(&entry.id, false),
                 keywords: entry.keywords.clone(),
+                categories: entry.categories.clone(),
+                desktop_ids: vec![entry.id.clone()],
                 path: entry.path.clone(),
             });
         }
@@ -241,13 +258,15 @@ pub fn launch(app: &App) -> io::Result<()> {
 
 fn data_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
+    if let Some(home) = std::env::var_os("XDG_DATA_HOME").filter(|home| !home.is_empty()) {
         roots.push(PathBuf::from(home));
     } else if let Some(home) = std::env::var_os("HOME") {
         roots.push(PathBuf::from(home).join(".local/share"));
     }
-    let dirs =
-        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let dirs = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     roots.extend(
         dirs.split(':')
             .filter(|dir| !dir.is_empty())
@@ -310,13 +329,14 @@ fn parse_desktop(
     let mut in_entry = false;
     let mut name = String::new();
     let mut icon = String::new();
-    let mut exec = String::new();
+    let mut exec_line = None;
     let mut wm_class = String::new();
     let mut keywords = String::new();
+    let mut categories = String::new();
     let mut hidden = false;
     let mut no_display = false;
     let mut application = false;
-    let mut only_show_in = String::new();
+    let mut only_show_in = None;
     let mut not_show_in = String::new();
     let mut try_exec = None;
     for line in content.lines() {
@@ -335,39 +355,49 @@ fn parse_desktop(
         match key {
             "Name" => name = value.into(),
             "Icon" => icon = value.into(),
-            "Exec" => {
-                exec = value
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .trim_matches('"')
-                    .into()
-            }
+            "Exec" => exec_line = Some(value.to_owned()),
             "StartupWMClass" => wm_class = value.into(),
             "Keywords" => keywords = value.into(),
+            "Categories" => categories = value.into(),
             "Hidden" => hidden = value.eq_ignore_ascii_case("true"),
             "NoDisplay" => no_display = value.eq_ignore_ascii_case("true"),
             "Type" => application = value == "Application",
-            "OnlyShowIn" => only_show_in = value.into(),
+            "OnlyShowIn" => only_show_in = Some(value.to_owned()),
             "NotShowIn" => not_show_in = value.into(),
             "TryExec" => try_exec = Some(value.to_owned()),
             _ => {}
         }
     }
-    let desktop_matches = |list: &str| {
-        list.split(';').any(|entry| {
-            let entry = entry.trim();
-            !entry.is_empty()
-                && desktops
-                    .iter()
-                    .any(|desktop| entry.eq_ignore_ascii_case(desktop))
+    let desktop_matches =
+        |list: &str, desktop: &str| list.split(';').any(|entry| entry.trim() == desktop);
+    let desktop_visible = desktops
+        .iter()
+        .find_map(|desktop| {
+            if only_show_in
+                .as_deref()
+                .is_some_and(|list| desktop_matches(list, desktop))
+            {
+                Some(true)
+            } else if desktop_matches(&not_show_in, desktop) {
+                Some(false)
+            } else {
+                None
+            }
         })
-    };
-    let desktop_visible = (only_show_in.is_empty() || desktop_matches(&only_show_in))
-        && !desktop_matches(&not_show_in);
+        .unwrap_or(only_show_in.is_none());
     let executable_available = try_exec
         .as_deref()
         .is_none_or(|binary| try_exec_available(binary, path_dirs));
+    let exec = exec_line
+        .as_deref()
+        .filter(|line: &&str| !line.is_empty())
+        .and_then(exec_target);
+    let exec_available = exec_line.as_deref().is_none_or(|line| {
+        line.is_empty()
+            || exec
+                .as_deref()
+                .is_some_and(|binary| try_exec_available(binary, path_dirs))
+    });
     Some(DesktopEntry {
         path: path.to_path_buf(),
         name: if name.is_empty() {
@@ -377,15 +407,34 @@ fn parse_desktop(
         },
         id,
         icon,
-        exec,
+        exec: exec.unwrap_or_default(),
         wm_class,
         keywords,
+        categories,
         show_in_launcher: application
             && !hidden
             && !no_display
             && desktop_visible
-            && executable_available,
+            && executable_available
+            && exec_available,
     })
+}
+
+fn exec_target(line: &str) -> Option<String> {
+    let mut chars = line.trim_start().chars();
+    let mut target = String::new();
+    let mut quote = None;
+    while let Some(ch) = chars.next() {
+        match (quote, ch) {
+            (None, ch) if ch.is_whitespace() => break,
+            (None, '\'' | '"') => quote = Some(ch),
+            (Some(open), ch) if ch == open => quote = None,
+            (Some('\''), ch) => target.push(ch),
+            (_, '\\') => target.push(chars.next()?),
+            _ => target.push(ch),
+        }
+    }
+    (quote.is_none() && !target.is_empty()).then_some(target)
 }
 
 fn try_exec_available(binary: &str, path_dirs: &[PathBuf]) -> bool {
@@ -396,7 +445,7 @@ fn try_exec_available(binary: &str, path_dirs: &[PathBuf]) -> bool {
     if binary.is_empty() {
         return false;
     }
-    if binary.contains('/') {
+    if Path::new(binary).is_absolute() {
         executable(Path::new(binary))
     } else {
         path_dirs.iter().any(|dir| executable(&dir.join(binary)))
@@ -564,7 +613,7 @@ mod tests {
         let binary = root.join("available-app");
         fs::write(&binary, "#!/bin/sh\n").unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
-        let desktops = ["unity".into(), "GNoMe".into()];
+        let desktops = ["ubuntu".into(), "GNOME".into()];
         let dirs = [root.clone()];
         let visible = |content: &str| {
             fs::write(&desktop, content).unwrap();
@@ -577,7 +626,25 @@ mod tests {
             "[Desktop Entry]\nType=Application\nOnlyShowIn=KDE;\n"
         ));
         assert!(!visible(
+            "[Desktop Entry]\nType=Application\nOnlyShowIn=gnome;\n"
+        ));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nOnlyShowIn=;\n"
+        ));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nNotShowIn=GNOME;\n"
+        ));
+        assert!(visible(
             "[Desktop Entry]\nType=Application\nNotShowIn=gnome;\n"
+        ));
+        assert!(visible(
+            "[Desktop Entry]\nType=Application\nName=No TryExec\n"
+        ));
+        assert!(visible(
+            "[Desktop Entry]\nType=Application\nOnlyShowIn=ubuntu;\nNotShowIn=GNOME;\n"
+        ));
+        assert!(!visible(
+            "[Desktop Entry]\nType=Application\nOnlyShowIn=GNOME;\nNotShowIn=ubuntu;\n"
         ));
         assert!(!visible(
             "[Desktop Entry]\nType=Application\nTryExec=missing-app\n"
@@ -593,6 +660,48 @@ mod tests {
         assert!(!visible(
             "[Desktop Entry]\nType=Application\nHidden = true \n"
         ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn launcher_filters_missing_and_nonexecutable_exec_targets() {
+        let root = std::env::temp_dir().join(format!(
+            "khoai-exec-rules-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let desktop = root.join("app.desktop");
+        let available = root.join("available app");
+        let unavailable = root.join("unavailable app");
+        fs::write(&available, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&available, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&unavailable, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&unavailable, fs::Permissions::from_mode(0o644)).unwrap();
+        let visible = |exec: &str| {
+            fs::write(
+                &desktop,
+                format!("[Desktop Entry]\nType=Application\nName=Editor\nExec={exec}\n"),
+            )
+            .unwrap();
+            parse_desktop(&desktop, "app.desktop".into(), &[], &[root.clone()]).unwrap()
+        };
+        assert!(visible(&format!("\"{}\" %u", available.display())).show_in_launcher);
+        assert!(visible("available\\ app --flag").show_in_launcher);
+        assert!(!visible(&format!("\"{}\" %u", unavailable.display())).show_in_launcher);
+        assert!(!visible(&format!("{} %u", root.join("missing").display())).show_in_launcher);
+        let missing = visible("missing-command %u");
+        assert!(!missing.show_in_launcher);
+        let catalog = Catalog {
+            entries: vec![missing],
+            icons: HashMap::new(),
+            favorites: Vec::new(),
+        };
+        assert!(catalog.launcher_apps().is_empty());
+        assert_eq!(catalog.apps(&["app.desktop".into()], &[])[0].name, "Editor");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -709,6 +818,7 @@ mod tests {
                 exec: "editor".into(),
                 wm_class: "ExampleEditor".into(),
                 keywords: String::new(),
+                categories: String::new(),
                 show_in_launcher: true,
             }],
             icons: HashMap::new(),
@@ -751,6 +861,7 @@ mod tests {
             exec: exec.into(),
             wm_class: String::new(),
             keywords: String::new(),
+            categories: String::new(),
             show_in_launcher: true,
         };
         let catalog = Catalog {
@@ -766,6 +877,14 @@ mod tests {
         let apps = catalog.launcher_apps();
         assert_eq!(apps.len(), 2);
         assert!(apps.iter().any(|item| item.app.name == "Zalo"));
+        assert_eq!(
+            apps.iter()
+                .find(|item| item.app.name == "Zalo")
+                .unwrap()
+                .desktop_ids
+                .len(),
+            3
+        );
         assert_eq!(catalog.apps(&["zalo-copy.desktop".into()], &[]).len(), 1);
     }
 
@@ -781,6 +900,7 @@ mod tests {
                 exec: "uxterm".into(),
                 wm_class: String::new(),
                 keywords: String::new(),
+                categories: String::new(),
                 show_in_launcher: true,
             }],
             icons: HashMap::from([("utilities-terminal".into(), fallback.clone())]),

@@ -11,6 +11,8 @@ pub struct Item {
     pub app: apps::App,
     pub path: PathBuf,
     pub keywords: String,
+    pub categories: String,
+    pub desktop_ids: Vec<String>,
     pub image: Option<ColorImage>,
     pub order: Option<usize>,
 }
@@ -37,12 +39,17 @@ pub fn spawn() -> Receiver<Snapshot> {
             .into_iter()
             .map(|entry| Item {
                 image: decode_item_icon(&entry.app),
-                order: layout
-                    .as_ref()
-                    .and_then(|order| order.get(&entry.app.id).copied()),
+                order: layout.as_ref().and_then(|order| {
+                    entry
+                        .desktop_ids
+                        .iter()
+                        .find_map(|id| order.get(id).copied())
+                }),
                 app: entry.app,
                 path: entry.path,
                 keywords: entry.keywords,
+                categories: entry.categories,
+                desktop_ids: entry.desktop_ids,
             })
             .collect();
         let folders = read_folders(&items, layout.as_ref());
@@ -68,14 +75,16 @@ fn read_folders(items: &[Item], layout: Option<&HashMap<String, usize>>) -> Vec<
         let schema = format!(
             "org.gnome.desktop.app-folders.folder:/org/gnome/desktop/app-folders/folders/{id}/"
         );
-        let Some(app_values) = gsettings_get(&schema, "apps") else {
-            continue;
-        };
-        let apps = quoted_strings(&app_values)
-            .into_iter()
-            .filter_map(|app_id| items.iter().position(|item| item.app.id == app_id))
-            .filter(|index| claimed.insert(*index))
-            .collect::<Vec<_>>();
+        let explicit = gsettings_get(&schema, "apps")
+            .map(|value| quoted_strings(&value))
+            .unwrap_or_default();
+        let categories = gsettings_get(&schema, "categories")
+            .map(|value| quoted_strings(&value))
+            .unwrap_or_default();
+        let excluded = gsettings_get(&schema, "excluded-apps")
+            .map(|value| quoted_strings(&value))
+            .unwrap_or_default();
+        let apps = folder_apps(items, &explicit, &categories, &excluded, &mut claimed);
         if apps.is_empty() {
             continue;
         }
@@ -92,6 +101,56 @@ fn read_folders(items: &[Item], layout: Option<&HashMap<String, usize>>) -> Vec<
         });
     }
     folders
+}
+
+fn folder_apps(
+    items: &[Item],
+    explicit: &[String],
+    categories: &[String],
+    excluded: &[String],
+    claimed: &mut HashSet<usize>,
+) -> Vec<usize> {
+    let excluded: HashSet<&str> = excluded.iter().map(String::as_str).collect();
+    let categories: HashSet<&str> = categories.iter().map(String::as_str).collect();
+    let mut apps = Vec::new();
+    for id in explicit {
+        if excluded.contains(id.as_str()) {
+            continue;
+        }
+        if let Some(index) = items
+            .iter()
+            .position(|item| item.desktop_ids.iter().any(|desktop_id| desktop_id == id))
+        {
+            if !items[index]
+                .desktop_ids
+                .iter()
+                .any(|id| excluded.contains(id.as_str()))
+                && claimed.insert(index)
+            {
+                apps.push(index);
+            }
+        }
+    }
+    if !categories.is_empty() {
+        for (index, item) in items.iter().enumerate() {
+            if item
+                .desktop_ids
+                .iter()
+                .any(|id| excluded.contains(id.as_str()))
+            {
+                continue;
+            }
+            if item
+                .categories
+                .split(';')
+                .any(|category| categories.contains(category.trim()))
+                && claimed.insert(index)
+            {
+                apps.push(index);
+            }
+        }
+    }
+    apps
 }
 
 fn gsettings_get(schema: &str, key: &str) -> Option<String> {
@@ -281,8 +340,73 @@ fn decode_icon(path: &Path) -> Option<ColorImage> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_icon, parse_app_picker_layout, quoted_strings};
-    use std::path::Path;
+    use super::{apps, decode_icon, folder_apps, parse_app_picker_layout, quoted_strings, Item};
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn folder_membership_uses_categories_exclusions_and_desktop_aliases() {
+        let item = |id: &str, name: &str, categories: &str, aliases: &[&str]| Item {
+            app: apps::App {
+                id: id.into(),
+                name: name.into(),
+                icon: None,
+                windows: Vec::new(),
+                active: false,
+                pinned: false,
+            },
+            path: PathBuf::from(id),
+            keywords: String::new(),
+            categories: categories.into(),
+            desktop_ids: std::iter::once(id)
+                .chain(aliases.iter().copied())
+                .map(str::to_owned)
+                .collect(),
+            image: None,
+            order: None,
+        };
+        let items = [
+            item(
+                "org.gnome.Characters.desktop",
+                "Characters",
+                "Utility;X-GNOME-Utilities;",
+                &[],
+            ),
+            item("org.gnome.Logs.desktop", "Logs", "X-GNOME-Utilities;", &[]),
+            item(
+                "org.gnome.font-viewer.desktop",
+                "Fonts",
+                "GTK;X-GNOME-Utilities;",
+                &[],
+            ),
+            item("htop.desktop", "Htop", "System;", &[]),
+            item(
+                "new-name.desktop",
+                "Renamed",
+                "Utility;",
+                &["old-name.desktop"],
+            ),
+        ];
+        let mut claimed = HashSet::new();
+        let utilities = folder_apps(
+            &items,
+            &["htop.desktop".into(), "old-name.desktop".into()],
+            &["X-GNOME-Utilities".into()],
+            &["org.gnome.Logs.desktop".into()],
+            &mut claimed,
+        );
+        assert_eq!(utilities, [3, 4, 0, 2]);
+        assert_eq!(
+            folder_apps(
+                &items,
+                &[],
+                &["X-GNOME-Utilities".into()],
+                &[],
+                &mut claimed,
+            ),
+            [1]
+        );
+    }
 
     #[test]
     fn parses_gsettings_string_arrays_and_escaped_names() {

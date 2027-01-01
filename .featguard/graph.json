@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Loads desktop entries and icons in XDG data-root priority, retaining higher-priority hidden overrides by desktop file ID. Filters launcher entries by Desktop Entry visibility, current desktop, and TryExec, while preserving dock lookup, launcher deduplication, configured pins or GNOME favorites, and detached launching.",
+      "description": "Loads desktop entries and icons in XDG data-root priority, retaining higher-priority hidden overrides by desktop file ID. Filters launcher entries by Desktop Entry visibility, current desktop, TryExec, and nonempty Exec target availability, while preserving dock lookup, deduplicated launcher aliases and categories, configured pins or GNOME favorites, and detached launching.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -19,16 +19,19 @@
         "Missing desktop entries or icons use safe names and a UI fallback badge.",
         "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons.",
         "Explicit empty pins do not restore GNOME favorites when use_favorites is false.",
-        "The launcher catalog excludes Hidden, NoDisplay, non-application, desktop-restricted, and unavailable TryExec entries while retaining desktop entries for dock lookup.",
+        "The launcher catalog excludes Hidden, NoDisplay, non-application, desktop-restricted, unavailable TryExec, and unavailable nonempty Exec entries while retaining desktop entries for dock lookup.",
         "Launcher results contain one entry per normalized app name or executable target while dock lookup retains parsed desktop entries.",
         "Terminal desktop entries with unresolved icons use an installed terminal icon when available.",
-        "The first desktop file for an XDG desktop file ID wins across data roots, including hidden and NoDisplay entries."
+        "The first desktop file for an XDG desktop file ID wins across data roots, including hidden and NoDisplay entries.",
+        "Launcher deduplication retains every visible desktop file ID and category of an equivalent app so folder membership can match any alias.",
+        "OnlyShowIn and NotShowIn use case-sensitive desktop names in XDG_CURRENT_DESKTOP order; an empty OnlyShowIn list hides the launcher entry.",
+        "Empty XDG_DATA_HOME and XDG_DATA_DIRS values use their standard defaults, and relative TryExec paths are searched through PATH."
       ]
     },
     "app-launcher": {
       "id": "app-launcher",
       "name": "Built-in desktop app catalog",
-      "description": "Scans and deduplicates XDG-visible desktop apps on a background worker, reads GNOME folders and app-picker positions, and decodes icons with scalable terminal fallbacks.",
+      "description": "Scans and deduplicates XDG-visible desktop apps on a background worker, filtering unavailable nonempty Exec targets, assigning apps to visible GNOME folders through explicit IDs and categories while honoring exclusions, reading app-picker positions, and decoding icons with scalable terminal fallbacks.",
       "files": [
         "src/collectors/launcher.rs"
       ],
@@ -37,14 +40,16 @@
       ],
       "invariants": [
         "Desktop entry scans and icon file reads or decoding never block the UI thread.",
-        "Only visible Application desktop entries for the current XDG desktop, with available TryExec binaries and no Hidden or NoDisplay override, appear in the launcher grid.",
+        "Only visible Application desktop entries for the current XDG desktop, with available TryExec binaries, available nonempty Exec targets when present, and no Hidden or NoDisplay override, appear in the launcher grid.",
         "Launcher icons are cached as decoded images before the UI creates textures for visible pages.",
         "Each launcher item retains its source desktop entry path for unique UI widget IDs.",
         "GNOME folder settings are read on the background catalog worker; missing gsettings or invalid folders leave a usable flat app grid.",
         "A desktop app appears once in the main launcher grid or its first matching folder, and remains directly searchable.",
         "Folder previews reference only decoded catalog items and retain unique desktop source paths.",
         "Parseable GNOME app-picker positions order top-level apps and folders; unavailable or invalid layout uses alphabetical order.",
-        "Terminal desktop entries with missing or unsuitable icons use an installed scalable terminal icon when available, with a visible UI badge as the final fallback."
+        "Terminal desktop entries with missing or unsuitable icons use an installed scalable terminal icon when available, with a visible UI badge as the final fallback.",
+        "A visible GNOME folder claims matching launcher apps by explicit desktop file ID or category, except IDs in excluded-apps; claimed apps are absent from the top-level grid when search is empty.",
+        "Folder membership recognizes all visible desktop file IDs retained by a deduplicated launcher item, and each app belongs to at most its first matching folder."
       ]
     },
     "application-bootstrap": {

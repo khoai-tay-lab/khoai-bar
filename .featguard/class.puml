@@ -160,11 +160,15 @@ class App {
 class LauncherApp {
   +app: App
   +keywords: String
+  +categories: String
+  +desktop_ids: Vec<String>
   +path: PathBuf
 }
 class LauncherItem {
   +app: App
   +keywords: String
+  +categories: String
+  +desktop_ids: Vec<String>
   +path: PathBuf
   +image: Option<ColorImage>
   +order: Option<usize>
@@ -182,6 +186,7 @@ class LauncherSnapshot {
 class "Launcher catalog worker" as LauncherWorker {
   +spawn(): Receiver<LauncherSnapshot>
   -read_folders(items, layout): Vec<LauncherFolder>
+  -folder_apps(items, explicit, categories, excluded, claimed): Vec<usize>
   -parse_app_picker_layout(value): Option<HashMap<String, usize>>
   -decode_item_icon(app): Option<ColorImage>
   -decode_icon(path): Option<ColorImage>

@@ -4,13 +4,13 @@ start
 :Scan desktop files in XDG data-root priority on a background worker;
 :Resolve desktop file IDs before visibility checks so user Hidden and NoDisplay overrides suppress system entries;
 :Parse trimmed Desktop Entry keys and require Type Application;
-:Apply Hidden, NoDisplay, OnlyShowIn, NotShowIn, and TryExec visibility rules for the current desktop and PATH;
+:Apply Hidden and NoDisplay, case-sensitive desktop visibility in XDG_CURRENT_DESKTOP order, and TryExec plus nonempty Exec target checks through PATH;
 :Decode icons for visible launcher entries;
-:Deduplicate apps by normalized name or executable target while retaining dock lookup entries;
-:Read GNOME folder children and each folder's name and apps on the same worker;
+:Deduplicate apps by normalized name or executable target while retaining dock lookup entries and each visible desktop ID and category;
+:Read GNOME folder children, explicit app IDs, categories, excluded app IDs, and names on the same worker;
 :Read and parse GNOME app-picker layout positions on the same worker;
 if (Folder settings available and matched apps found?) then (yes)
-  :Assign each app to at most one folder;
+  :Match explicit IDs or categories, reject exclusions, and assign each app to at most its first visible folder;
   :Publish folders and decoded app icons with source desktop paths;
 else (no)
   :Publish the flat deduplicated app catalog;
@@ -27,7 +27,7 @@ if (Dock grid clicked or solo Super released?) then (yes)
     :Filter all app names, keywords, and desktop IDs;
     :Reset pagination and show direct app matches;
   else (no)
-    :Show folder cells with four-icon previews and ungrouped apps;
+    :Show folder cells with four-icon previews and only ungrouped apps at the top level;
   endif
   if (GNOME app-picker positions available?) then (yes)
     :Order top-level apps and folders by GNOME page position;
