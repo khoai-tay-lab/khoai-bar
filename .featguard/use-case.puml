@@ -30,6 +30,7 @@ rectangle "khoai-bar" {
   usecase "Control keyboard backlight" as Keyboard
   usecase "Select power mode" as PowerMode
   usecase "Toggle desktop settings" as DesktopToggles
+  usecase "Toggle Airplane Mode" as Airplane
   usecase "Browse Wi-Fi and Bluetooth devices" as Connections
   usecase "Screenshot, settings, lock, and power" as SessionActions
   usecase "Browse media sources" as BrowseMedia
@@ -70,6 +71,7 @@ User --> Wifi
 User --> Bluetooth
 User --> Volume
 User --> VolumeOsd
+User --> Airplane
 User --> ToggleFish
 User --> Dashboard
 User --> WorldClocks
@@ -81,6 +83,7 @@ WM --> Visibility
 WM --> AppDock
 WM --> Applications
 NM --> Wifi
+NM --> Airplane
 BlueZ --> Bluetooth
 Audio --> Volume
 VolumeOsd ..> Volume : <<extend>>
@@ -107,6 +110,7 @@ Processes ..> Telemetry : <<extend>>
 Htop ..> Telemetry : <<extend>>
 Display ..> Battery : <<include>>
 Display ..> Wifi : <<include>>
+Display ..> Airplane : <<include>>
 Display ..> Bluetooth : <<include>>
 Display ..> Volume : <<include>>
 ManualVisibility ..> Visibility : <<extend>>
@@ -124,6 +128,7 @@ Switch ..> Telemetry : <<extend>>
 User --> Quick
 User --> DrawerPanels
 Quick ..> Wifi : <<include>>
+Quick ..> Airplane : <<include>>
 Quick ..> Bluetooth : <<include>>
 Quick ..> Volume : <<include>>
 Quick ..> RestoreStatus : <<include>>

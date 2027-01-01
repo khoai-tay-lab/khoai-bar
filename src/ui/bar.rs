@@ -211,6 +211,7 @@ const GRID_WIDTH: f32 = 40.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusControl {
     Wifi,
+    Airplane,
     Bluetooth,
     Volume,
 }
@@ -698,7 +699,9 @@ impl BarApp {
                 .x
         };
         let mut content = 0.0;
-        if self.status_snapshot.wifi.connected {
+        if cards::airplane_active(ui.ctx(), &self.status_snapshot)
+            || self.status_snapshot.wifi.connected
+        {
             content += STATUS_ICON_WIDTH + STATUS_SPACING;
         }
         if self.status_snapshot.bluetooth.device.is_some() {
@@ -711,10 +714,19 @@ impl BarApp {
         content + STATUS_INSET * 2.0
     }
 
-    fn status_controls(&self, rect: Rect) -> Vec<(StatusControl, Rect)> {
+    fn status_controls(&self, ctx: &egui::Context, rect: Rect) -> Vec<(StatusControl, Rect)> {
         let mut controls = Vec::with_capacity(3);
         let mut x = rect.left() + STATUS_INSET;
-        if self.status_snapshot.wifi.connected {
+        if cards::airplane_active(ctx, &self.status_snapshot) {
+            controls.push((
+                StatusControl::Airplane,
+                Rect::from_min_size(
+                    Pos2::new(x, rect.top()),
+                    Vec2::new(STATUS_ICON_WIDTH, rect.height()),
+                ),
+            ));
+            x += STATUS_ICON_WIDTH + STATUS_SPACING;
+        } else if self.status_snapshot.wifi.connected {
             controls.push((
                 StatusControl::Wifi,
                 Rect::from_min_size(
@@ -842,10 +854,11 @@ impl BarApp {
         let painter = ui.painter();
         let center_y = rect.center().y;
         let font = FontId::proportional(STATUS_FONT_SIZE);
-        let controls = self.status_controls(rect);
+        let controls = self.status_controls(ui.ctx(), rect);
         for (kind, area) in &controls {
             let glyph = match kind {
                 StatusControl::Wifi => Glyph::Wifi(self.status_snapshot.wifi.signal),
+                StatusControl::Airplane => Glyph::Airplane,
                 StatusControl::Bluetooth => Glyph::Bluetooth,
                 StatusControl::Volume => Glyph::Speaker {
                     percent: self
@@ -857,7 +870,12 @@ impl BarApp {
                         || !self.status_snapshot.volume.available,
                 },
             };
-            icons::paint(painter, glyph, area.center(), 16.0, text_color);
+            let size = if matches!(kind, StatusControl::Wifi | StatusControl::Airplane) {
+                18.0
+            } else {
+                16.0
+            };
+            icons::paint(painter, glyph, area.center(), size, text_color);
         }
         if let Some(battery) = self.battery_data() {
             let x = controls

@@ -176,7 +176,6 @@ fn retain_expanded_status(mut fresh: Snapshot, previous: &Snapshot) -> Snapshot 
     fresh.power_modes = previous.power_modes.clone();
     fresh.night_light = previous.night_light;
     fresh.dark_style = previous.dark_style;
-    fresh.airplane = previous.airplane;
     fresh.auto_rotate = previous.auto_rotate;
     fresh
 }
@@ -577,9 +576,7 @@ fn collect(open: bool) -> Snapshot {
                 .map(|s| s.contains("prefer-dark"))
             })
             .flatten(),
-        airplane: open
-            .then(|| output("nmcli", &["radio", "all"]).map(|s| s.trim() == "disabled"))
-            .flatten(),
+        airplane: airplane_mode(),
         auto_rotate: open
             .then(|| {
                 gsetting_bool(
@@ -601,6 +598,31 @@ fn gsetting_bool(schema: &str, key: &str) -> Option<bool> {
         "false" => Some(false),
         _ => None,
     }
+}
+
+fn airplane_mode() -> Option<bool> {
+    let radio = nmcli_output(
+        &["-t", "-f", "WIFI,WWAN", "radio", "all"],
+        Duration::from_secs(2),
+    )
+    .ok()?;
+    parse_airplane_mode(&radio)
+}
+
+fn parse_airplane_mode(radio: &str) -> Option<bool> {
+    let mut found = false;
+    let mut enabled = false;
+    for state in radio.split([':', '\n']) {
+        match state.trim() {
+            "enabled" => {
+                found = true;
+                enabled = true;
+            }
+            "disabled" => found = true,
+            _ => {}
+        }
+    }
+    found.then_some(!enabled)
 }
 
 fn power_modes() -> Vec<String> {
@@ -1185,7 +1207,12 @@ fn handle(request: Request) {
             );
         }
         Request::SetAirplane(on) => {
-            let _ = output("nmcli", &["radio", "all", if on { "off" } else { "on" }]);
+            if let Err(error) = nmcli_output(
+                &["radio", "all", if on { "off" } else { "on" }],
+                Duration::from_secs(3),
+            ) {
+                eprintln!("khoai-bar: Airplane Mode change failed: {error}");
+            }
         }
         Request::SetAutoRotate(on) => {
             let _ = output(
@@ -1254,7 +1281,10 @@ fn handle(request: Request) {
 
 #[cfg(test)]
 mod tests {
-    use super::{bluetooth_soft_blocked, bounded_output, parse_networks, parse_xrandr_brightness};
+    use super::{
+        bluetooth_soft_blocked, bounded_output, parse_airplane_mode, parse_networks,
+        parse_xrandr_brightness,
+    };
     use std::time::{Duration, Instant};
 
     #[test]
@@ -1281,6 +1311,15 @@ mod tests {
         assert!(!bluetooth_soft_blocked(
             "0: hci0: Bluetooth\n    Soft blocked: no\n    Hard blocked: yes\n"
         ));
+    }
+
+    #[test]
+    fn airplane_mode_tracks_both_nmcli_radio_states() {
+        assert_eq!(parse_airplane_mode("disabled:disabled\n"), Some(true));
+        assert_eq!(parse_airplane_mode("disabled:enabled\n"), Some(false));
+        assert_eq!(parse_airplane_mode("enabled:disabled\n"), Some(false));
+        assert_eq!(parse_airplane_mode("disabled:missing\n"), Some(true));
+        assert_eq!(parse_airplane_mode("unknown:missing\n"), None);
     }
 
     #[test]

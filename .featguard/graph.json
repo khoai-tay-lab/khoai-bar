@@ -126,8 +126,8 @@
     },
     "desktop-status": {
       "id": "desktop-status",
-      "name": "Desktop network, Bluetooth, and audio status",
-      "description": "Polls compact network, Bluetooth, and audio state on a worker and expanded Quick Settings controls only while open. Restores and saves the XDG cache snapshot. Wi-Fi commands have hard deadlines, and connections complete on a separate task before the worker refreshes and publishes state. Keyboard backlight uses sysfs, brightnessctl, and UPower fallbacks with reported failures. Screenshot and other session actions launch detached with null standard streams. Wi-Fi connect requests use one dedicated worker, a 15-second process deadline, noninteractive input, and completion-driven spinner state; refreshed network rows prioritize the active SSID.",
+      "name": "Desktop network, Bluetooth, audio, and radio status",
+      "description": "Polls compact network, Bluetooth, audio, and Airplane Mode state on a worker and expanded Quick Settings controls only while open. Airplane Mode switches NetworkManager Wi-Fi and WWAN radios with bounded commands and confirms the state from terse radio fields. Restores and saves the XDG cache snapshot. Wi-Fi commands have hard deadlines, and connections complete on a separate task before the worker refreshes and publishes state. Keyboard backlight uses sysfs, brightnessctl, and UPower fallbacks with reported failures. Screenshot and other session actions launch detached with null standard streams.",
       "files": [
         "src/collectors/status.rs"
       ],
@@ -149,7 +149,8 @@
         "Cached status is read on startup and persisted atomically after worker changes; cached percentages are clamped to supported ranges.",
         "Compact and detailed readiness are tracked separately so unknown uncached values are not presented as off or unavailable before their first refresh.",
         "Every nmcli process has null stdin, redirected output, and a hard deadline; a timed-out process is killed and connection failures are logged.",
-        "Wi-Fi connection state is published at start and completion, and a completed connection refreshes the network list with the active SSID marked."
+        "Wi-Fi connection state is published at start and completion, and a completed connection refreshes the network list with the active SSID marked.",
+        "Airplane Mode reads the compact NetworkManager Wi-Fi and WWAN radio switches on the worker; its commands and readback have hard deadlines, and the UI never waits for them."
       ]
     },
     "fish-control": {
@@ -189,7 +190,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. The Status pill, Quick Settings card, inline drawers, and unified Volume OSD use bundled Lucide SVG icons rasterized with resvg and cached at physical pixel size. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Cached status or neutral loading controls, indigo tiles, inline drawers, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force. The Status pill and Quick Settings battery header share a proportional white battery fill inside the bundled Lucide outline, with a centered white Lucide bolt and dark cutout inside the body while charging. Quick Settings split-pill chevrons reflect open drawers, compact drawers omit repeated headers, connected Wi-Fi labels carry adjacent checkmarks, and Power Mode uses mode-specific gauge needles in both the tile and drawer. Status controls use bounded nonblocking requests, and the Wi-Fi drawer spinner follows worker connection state through completion. The Date and Time card uses crisp in-process Lucide chevrons for monthly navigation, mirroring the bundled right chevron for the left direction when the separate asset is unavailable. Opening the Clock card resets its viewed calendar month to the current local month. The Date and Time card consumes cached world clock snapshots and queues GNOME Clocks launches without blocking the UI thread.",
+      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. The Status pill uses the bundled plane icon in the Wi-Fi slot while Airplane Mode is active, and the Airplane Mode tile shares the indigo active style with other tiles while awaiting bounded worker confirmation. Quick Settings, inline drawers, and the unified Volume OSD use bundled Lucide SVG icons rasterized with resvg and cached at physical pixel size. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Cached status or neutral loading controls, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force. The Status pill and Quick Settings battery header share a proportional white battery fill inside the bundled Lucide outline, with a centered white Lucide bolt and dark cutout inside the body while charging. Status controls use bounded nonblocking requests, and the Wi-Fi drawer spinner follows worker connection state through completion. The Date and Time card consumes cached world clock snapshots and queues GNOME Clocks launches without blocking the UI thread.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -258,7 +259,7 @@
         "Unfocused running apps have a subtle translucent background and the focused running app has a stronger background.",
         "Media controls, clock, and Hide/Pin graphics align to their island midpoints; Status icons and text remain at the collapsed bottom-row midpoint during Volume OSD expansion.",
         "Pills are centered inside a vertical band with equal configured margins above and below.",
-        "The telemetry island shows CPU and RAM separately from the system status island, which shows battery and volume plus only actively connected Wi-Fi and Bluetooth icons; status actions are dispatched to a worker.",
+        "The telemetry island shows CPU and RAM separately from the system status island, which shows battery and volume plus active Airplane Mode or connected Wi-Fi, and connected Bluetooth; status actions are dispatched to a worker.",
         "CPU, RAM, and battery percentage labels reserve the rendered width of 100% in the active font; expanded volume values use the same measured cell, while the collapsed Status pill shows no volume percentage.",
         "Measured island widths account for the text, graphics, and horizontal insets that are painted.",
         "Collapsed island hover feedback retains the configured translucent base fill and adds only a very low-alpha tint; the opening or expanded Clock card has no whole-surface feedback overlay.",
@@ -308,7 +309,7 @@
         "The brightness thumb follows dragging immediately while worker updates are rate limited; speaker mute remains clickable beside its bare icon.",
         "Quick Settings drawers open directly below their tile row, keep every tile row visible, and retarget card height through the shared five-channel morph.",
         "Quick Settings paints bundled Lucide SVG textures; drawer rows stay transparent and footer links run on the status worker.",
-        "The collapsed Status pill orders connected Wi-Fi, connected Bluetooth, volume, and battery symbols with only a measured battery percentage; the same bundled Lucide icons appear in Quick Settings.",
+        "The collapsed Status pill orders the plane icon when Airplane Mode is active or connected Wi-Fi otherwise, then connected Bluetooth, volume, and battery symbols with only a measured battery percentage; the same bundled Lucide icons appear in Quick Settings.",
         "Scrolling anywhere over the collapsed Status pill sends five-percent worker volume steps and expands that same fixed-width pill upward by a compact Smooth-sprung height. Its thin draggable slider centers between the top inset and bottom icon row, the original status row stays pinned at the bottom, the single expanded rectangle enters Shape Input, and the pill collapses after about one and a half seconds without interaction or idle continuous repaint.",
         "Quick Settings inactive hover fills match full or split pill corner geometry, and visible drawer controls remain interactive while the card height spring moves without trapping other taskbar clicks.",
         "Status and Quick Settings icons use bundled Lucide SVGs rasterized in-process at rounded physical pixel size and cached by icon name and pixel size; active tile fill keeps white text legible.",
@@ -324,7 +325,8 @@
         "The Wi-Fi drawer spinner follows the worker's connection state until success, failure, or timeout, and the connected SSID has an adjacent Lucide check.",
         "Calendar month navigation uses the shared in-process Lucide SVG renderer.",
         "Opening the Clock card from its pill or a different card resets the viewed calendar month to the current local month.",
-        "World clock snapshots wake the root viewport, and the UI consumes them and queues GNOME Clocks launches without blocking."
+        "World clock snapshots wake the root viewport, and the UI consumes them and queues GNOME Clocks launches without blocking.",
+        "Airplane Mode uses the same indigo active tile fill and white foreground as other active tiles, updates immediately after a queued click, and reverts to worker state if confirmation does not arrive within twenty seconds."
       ]
     },
     "media-playback": {

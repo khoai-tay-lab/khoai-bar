@@ -227,6 +227,8 @@ class "Desktop status worker" as DesktopStatus {
   +spawn(): (Receiver<DesktopStatusSnapshot>, SyncSender<Request>)
   +set_open(open)
   +set_wifi(enabled)
+  +read_airplane_mode(): Option<bool>
+  +set_airplane_mode(on)
   +set_volume(percent)
   +toggle_bluetooth()
   +check_rfkill_soft_block()
@@ -498,6 +500,7 @@ Palette ..> Appearance
 class "Expanded cards renderer" as Cards {
   +height(id): f32
   +quick_height(context, status): f32
+  +airplane_active(context, status): bool
   +show(ui, id, card, width, palette, data, interactive, scroll_ready)
 }
 class MediaTextTransition {

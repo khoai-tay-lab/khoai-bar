@@ -4,11 +4,28 @@ use crate::ui::{dashboard, icons};
 use egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, SyncSender};
+use std::time::{Duration, Instant};
 
 const QUICK_BODY: f32 = 12.25;
 const QUICK_CAPTION: f32 = 10.75;
 const QUICK_BASE_HEIGHT: f32 = 352.0;
 const QUICK_VIEW_ID: &str = "quick-view";
+const AIRPLANE_PENDING_ID: &str = "quick-airplane-pending";
+const AIRPLANE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub fn airplane_active(ctx: &egui::Context, status: &status::Snapshot) -> bool {
+    let id = egui::Id::new(AIRPLANE_PENDING_ID);
+    if let Some((target, started)) = ctx.data(|data| data.get_temp::<(bool, Instant)>(id)) {
+        let elapsed = started.elapsed();
+        if status.airplane == Some(target) || elapsed >= AIRPLANE_CONFIRM_TIMEOUT {
+            ctx.data_mut(|data| data.remove::<(bool, Instant)>(id));
+        } else {
+            ctx.request_repaint_after(AIRPLANE_CONFIRM_TIMEOUT - elapsed);
+            return target;
+        }
+    }
+    status.airplane == Some(true)
+}
 
 pub fn height(id: &str) -> f32 {
     let content = match id {
@@ -608,6 +625,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
         .as_deref()
         .unwrap_or(loading.unwrap_or("Unavailable"));
     let keyboard = data.status.keyboard.as_ref();
+    let airplane_active = airplane_active(ui.ctx(), data.status);
     let tiles = [
         (
             "Wi-Fi",
@@ -684,7 +702,7 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             "Airplane Mode",
             loading,
             "airplane",
-            data.status.airplane == Some(true),
+            airplane_active,
             data.status.airplane.is_some(),
             false,
             QuickView::Overview,
@@ -778,7 +796,15 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
                 "Auto Rotate" => status::Request::SetAutoRotate(!active),
                 _ => continue,
             };
-            let _ = data.status_commands.try_send(request);
+            if data.status_commands.try_send(request).is_ok() && name == "Airplane Mode" {
+                ui.data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::new(AIRPLANE_PENDING_ID),
+                        (!active, Instant::now()),
+                    )
+                });
+                ui.ctx().request_repaint();
+            }
         }
         if i % 2 == 1 && drawer_row == Some(tile_row) {
             let drawer = Rect::from_min_size(
