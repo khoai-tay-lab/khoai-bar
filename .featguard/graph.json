@@ -164,7 +164,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. Percentage labels reserve measured 100% cells. The CPU/RAM card opens compact top-process views from worker snapshots and launches htop in a detached terminal. Media source selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, scoped hover feedback, and unified dismissal preserve the bar geometry.",
+      "description": "Renders the fixed-bottom island row and Date and Time, Quick Settings, Media, and CPU/RAM cards. Percentage labels reserve measured 100% cells. The CPU/RAM card shows compact top-five executable groups with proportional usage bars, a shared Media-style back icon, and an icon-only htop launcher. Media source selection, direct card switching, five-channel springs, directional displacement, X11 input shapes, and unified dismissal preserve the bar geometry.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -235,8 +235,10 @@
         "When at least two valid sources are active, every Media card opening starts in List view with up to four visible rows and scrolling only beyond four; one valid source opens directly in Detail view.",
         "Media thumbnail backgrounds crossfade beneath a 60-percent dark scrim while titles and artists fade and slide five points within clipped bounds.",
         "Media transition repaint requests stop when the 280-millisecond transition settles.",
-        "CPU and RAM overview sections alone receive hover feedback and open compact top-five process views with a back control.",
-        "The htop launcher starts a detached terminal with null standard streams without blocking the UI thread."
+        "CPU and RAM overview sections open compact top-five process views with a pointer cursor and no hover fill; the back control matches Media Detail.",
+        "The htop launcher starts a detached terminal with null standard streams without blocking the UI thread.",
+        "Top CPU and RAM rows have transparent surfaces, proportional accent usage bars, truncated names, and fixed-width right-aligned values.",
+        "The htop launcher uses an icon-only external-open button with an Open htop tooltip."
       ]
     },
     "media-playback": {
@@ -302,7 +304,7 @@
     "system-telemetry": {
       "id": "system-telemetry",
       "name": "System telemetry and collector registration",
-      "description": "Registers background collectors and publishes configurable CPU and RAM samples, a bounded CPU history, and cached top-five CPU and RAM process snapshots. Process data refreshes about every two seconds on the worker independently of the system sample interval.",
+      "description": "Registers background collectors and publishes configurable CPU and RAM samples, a bounded CPU history, and cached top-five CPU and RAM executable-group snapshots. The worker excludes Linux thread entries and sums CPU and memory usage across real processes with the same executable name. Rankings refresh about every two seconds independently of the system sample interval.",
       "files": [
         "src/collectors/mod.rs",
         "src/collectors/system.rs"
@@ -319,7 +321,7 @@
         "Polling interval is configurable and clamped to a safe range.",
         "CPU history contains at most 30 recent percentage samples.",
         "Process scans and ranking never block the UI thread.",
-        "Top CPU and Top RAM snapshots each contain at most five real processes and refresh about every two seconds."
+        "Top CPU and Top RAM snapshots each contain at most five executable groups formed from real processes, excluding threads, and refresh about every two seconds."
       ]
     },
     "x11-integration": {

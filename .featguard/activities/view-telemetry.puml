@@ -2,23 +2,25 @@
 title Inspect CPU, RAM, and Top Processes
 start
 :Receive bounded CPU history, RAM, and cached top-five process snapshots from the system worker;
-:Refresh process rankings about every two seconds independently of configurable system samples;
+:Refresh real processes about every two seconds independently of configurable system samples;
+:Exclude thread entries and group CPU and RSS by executable name before ranking;
 :Click telemetry pill and expand using shared card lifecycle;
 :Show CPU percentage at the right inner edge and history in an elevated graph surface;
 :Show RAM percentage at the right inner edge, used and total GB, and utilization bar;
 :Reserve the active font width of 100% for percentage cells;
 :Keep overview content height and uniform padding stable;
+:Use pointer cursors without hover fill on CPU and RAM sections;
 if (CPU section clicked?) then (yes)
-  :Show Top CPU list with up to five truncated names and percentages;
+  :Show Top CPU groups with up to five truncated names, fixed-width percentages, and proportional usage bars;
 else (no)
   if (RAM section clicked?) then (yes)
-    :Show Top RAM list with up to five truncated names and MB or GB usage;
+    :Show Top RAM groups with up to five truncated names, fixed-width MB or GB values, and proportional usage bars;
   endif
 endif
 if (Back control clicked?) then (yes)
-  :Return to CPU and RAM Overview;
+  :Return to CPU and RAM Overview with the shared Media Detail back icon;
 endif
-if (htop button clicked?) then (yes)
+if (external-open icon clicked?) then (yes)
   :Spawn detached terminal running htop with null standard streams on a background thread;
 endif
 :Scroll only on a monitor too short to fit the card;

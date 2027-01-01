@@ -296,6 +296,10 @@ X11Platform ..> AppWindow
 Monitor ..> PointerZones
 Collector ..> Snapshot
 Snapshot *-- ProcessSnapshot
+note right of ProcessSnapshot
+  One row sums real processes sharing an executable name.
+  Linux threads do not become separate rows.
+end note
 Mpris ..> MediaSnapshot
 ArtWorker ..> MediaSnapshot
 BarApp ..> ArtWorker
