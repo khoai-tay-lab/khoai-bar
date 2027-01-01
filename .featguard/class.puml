@@ -534,6 +534,7 @@ enum Glyph {
   Airplane
   Rotate
   Chevron
+  ChevronDown
   Check
 }
 BarApp ..> LucideRenderer

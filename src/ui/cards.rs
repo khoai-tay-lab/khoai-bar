@@ -7,7 +7,6 @@ use std::sync::mpsc::Sender;
 
 const QUICK_BODY: f32 = 12.25;
 const QUICK_CAPTION: f32 = 10.75;
-const QUICK_HEADER: f32 = 13.5;
 const QUICK_BASE_HEIGHT: f32 = 352.0;
 const QUICK_VIEW_ID: &str = "quick-view";
 
@@ -174,11 +173,11 @@ fn drawer_height(view: QuickView, status: &status::Snapshot) -> f32 {
         QuickView::Wifi if status.wifi.enabled => status.networks.len().min(4).max(1),
         QuickView::Bluetooth if status.bluetooth.enabled => status.devices.len().min(4).max(1),
         QuickView::Power => status.power_modes.len().min(3).max(1),
-        QuickView::Keyboard => return 112.0,
+        QuickView::Keyboard => return 62.0,
         QuickView::Overview => return 0.0,
         _ => 1,
     };
-    91.0 + 38.0 * rows as f32
+    54.0 + 38.0 * rows as f32
 }
 
 pub fn quick_height(ctx: &egui::Context, status: &status::Snapshot) -> f32 {
@@ -337,6 +336,7 @@ fn quick_tile(
     active: bool,
     available: bool,
     drawer: bool,
+    expanded: bool,
     p: Palette,
 ) -> (bool, bool) {
     let main = if drawer {
@@ -444,7 +444,17 @@ fn quick_tile(
             side.top() + 7.0..=side.bottom() - 7.0,
             Stroke::new(1.0_f32, theme::palette::alpha(fg, 0.34)),
         );
-        icons::paint(ui.painter(), icons::Glyph::Chevron, side.center(), 15.0, fg);
+        icons::paint(
+            ui.painter(),
+            if expanded {
+                icons::Glyph::ChevronDown
+            } else {
+                icons::Glyph::Chevron
+            },
+            side.center(),
+            15.0,
+            fg,
+        );
         open = hit.clicked();
     }
     (available && response.clicked(), open)
@@ -633,7 +643,11 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
                 "balanced" => "Balanced",
                 _ => loading.unwrap_or("Unavailable"),
             }),
-            "mode",
+            match mode {
+                "performance" => "performance",
+                "power-saver" => "power-saver",
+                _ => "mode",
+            },
             mode == "performance",
             data.status.power_mode.is_some(),
             true,
@@ -715,8 +729,18 @@ fn quick(ui: &mut egui::Ui, r: Rect, p: Palette, data: &Data<'_>, _interactive: 
             "Bluetooth" if !bt.enabled => "bluetooth-off",
             _ => icon,
         };
-        let (clicked, open) =
-            quick_tile(ui, tile, name, subtitle, icon, active, available, drawer, p);
+        let (clicked, open) = quick_tile(
+            ui,
+            tile,
+            name,
+            subtitle,
+            icon,
+            active,
+            available,
+            drawer,
+            target == view,
+            p,
+        );
         if open {
             ui.data_mut(|d| {
                 d.insert_temp(
@@ -771,38 +795,19 @@ fn quick_drawer(
     view: QuickView,
     view_id: egui::Id,
 ) {
-    let (title, icon, footer) = match view {
-        QuickView::Wifi => ("Wi-Fi", "wifi", Some(("All Networks", "wifi"))),
-        QuickView::Bluetooth => (
-            "Bluetooth",
-            "bluetooth",
-            Some(("Bluetooth Settings", "bluetooth")),
-        ),
-        QuickView::Power => ("Power Mode", "mode", Some(("Power Settings", "power"))),
-        QuickView::Keyboard => ("Keyboard", "keyboard", None),
+    let (list_id, footer) = match view {
+        QuickView::Wifi => ("wifi", Some(("All Networks", "wifi"))),
+        QuickView::Bluetooth => ("bluetooth", Some(("Bluetooth Settings", "bluetooth"))),
+        QuickView::Power => ("power", Some(("Power Settings", "power"))),
+        QuickView::Keyboard => ("keyboard", None),
         QuickView::Overview => return,
     };
     ui.painter()
         .rect_filled(r, 18.0, egui::Color32::from_rgb(0x24, 0x25, 0x2a));
-    let badge = Pos2::new(r.left() + 27.0, r.top() + 24.0);
-    ui.painter()
-        .circle_filled(badge, 15.0, egui::Color32::from_rgb(0x34, 0x35, 0x3b));
-    glyph(ui, icon, badge, p.text);
-    label(
-        ui,
-        Rect::from_min_size(
-            r.min + Vec2::new(50.0, 6.0),
-            Vec2::new(r.width() - 90.0, 36.0),
-        ),
-        title,
-        QUICK_HEADER,
-        p.text,
-    );
-
     if view == QuickView::Keyboard {
         if let Some(k) = &data.status.keyboard {
             let slider =
-                Rect::from_min_max(r.min + Vec2::new(25.0, 58.0), r.max - Vec2::new(25.0, 18.0));
+                Rect::from_min_max(r.min + Vec2::new(25.0, 11.0), r.max - Vec2::new(25.0, 11.0));
             let (_value, changed) = thin_slider(
                 ui,
                 slider,
@@ -881,7 +886,7 @@ fn quick_drawer(
         }
         _ => {}
     }
-    let list = Rect::from_min_max(r.min + Vec2::new(9.0, 45.0), r.max - Vec2::new(9.0, 39.0));
+    let list = Rect::from_min_max(r.min + Vec2::new(9.0, 8.0), r.max - Vec2::new(9.0, 39.0));
     if entries.is_empty() {
         let message = if view == QuickView::Bluetooth && !data.status.bluetooth.enabled {
             "Turn on Bluetooth to connect to devices"
@@ -906,12 +911,12 @@ fn quick_drawer(
     } else {
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .id_salt(("quick-list", title))
+                .id_salt(("quick-list", list_id))
                 .max_rect(list),
         );
         child.set_clip_rect(list.intersect(ui.clip_rect()));
         egui::ScrollArea::vertical()
-            .id_salt(("quick-list-scroll", title))
+            .id_salt(("quick-list-scroll", list_id))
             .max_height(list.height())
             .show(&mut child, |ui| {
                 for (index, entry) in entries.iter().enumerate() {
@@ -948,7 +953,24 @@ fn quick_drawer(
                         icons::paint(ui.painter(), icons::Glyph::Lock, lock, 15.0, p.dim);
                     }
                     let name_left = area.left() + if entry.secured { 49.0 } else { 38.0 };
-                    let name_right = area.right() - if entry.active { 30.0 } else { 8.0 };
+                    let connected_wifi = view == QuickView::Wifi && entry.active;
+                    let name_width = if connected_wifi {
+                        ui.painter()
+                            .layout_no_wrap(
+                                entry.name.replace(['\n', '\r'], " "),
+                                FontId::proportional(QUICK_BODY),
+                                p.text,
+                            )
+                            .size()
+                            .x
+                    } else {
+                        0.0
+                    };
+                    let name_right = if connected_wifi {
+                        name_left + name_width.min((area.right() - name_left - 28.0).max(0.0))
+                    } else {
+                        area.right() - if entry.active { 30.0 } else { 8.0 }
+                    };
                     let name_rect = Rect::from_min_max(
                         Pos2::new(name_left, area.top() + 2.0),
                         Pos2::new(name_right, area.bottom() - 2.0),
@@ -978,10 +1000,18 @@ fn quick_drawer(
                         );
                     }
                     if entry.active {
-                        glyph(
-                            ui,
-                            "check",
-                            Pos2::new(area.right() - 17.0, area.center().y),
+                        icons::paint(
+                            ui.painter(),
+                            icons::Glyph::Check,
+                            Pos2::new(
+                                if connected_wifi {
+                                    name_right + 10.0
+                                } else {
+                                    area.right() - 17.0
+                                },
+                                area.center().y,
+                            ),
+                            15.0,
                             p.text,
                         );
                     }
@@ -1052,7 +1082,7 @@ fn quick_drawer(
             _ => true,
         };
         if elapsed < 5.0 && !done {
-            let center = Pos2::new(r.right() - 21.0, r.top() + 24.0);
+            let center = Pos2::new(r.right() - 21.0, r.bottom() - 20.0);
             let phase = elapsed as f32 * 7.0;
             for i in 0..8 {
                 let angle = phase + i as f32 * std::f32::consts::TAU / 8.0;

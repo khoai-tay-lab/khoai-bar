@@ -32,8 +32,12 @@ if (Wi-Fi, Bluetooth, Power Mode, or Keyboard chevron clicked?) then (yes)
   :Open a rounded drawer below the selected tile row and retain all eight tiles;
   :Keep visible drawer controls interactive during the height morph and reserve outer scrolling for the settled card;
   :Retarget card height with the existing five springs;
-  :Show an icon badge, title, and spinner while scanning or connecting;
-  :Show transparent network, device, or profile rows with Lucide signal, lock, Bluetooth, gauge, and active check icons;
+  :Point the matching chevron down while the drawer is open and right when closed;
+  :Omit repeated icon badges and title rows;
+  :Show a spinner beside the footer while scanning or connecting;
+  :Show transparent network, device, or profile rows with Lucide signal, lock, Bluetooth, and active check icons;
+  :Place the active Wi-Fi check beside its SSID;
+  :Use left, center, and right gauge needles for Power Saver, Balanced, and Performance in both drawer rows and the main tile;
   if (Keyboard drawer?) then (yes)
     :Show a horizontal backlight slider;
   else (no)

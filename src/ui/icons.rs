@@ -25,6 +25,7 @@ pub enum Glyph {
     Airplane,
     Rotate,
     Chevron,
+    ChevronDown,
     Check,
 }
 
@@ -62,6 +63,7 @@ impl Glyph {
             "airplane" => Self::Airplane,
             "rotate" => Self::Rotate,
             "chevron" => Self::Chevron,
+            "chevron-down" => Self::ChevronDown,
             "check" => Self::Check,
             _ => return None,
         })
@@ -95,12 +97,15 @@ impl Glyph {
             Self::WifiOff => "wifi-off",
             Self::Bluetooth => "bluetooth",
             Self::BluetoothOff => "bluetooth-off",
-            Self::Gauge | Self::Performance | Self::PowerSaver => "gauge",
+            Self::Gauge => "gauge-center",
+            Self::Performance => "gauge",
+            Self::PowerSaver => "gauge-left",
             Self::NightLight | Self::DarkStyle => "moon",
             Self::Keyboard => "keyboard",
             Self::Airplane => "plane",
             Self::Rotate => "rotate-cw",
             Self::Chevron => "chevron-right",
+            Self::ChevronDown => "chevron-down",
             Self::Check => "check",
         }
     }
@@ -129,11 +134,14 @@ fn svg(name: &str) -> &'static [u8] {
         "bluetooth" => include_bytes!("../../assets/icons/bluetooth.svg"),
         "bluetooth-off" => include_bytes!("../../assets/icons/bluetooth-off.svg"),
         "gauge" => include_bytes!("../../assets/icons/gauge.svg"),
+        "gauge-center" => include_bytes!("../../assets/icons/gauge-center.svg"),
+        "gauge-left" => include_bytes!("../../assets/icons/gauge-left.svg"),
         "moon" => include_bytes!("../../assets/icons/moon.svg"),
         "keyboard" => include_bytes!("../../assets/icons/keyboard.svg"),
         "plane" => include_bytes!("../../assets/icons/plane.svg"),
         "rotate-cw" => include_bytes!("../../assets/icons/rotate-cw.svg"),
         "chevron-right" => include_bytes!("../../assets/icons/chevron-right.svg"),
+        "chevron-down" => include_bytes!("../../assets/icons/chevron-down.svg"),
         "check" => include_bytes!("../../assets/icons/check.svg"),
         _ => unreachable!("unknown bundled icon"),
     }

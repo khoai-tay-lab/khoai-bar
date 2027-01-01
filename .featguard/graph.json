@@ -180,7 +180,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. The Status pill, Quick Settings card, inline drawers, and unified Volume OSD use bundled Lucide SVG icons rasterized with resvg and cached at physical pixel size. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Cached status or neutral loading controls, indigo tiles, inline drawers, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force. The Status pill and Quick Settings battery header share a proportional white battery fill inside the bundled Lucide outline, with a centered white Lucide bolt and dark cutout inside the body while charging.",
+      "description": "Renders the fixed-bottom island row and Quick Settings, Media, CPU/RAM, and Date and Time cards. The Status pill, Quick Settings card, inline drawers, and unified Volume OSD use bundled Lucide SVG icons rasterized with resvg and cached at physical pixel size. Wheel volume feedback expands the fixed-width Status pill upward with a vertically centered thin interactive slider while its icon row stays pinned. Cached status or neutral loading controls, indigo tiles, inline drawers, five-channel card springs, direct switching, X11 input shapes, fixed baseline, and unified dismissal remain in force. The Status pill and Quick Settings battery header share a proportional white battery fill inside the bundled Lucide outline, with a centered white Lucide bolt and dark cutout inside the body while charging. Quick Settings split-pill chevrons reflect open drawers, compact drawers omit repeated headers, connected Wi-Fi labels carry adjacent checkmarks, and Power Mode uses mode-specific gauge needles in both the tile and drawer.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -213,7 +213,10 @@
         "assets/icons/check.svg",
         "scripts/fetch-icons.sh",
         "assets/icons/battery-bolt.svg",
-        "assets/icons/battery-bolt-cutout.svg"
+        "assets/icons/battery-bolt-cutout.svg",
+        "assets/icons/chevron-down.svg",
+        "assets/icons/gauge-center.svg",
+        "assets/icons/gauge-left.svg"
       ],
       "dependsOn": [
         "configuration",
@@ -304,7 +307,9 @@
         "Quick Settings shows loading controls when there is no prior cached detailed status, then displays refreshed values.",
         "Status and Quick Settings icons load bundled Lucide SVG bytes and render them through resvg and usvg into white cached egui textures without external programs.",
         "The Volume OSD adds no detached pill, duplicate speaker glyph, or independent input rectangle.",
-        "Status pill hover never shows a tooltip over its controls or Volume OSD."
+        "Status pill hover never shows a tooltip over its controls or Volume OSD.",
+        "Quick Settings split-pill chevrons point down while their matching drawer is open and right while closed.",
+        "Quick Settings inline drawers omit redundant badge and title headers, keep pending feedback by the footer, place the connected Wi-Fi check beside its SSID, and use left, center, and right gauge needles consistently for Power Saver, Balanced, and Performance."
       ]
     },
     "media-playback": {
