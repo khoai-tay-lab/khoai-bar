@@ -14,14 +14,15 @@ const QUICK_VIEW_ID: &str = "quick-view";
 const AIRPLANE_PENDING_ID: &str = "quick-airplane-pending";
 const AIRPLANE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
 pub const LAUNCHER_WIDTH: f32 = 720.0;
-pub const LAUNCHER_HEIGHT: f32 = 456.0;
+pub const LAUNCHER_HEIGHT: f32 = 686.0;
+pub const LAUNCHER_DOCK_HEIGHT: f32 = 230.0;
 const PAGE_MOVE: Duration = Duration::from_millis(220);
 const FOLDER_MOVE: Duration = Duration::from_millis(180);
 const EDGE_HOVER: Duration = Duration::from_millis(400);
 const EDGE_COOLDOWN: Duration = Duration::from_millis(600);
 
-pub const QUICK_PIN_PAGE: usize = 18;
-pub const QUICK_RUNNING_PAGE: usize = 9;
+pub const QUICK_PIN_PAGE: usize = 12;
+pub const QUICK_RUNNING_PAGE: usize = 6;
 
 pub struct QuickAppsLayout {
     pub rect: Rect,
@@ -32,9 +33,7 @@ pub struct QuickAppsLayout {
     pub running_back: Rect,
     pub running_next: Rect,
     pub actions: Option<Rect>,
-    pinned_header: Option<Rect>,
-    running_header: Option<Rect>,
-    divider_y: Option<f32>,
+    divider: Option<(Pos2, Pos2)>,
 }
 
 pub fn quick_apps_layout(
@@ -42,37 +41,46 @@ pub fn quick_apps_layout(
     screen_width: f32,
     pinned: usize,
     running: usize,
+    divider_x: f32,
+    icon_size: f32,
+    icon_gap: f32,
+    show_divider: bool,
     actions: bool,
 ) -> QuickAppsLayout {
-    let width = 352.0_f32.min((screen_width - 8.0).max(120.0));
-    let rows = |count: usize, columns: usize| count.min(columns * 3).div_ceil(columns);
-    let pinned_rows = rows(pinned, 6);
-    let running_rows = rows(running, 3);
-    let base_height = 26.0
-        + if pinned > 0 { 24.0 } else { 0.0 }
-        + if running > 0 { 24.0 } else { 0.0 }
-        + if pinned > 0 && running > 0 { 13.0 } else { 0.0 }
-        + if pinned == 0 && running == 0 {
-            42.0
-        } else {
-            0.0
-        }
-        + if actions { 40.0 } else { 0.0 };
-    let max_height = (dock.top() - 8.0).max(56.0);
-    let cell = ((width - 32.0) / 6.0)
-        .min(50.0)
-        .min(((max_height - base_height) / (pinned_rows + running_rows).max(1) as f32).max(16.0));
-    let height = (base_height + (pinned_rows + running_rows) as f32 * cell).min(max_height);
-    let left = (dock.right() - width).clamp(4.0, (screen_width - width - 4.0).max(4.0));
-    let rect = Rect::from_min_size(
-        Pos2::new(left, dock.top() - height),
-        Vec2::new(width, height),
+    let pinned_rows = pinned.min(QUICK_PIN_PAGE).div_ceil(6);
+    let running_rows = running.min(QUICK_RUNNING_PAGE).div_ceil(3);
+    let visible_rows = pinned_rows.max(running_rows);
+    let pitch = icon_size + icon_gap;
+    let zone_gap = icon_gap * 2.0 + 1.0;
+    let pinned_right = divider_x - zone_gap / 2.0;
+    let running_left = divider_x + zone_gap / 2.0;
+    let pinned_zone_left = pinned_right - 6.0 * icon_size - 5.0 * icon_gap;
+    let running_zone_right = running_left + 3.0 * icon_size + 2.0 * icon_gap;
+    let row0_top = dock.center().y - icon_size / 2.0;
+    let row0_bottom = dock.center().y + icon_size / 2.0;
+    let highest_top = row0_top - visible_rows as f32 * pitch;
+    let pinned_zone_rect = Rect::from_min_max(
+        Pos2::new(pinned_zone_left, highest_top),
+        Pos2::new(pinned_right, row0_bottom),
+    );
+    let top_space = if visible_rows > 0 { 22.0 } else { 0.0 } + if actions { 42.0 } else { 0.0 };
+    let left = if visible_rows == 0 {
+        dock.left()
+    } else {
+        dock.left().min(pinned_zone_rect.left() - 12.0)
+    }
+    .max(4.0);
+    let right = if visible_rows == 0 {
+        dock.right()
+    } else {
+        dock.right().max(running_zone_right + 12.0)
+    }
+    .min(screen_width - 4.0);
+    let rect = Rect::from_min_max(
+        Pos2::new(left, (highest_top - top_space).min(dock.top())),
+        Pos2::new(right, dock.bottom()),
     );
     let empty = Rect::NOTHING;
-    let mut y = rect.top() + 14.0;
-    let mut pinned_header = None;
-    let mut running_header = None;
-    let mut divider_y = None;
     let mut pinned_cells = Vec::new();
     let mut running_cells = Vec::new();
     let mut pinned_back = empty;
@@ -80,51 +88,51 @@ pub fn quick_apps_layout(
     let mut running_back = empty;
     let mut running_next = empty;
     if pinned > 0 {
-        let header = Rect::from_min_size(Pos2::new(left + 16.0, y), Vec2::new(width - 32.0, 22.0));
-        pinned_header = Some(header);
-        pinned_back =
-            Rect::from_min_size(Pos2::new(header.right() - 40.0, y), Vec2::new(18.0, 20.0));
-        pinned_next =
-            Rect::from_min_size(Pos2::new(header.right() - 18.0, y), Vec2::new(18.0, 20.0));
-        y += 24.0;
         for index in 0..pinned.min(QUICK_PIN_PAGE) {
+            let row_count = (pinned - index / 6 * 6).min(6);
+            let row_left = pinned_zone_rect.right()
+                - row_count as f32 * icon_size
+                - (row_count - 1) as f32 * icon_gap;
             pinned_cells.push(Rect::from_min_size(
                 Pos2::new(
-                    left + 16.0 + (index % 6) as f32 * cell,
-                    y + (index / 6) as f32 * cell,
+                    row_left + (index % 6) as f32 * pitch,
+                    row0_top - ((index / 6) + 1) as f32 * pitch,
                 ),
-                Vec2::splat(cell),
+                Vec2::splat(icon_size),
             ));
         }
-        y += rows(pinned, 6) as f32 * cell;
+        pinned_back = Rect::from_center_size(
+            Pos2::new(pinned_zone_rect.left() + 9.0, highest_top - 11.0),
+            Vec2::new(18.0, 18.0),
+        );
+        pinned_next = pinned_back.translate(Vec2::new(24.0, 0.0));
     }
     if running > 0 {
-        if pinned > 0 {
-            divider_y = Some(y + 5.0);
-            y += 13.0;
-        }
-        let header = Rect::from_min_size(Pos2::new(left + 16.0, y), Vec2::new(width - 32.0, 22.0));
-        running_header = Some(header);
-        running_back =
-            Rect::from_min_size(Pos2::new(header.right() - 40.0, y), Vec2::new(18.0, 20.0));
-        running_next =
-            Rect::from_min_size(Pos2::new(header.right() - 18.0, y), Vec2::new(18.0, 20.0));
-        y += 24.0;
-        let grid_width = 3.0 * cell;
         for index in 0..running.min(QUICK_RUNNING_PAGE) {
             running_cells.push(Rect::from_min_size(
                 Pos2::new(
-                    rect.center().x - grid_width / 2.0 + (index % 3) as f32 * cell,
-                    y + (index / 3) as f32 * cell,
+                    running_left + (index % 3) as f32 * pitch,
+                    row0_top - ((index / 3) + 1) as f32 * pitch,
                 ),
-                Vec2::splat(cell),
+                Vec2::splat(icon_size),
             ));
         }
+        running_back = Rect::from_center_size(
+            Pos2::new(running_left + 9.0, highest_top - 11.0),
+            Vec2::new(18.0, 18.0),
+        );
+        running_next = running_back.translate(Vec2::new(24.0, 0.0));
     }
+    let divider = show_divider.then(|| {
+        (
+            Pos2::new(divider_x, highest_top),
+            Pos2::new(divider_x, row0_bottom),
+        )
+    });
     let actions = actions.then(|| {
         Rect::from_min_size(
-            Pos2::new(left + 12.0, rect.bottom() - 45.0),
-            Vec2::new(width - 24.0, 34.0),
+            Pos2::new(left + 12.0, rect.top() + 4.0),
+            Vec2::new(rect.width() - 24.0, 34.0),
         )
     });
     QuickAppsLayout {
@@ -136,113 +144,43 @@ pub fn quick_apps_layout(
         running_back,
         running_next,
         actions,
-        pinned_header,
-        running_header,
-        divider_y,
+        divider,
     }
 }
 
 pub fn paint_quick_apps(
     ui: &egui::Ui,
     layout: &QuickAppsLayout,
-    pinned_page: usize,
     pinned_pages: usize,
-    running_page: usize,
     running_pages: usize,
 ) {
     let painter = ui.painter();
-    painter.rect_filled(
-        layout.rect,
-        16.0,
-        egui::Color32::from_rgba_unmultiplied(25, 27, 39, 248),
-    );
-    painter.rect_stroke(
-        layout.rect,
-        16.0,
-        Stroke::new(1.0_f32, egui::Color32::from_white_alpha(28)),
-        egui::StrokeKind::Inside,
-    );
-    if let Some(header) = layout.pinned_header {
-        painter.text(
-            header.left_center(),
-            Align2::LEFT_CENTER,
-            "Pinned / quick apps",
-            FontId::proportional(12.5),
-            egui::Color32::WHITE,
-        );
-        if pinned_pages > 1 {
-            painter.text(
-                layout.pinned_back.center(),
-                Align2::CENTER_CENTER,
-                "‹",
-                FontId::proportional(17.0),
-                egui::Color32::LIGHT_GRAY,
-            );
-            painter.text(
-                layout.pinned_next.center(),
-                Align2::CENTER_CENTER,
-                "›",
-                FontId::proportional(17.0),
-                egui::Color32::LIGHT_GRAY,
-            );
-            painter.text(
-                Pos2::new(layout.pinned_back.left() - 4.0, header.center().y),
-                Align2::RIGHT_CENTER,
-                format!("{}/{}", pinned_page + 1, pinned_pages),
-                FontId::proportional(10.0),
-                egui::Color32::GRAY,
-            );
-        }
-    }
-    if let Some(y) = layout.divider_y {
+    if let Some((top, bottom)) = layout.divider {
         painter.line_segment(
-            [
-                Pos2::new(layout.rect.left() + 16.0, y),
-                Pos2::new(layout.rect.right() - 16.0, y),
-            ],
+            [top, bottom],
             Stroke::new(1.0_f32, egui::Color32::from_white_alpha(30)),
         );
     }
-    if let Some(header) = layout.running_header {
-        painter.text(
-            header.left_center(),
-            Align2::LEFT_CENTER,
-            "Running overflow",
-            FontId::proportional(12.5),
-            egui::Color32::WHITE,
-        );
-        if running_pages > 1 {
-            painter.text(
-                layout.running_back.center(),
-                Align2::CENTER_CENTER,
-                "‹",
-                FontId::proportional(17.0),
+    for (pages, back, next) in [
+        (pinned_pages, layout.pinned_back, layout.pinned_next),
+        (running_pages, layout.running_back, layout.running_next),
+    ] {
+        if pages > 1 {
+            icons::paint(
+                painter,
+                icons::Glyph::ChevronLeft,
+                back.center(),
+                15.0,
                 egui::Color32::LIGHT_GRAY,
             );
-            painter.text(
-                layout.running_next.center(),
-                Align2::CENTER_CENTER,
-                "›",
-                FontId::proportional(17.0),
+            icons::paint(
+                painter,
+                icons::Glyph::Chevron,
+                next.center(),
+                15.0,
                 egui::Color32::LIGHT_GRAY,
-            );
-            painter.text(
-                Pos2::new(layout.running_back.left() - 4.0, header.center().y),
-                Align2::RIGHT_CENTER,
-                format!("{}/{}", running_page + 1, running_pages),
-                FontId::proportional(10.0),
-                egui::Color32::GRAY,
             );
         }
-    }
-    if layout.pinned_header.is_none() && layout.running_header.is_none() {
-        painter.text(
-            layout.rect.center(),
-            Align2::CENTER_CENTER,
-            "No quick apps yet",
-            FontId::proportional(12.5),
-            egui::Color32::LIGHT_GRAY,
-        );
     }
 }
 
@@ -398,7 +336,7 @@ pub fn show_launcher(
             .max_rect(card),
     );
     child.set_clip_rect(card.shrink(3.0).intersect(ui.clip_rect()));
-    let body_bottom = dock.top().min(card.bottom());
+    let body_bottom = (dock.top() - LAUNCHER_DOCK_HEIGHT).min(card.bottom());
     child.painter().text(
         Pos2::new(card.center().x, card.top() + 25.0),
         Align2::CENTER_CENTER,
@@ -3329,12 +3267,12 @@ mod tests {
     use crate::config::Appearance;
 
     #[test]
-    fn quick_apps_pages_keep_both_grids_inside_the_drawer() {
+    fn quick_apps_pages_use_side_by_side_grids_in_the_dock() {
         let dock = Rect::from_min_size(Pos2::new(280.0, 480.0), Vec2::new(300.0, 56.0));
-        let layout = quick_apps_layout(dock, 800.0, 30, 20, true);
-        assert_eq!(layout.pinned_cells.len(), 18);
-        assert_eq!(layout.running_cells.len(), 9);
-        assert_eq!(layout.rect.bottom(), dock.top());
+        let layout = quick_apps_layout(dock, 800.0, 30, 20, 560.0, 40.0, 8.0, true, true);
+        assert_eq!(layout.pinned_cells.len(), 12);
+        assert_eq!(layout.running_cells.len(), 6);
+        assert_eq!(layout.rect.bottom(), dock.bottom());
         assert!(layout
             .pinned_cells
             .iter()
@@ -3346,7 +3284,44 @@ mod tests {
         assert!(layout
             .actions
             .is_some_and(|actions| layout.rect.contains_rect(actions)));
-        assert!(layout.running_cells[0].top() > layout.pinned_cells[12].top());
+        assert_eq!(layout.running_cells[0].top(), layout.pinned_cells[0].top());
+        assert!(layout.running_cells[0].left() > 560.0);
+        assert!(layout.pinned_cells[5].right() < 560.0);
+        assert_eq!(layout.pinned_cells[0].bottom(), dock.center().y - 28.0);
+        assert_eq!(
+            layout.pinned_cells[6].bottom(),
+            layout.pinned_cells[0].top() - 8.0
+        );
+        let (divider_top, divider_bottom) = layout.divider.unwrap();
+        assert_eq!(divider_top.y, layout.pinned_cells[6].top());
+        assert_eq!(divider_bottom.y, dock.center().y + 20.0);
+    }
+
+    #[test]
+    fn quick_apps_stays_compact_without_overflow() {
+        let dock = Rect::from_min_size(Pos2::new(280.0, 480.0), Vec2::new(300.0, 56.0));
+        let layout = quick_apps_layout(dock, 800.0, 0, 0, 520.0, 40.0, 8.0, true, false);
+        assert_eq!(layout.rect, dock);
+        assert!(layout.pinned_cells.is_empty());
+        assert!(layout.running_cells.is_empty());
+        let (top, bottom) = layout.divider.unwrap();
+        assert_eq!(top.y, dock.center().y - 20.0);
+        assert_eq!(bottom.y, dock.center().y + 20.0);
+    }
+
+    #[test]
+    fn quick_apps_divider_uses_highest_occupied_row() {
+        let dock = Rect::from_min_size(Pos2::new(280.0, 480.0), Vec2::new(300.0, 56.0));
+        let layout = quick_apps_layout(dock, 800.0, 2, 4, 520.0, 40.0, 8.0, true, false);
+        let (top, bottom) = layout.divider.unwrap();
+        assert_eq!(top.y, layout.running_cells[3].top());
+        assert_eq!(bottom.y, dock.center().y + 20.0);
+        assert_eq!(layout.pinned_cells[0].bottom(), dock.center().y - 28.0);
+        assert_eq!(layout.pinned_cells[1].right(), 511.5);
+        assert_eq!(
+            layout.pinned_cells[1].left() - layout.pinned_cells[0].right(),
+            8.0
+        );
     }
 
     #[test]

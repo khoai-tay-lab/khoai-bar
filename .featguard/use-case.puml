@@ -56,7 +56,7 @@ rectangle "khoai-bar" {
   usecase "View and manage world clocks" as WorldClocks
   usecase "Browse monthly calendar" as Calendar
   usecase "Use App Dock" as AppDock
-  usecase "Browse quick apps drawer" as QuickApps
+  usecase "Expand dock app grid" as QuickApps
   usecase "Open built-in App Launcher" as Applications
   usecase "Search and page installed apps" as LauncherBrowse
   usecase "Browse GNOME app folders" as LauncherFolders

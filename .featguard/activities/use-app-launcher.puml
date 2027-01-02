@@ -20,6 +20,9 @@ endif
 if (Dock grid clicked or solo Super released?) then (yes)
   :Spring-expand the taller launcher surface upward from the centered dock pill;
   :Keep the dock row baseline and strut fixed;
+  :Keep the collapsed dock as Row 0 and show only remaining pinned and unpinned running apps in separate bottom dock zones;
+  :Anchor both bottom dock zones to the same Row 0 divider and icon pitch, and fill overflow left to right from the row above Row 0 upward with at most three occupied rows including Row 0;
+  :Keep the bottom dock compact without overflow and draw one divider through occupied icon rows outside dock padding;
   :Add the sampled surface to X11 Shape Input;
   :Focus the stable Search apps TextEdit;
   :Paint centered Applications title and dark slate search pill;

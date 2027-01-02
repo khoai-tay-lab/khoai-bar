@@ -1200,6 +1200,11 @@ impl BarApp {
         let pinned_total = self.dock_apps.iter().take_while(|app| app.pinned).count();
         let mut visible = 0;
         for count in 1..=self.dock_apps.len() {
+            let pinned_visible = count.min(pinned_total);
+            let running_visible = count.saturating_sub(pinned_total);
+            if pinned_visible > 6 || running_visible > 3 {
+                break;
+            }
             let separator = if pinned_total > 0 && pinned_total < count {
                 DOCK_ICON_GAP + 1.0
             } else {
@@ -1260,6 +1265,24 @@ impl BarApp {
             DOCK_ICON_GAP + 1.0
         } else {
             0.0
+        }
+    }
+
+    fn dock_grid_divider_x(&self, dock: Rect, pinned_total: usize) -> f32 {
+        let size = self.config.current.modules.dock.icon_size;
+        let pinned_row0 = pinned_total.min(self.dock_visible_count);
+        let running_row0 = self.dock_visible_count - pinned_row0;
+        if pinned_row0 > 0 && running_row0 > 0 {
+            dock_separator_x(dock, pinned_row0, size, self.dock_separator_width())
+        } else if pinned_row0 > 0 {
+            dock_icon_left(dock, pinned_row0 - 1, size, pinned_row0, 0.0)
+                + size
+                + DOCK_ICON_GAP
+                + 0.5
+        } else if running_row0 > 0 {
+            dock_icon_left(dock, 0, size, 0, 0.0) - DOCK_ICON_GAP - 0.5
+        } else {
+            dock.center().x
         }
     }
 
@@ -1349,6 +1372,7 @@ impl BarApp {
         grid_hover: bool,
         accent: Color32,
         text: Color32,
+        show_separator: bool,
     ) {
         let size = self.config.current.modules.dock.icon_size;
         let pinned = self.dock_pinned_count();
@@ -1363,7 +1387,7 @@ impl BarApp {
                 .rect_filled(grid, 9.0, with_alpha(accent, 0.03));
         }
         paint_app_grid(ui.painter(), grid, if grid_hover { accent } else { text });
-        if separator > 0.0 {
+        if separator > 0.0 && show_separator {
             let x = dock_separator_x(rect, pinned, size, separator)
                 + if action_index.is_some_and(|index| index < pinned) {
                     action_width
@@ -1534,10 +1558,12 @@ impl BarApp {
         suspended: bool,
     ) -> (Option<Rect>, Option<Rect>) {
         let pinned_total = self.dock_apps.iter().take_while(|app| app.pinned).count();
-        let running_start = self.dock_visible_count.max(pinned_total);
-        let running_total = self.dock_apps.len().saturating_sub(running_start);
-        let pinned_pages = pinned_total.div_ceil(cards::QUICK_PIN_PAGE).max(1);
-        let running_pages = running_total.div_ceil(cards::QUICK_RUNNING_PAGE).max(1);
+        let pinned_row0 = pinned_total.min(self.dock_visible_count);
+        let running_row0 = self.dock_visible_count.saturating_sub(pinned_row0);
+        let pinned_overflow = pinned_total - pinned_row0;
+        let running_overflow = self.dock_apps.len() - pinned_total - running_row0;
+        let pinned_pages = pinned_overflow.div_ceil(cards::QUICK_PIN_PAGE).max(1);
+        let running_pages = running_overflow.div_ceil(cards::QUICK_RUNNING_PAGE).max(1);
         self.quick_pinned_page = self.quick_pinned_page.min(pinned_pages - 1);
         self.quick_running_page = self.quick_running_page.min(running_pages - 1);
         if self
@@ -1547,13 +1573,18 @@ impl BarApp {
         {
             self.quick_actions = None;
         }
-        let pinned_start = self.quick_pinned_page * cards::QUICK_PIN_PAGE;
-        let running_page_start = self.quick_running_page * cards::QUICK_RUNNING_PAGE;
+        let pinned_start = pinned_row0 + self.quick_pinned_page * cards::QUICK_PIN_PAGE;
+        let running_start =
+            pinned_total + running_row0 + self.quick_running_page * cards::QUICK_RUNNING_PAGE;
         let layout = cards::quick_apps_layout(
             dock,
             screen_width,
             pinned_total.saturating_sub(pinned_start),
-            running_total.saturating_sub(running_page_start),
+            self.dock_apps.len().saturating_sub(running_start),
+            self.dock_grid_divider_x(dock, pinned_total),
+            self.config.current.modules.dock.icon_size,
+            DOCK_ICON_GAP,
+            pinned_total > 0 && pinned_total < self.dock_apps.len(),
             self.quick_actions.is_some(),
         );
         let pointer = ui.input(|input| input.pointer.hover_pos());
@@ -1605,15 +1636,18 @@ impl BarApp {
             );
         }
         let progress = self.quick_reveal.value(now).clamp(0.0, 1.0);
-        if progress <= 0.001 {
+        if progress <= 0.001 || suspended {
             return (None, None);
         }
         let visible = Rect::from_min_max(
             Pos2::new(
-                layout.rect.left(),
-                layout.rect.bottom() - layout.rect.height() * progress,
+                dock.left() + (layout.rect.left() - dock.left()) * progress,
+                dock.top() - (layout.rect.height() - dock.height()) * progress,
             ),
-            layout.rect.max,
+            Pos2::new(
+                dock.right() + (layout.rect.right() - dock.right()) * progress,
+                dock.bottom(),
+            ),
         );
         let mut drawer = ui.new_child(
             egui::UiBuilder::new()
@@ -1621,13 +1655,26 @@ impl BarApp {
                 .max_rect(layout.rect),
         );
         drawer.set_clip_rect(visible.intersect(ui.clip_rect()));
-        cards::paint_quick_apps(
+        let surface = Palette::for_appearance(&self.config.current.appearance, progress);
+        glass::fill(drawer.painter(), visible, 24.0, &surface);
+        glass::rim(
+            drawer.painter(),
+            visible,
+            24.0,
+            self.config.current.appearance.border_width,
+            &surface,
+        );
+        cards::paint_quick_apps(&drawer, &layout, pinned_pages, running_pages);
+        self.paint_dock(
+            ctx,
             &drawer,
-            &layout,
-            self.quick_pinned_page,
-            pinned_pages,
-            self.quick_running_page,
-            running_pages,
+            dock,
+            now,
+            None,
+            false,
+            Palette::for_appearance(&self.config.current.appearance, 0.0).accent,
+            Palette::for_appearance(&self.config.current.appearance, 0.0).text,
+            false,
         );
         if self.quick_open && pinned_pages > 1 {
             if drawer
@@ -1686,17 +1733,30 @@ impl BarApp {
         let mut activate = None;
         for (cell, index) in layout.pinned_cells.iter().copied().zip(pinned_start..) {
             if let Some(app) = self.dock_apps.get(index).cloned() {
-                self.paint_quick_app(&drawer, cell, &app, now, &mut tooltip, &mut activate, index);
+                self.paint_quick_app(
+                    &drawer,
+                    cell,
+                    &app,
+                    now,
+                    &mut tooltip,
+                    &mut activate,
+                    index,
+                    false,
+                );
             }
         }
-        for (cell, index) in layout
-            .running_cells
-            .iter()
-            .copied()
-            .zip(running_start + running_page_start..)
-        {
+        for (cell, index) in layout.running_cells.iter().copied().zip(running_start..) {
             if let Some(app) = self.dock_apps.get(index).cloned() {
-                self.paint_quick_app(&drawer, cell, &app, now, &mut tooltip, &mut activate, index);
+                self.paint_quick_app(
+                    &drawer,
+                    cell,
+                    &app,
+                    now,
+                    &mut tooltip,
+                    &mut activate,
+                    index,
+                    false,
+                );
             }
         }
         if let (Some(id), Some(actions)) = (self.quick_actions.clone(), layout.actions) {
@@ -1763,6 +1823,7 @@ impl BarApp {
         tooltip: &mut Option<Rect>,
         activate: &mut Option<usize>,
         index: usize,
+        inside_launcher: bool,
     ) {
         let hit = cell.shrink(2.0);
         let response = ui.interact(hit, Id::new(("quick-app", &app.id)), Sense::click());
@@ -1838,11 +1899,136 @@ impl BarApp {
             }
         }
         if response.secondary_clicked() {
-            self.quick_actions = Some(app.id.clone());
-            self.dock_preview = None;
+            if inside_launcher {
+                self.toggle_launcher_pin(&app.id);
+            } else {
+                self.quick_actions = Some(app.id.clone());
+                self.dock_preview = None;
+            }
             ui.ctx().request_repaint();
         } else if response.clicked() {
             *activate = Some(index);
+        }
+    }
+
+    fn paint_launcher_dock_grid(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        dock: Rect,
+        screen_width: f32,
+        now: Instant,
+    ) {
+        let pinned_total = self.dock_apps.iter().take_while(|app| app.pinned).count();
+        let pinned_row0 = pinned_total.min(self.dock_visible_count);
+        let running_row0 = self.dock_visible_count.saturating_sub(pinned_row0);
+        let pinned_overflow = pinned_total - pinned_row0;
+        let running_overflow = self.dock_apps.len() - pinned_total - running_row0;
+        let pinned_pages = pinned_overflow.div_ceil(cards::QUICK_PIN_PAGE).max(1);
+        let running_pages = running_overflow.div_ceil(cards::QUICK_RUNNING_PAGE).max(1);
+        self.quick_pinned_page = self.quick_pinned_page.min(pinned_pages - 1);
+        self.quick_running_page = self.quick_running_page.min(running_pages - 1);
+        let pinned_start = pinned_row0 + self.quick_pinned_page * cards::QUICK_PIN_PAGE;
+        let running_start =
+            pinned_total + running_row0 + self.quick_running_page * cards::QUICK_RUNNING_PAGE;
+        let layout = cards::quick_apps_layout(
+            dock,
+            screen_width,
+            pinned_total.saturating_sub(pinned_start),
+            self.dock_apps.len().saturating_sub(running_start),
+            self.dock_grid_divider_x(dock, pinned_total),
+            self.config.current.modules.dock.icon_size,
+            DOCK_ICON_GAP,
+            pinned_total > 0 && pinned_total < self.dock_apps.len(),
+            false,
+        );
+        let mut grid = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("launcher-dock-grid")
+                .max_rect(layout.rect),
+        );
+        grid.set_clip_rect(layout.rect.intersect(ui.clip_rect()));
+        cards::paint_quick_apps(&grid, &layout, pinned_pages, running_pages);
+        if pinned_pages > 1 {
+            if grid
+                .interact(
+                    layout.pinned_back,
+                    Id::new("launcher-pinned-back"),
+                    Sense::click(),
+                )
+                .clicked()
+            {
+                self.quick_pinned_page = (self.quick_pinned_page + pinned_pages - 1) % pinned_pages;
+            }
+            if grid
+                .interact(
+                    layout.pinned_next,
+                    Id::new("launcher-pinned-next"),
+                    Sense::click(),
+                )
+                .clicked()
+            {
+                self.quick_pinned_page = (self.quick_pinned_page + 1) % pinned_pages;
+            }
+        }
+        if running_pages > 1 {
+            if grid
+                .interact(
+                    layout.running_back,
+                    Id::new("launcher-running-back"),
+                    Sense::click(),
+                )
+                .clicked()
+            {
+                self.quick_running_page =
+                    (self.quick_running_page + running_pages - 1) % running_pages;
+            }
+            if grid
+                .interact(
+                    layout.running_next,
+                    Id::new("launcher-running-next"),
+                    Sense::click(),
+                )
+                .clicked()
+            {
+                self.quick_running_page = (self.quick_running_page + 1) % running_pages;
+            }
+        }
+        let mut tooltip = None;
+        let mut activate = None;
+        for (cell, index) in layout.pinned_cells.iter().copied().zip(pinned_start..) {
+            if let Some(app) = self.dock_apps.get(index).cloned() {
+                self.paint_quick_app(
+                    &grid,
+                    cell,
+                    &app,
+                    now,
+                    &mut tooltip,
+                    &mut activate,
+                    index,
+                    true,
+                );
+            }
+        }
+        for (cell, index) in layout.running_cells.iter().copied().zip(running_start..) {
+            if let Some(app) = self.dock_apps.get(index).cloned() {
+                self.paint_quick_app(
+                    &grid,
+                    cell,
+                    &app,
+                    now,
+                    &mut tooltip,
+                    &mut activate,
+                    index,
+                    true,
+                );
+            }
+        }
+        if let Some(index) = activate {
+            self.activate_app(index);
+            self.platform.forget_launcher_focus();
+            self.launcher_open = false;
+            ctx.request_repaint();
         }
     }
 
@@ -3005,7 +3191,9 @@ impl eframe::App for BarApp {
                     } else {
                         appearance.corner_radius.min(bar_height / 2.0).min(24.0)
                     };
-                    if island.id != "dock" || launcher_rect.is_none() {
+                    if island.id != "dock"
+                        || (launcher_rect.is_none() && self.quick_reveal.value(now) <= 0.001)
+                    {
                         glass::shadow(ui.painter(), rect, radius);
                     }
                 }
@@ -3177,7 +3365,9 @@ impl eframe::App for BarApp {
                             0.0
                         },
                     );
-                    if island.id != "dock" || launcher_rect.is_none() {
+                    if island.id != "dock"
+                        || (launcher_rect.is_none() && self.quick_reveal.value(now) <= 0.001)
+                    {
                         glass::fill(ui.painter(), paint_rect, radius, &surface);
                     }
                     if island.id == "media" {
@@ -3221,7 +3411,8 @@ impl eframe::App for BarApp {
                         ctx.request_repaint();
                     }
                     if (island.id != active_card || self.card_progress <= 0.0)
-                        && (island.id != "dock" || launcher_rect.is_none())
+                        && (island.id != "dock"
+                            || (launcher_rect.is_none() && self.quick_reveal.value(now) <= 0.001))
                     {
                         glass::rim(
                             ui.painter(),
@@ -3232,7 +3423,9 @@ impl eframe::App for BarApp {
                         );
                     }
                     if !expanded_card {
-                        if island.id == "dock" {
+                        if island.id == "dock"
+                            && (launcher_rect.is_some() || self.quick_reveal.value(now) <= 0.001)
+                        {
                             self.paint_dock(
                                 ctx,
                                 ui,
@@ -3242,6 +3435,7 @@ impl eframe::App for BarApp {
                                 grid_hover,
                                 accent,
                                 text,
+                                launcher_rect.is_none(),
                             );
                         } else if island.id == "system_stats" {
                             self.paint_status(ui, island.rect, text, accent);
@@ -3592,6 +3786,14 @@ impl eframe::App for BarApp {
                                 ctx.request_repaint();
                             }
                             None => {}
+                        }
+                        if self.launcher_open {
+                            let dock = islands
+                                .iter()
+                                .find(|island| island.id == "dock")
+                                .unwrap()
+                                .rect;
+                            self.paint_launcher_dock_grid(ctx, ui, dock, screen_width, now);
                         }
                     }
                     glass::rim(

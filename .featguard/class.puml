@@ -390,6 +390,8 @@ class BarApp {
   +quick_running_page: usize
   +quick_actions: Option<String>
   +quick_preview_anchor: Option<(String, Rect)>
+  -paint_launcher_dock_grid(context, ui, dock, screen_width, now)
+  -dock_grid_divider_x(dock, pinned_total): f32
   +window_close_commands: SyncSender<Window>
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)
@@ -657,11 +659,16 @@ class QuickAppsLayout {
   +rect: Rect
   +pinned_cells: Vec<Rect>
   +running_cells: Vec<Rect>
+  +pinned_back: Rect
+  +pinned_next: Rect
+  +running_back: Rect
+  +running_next: Rect
   +actions: Option<Rect>
+  -divider: Option<(Pos2, Pos2)>
 }
 class "Expanded cards renderer" as Cards {
-  +quick_apps_layout(dock, screen_width, pinned, running, actions): QuickAppsLayout
-  +paint_quick_apps(ui, layout, pinned_page, pinned_pages, running_page, running_pages)
+  +quick_apps_layout(dock, screen_width, pinned_overflow, running_overflow, divider_x, icon_size, icon_gap, show_divider, actions): QuickAppsLayout
+  +paint_quick_apps(ui, layout, pinned_pages, running_pages)
   +height(id): f32
   +quick_height(context, status): f32
   +airplane_active(context, status): bool
