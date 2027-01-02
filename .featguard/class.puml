@@ -41,7 +41,12 @@ class Layout {
   +right: Vec<String>
 }
 class Modules
-class Launcher
+class Launcher {
+  +item_order: Vec<String>
+  +folder_order: HashMap<String, Vec<String>>
+  +memberships: HashMap<String, String>
+  +folder_names: HashMap<String, String>
+}
 class Clock
 class SystemStats {
   +show_cpu: bool
@@ -195,16 +200,37 @@ class SuperTap {
   +press(key, is_super)
   +release(key, is_super): bool
 }
+class PageMove {
+  +from: usize
+  +started: Instant
+  +direction: f32
+}
+class FolderMove {
+  +started: Instant
+  +closing: bool
+  +main_page: usize
+}
 class LauncherState {
   +query: String
   +page: usize
   +focus_search: bool
   +folder: Option<usize>
   +folder_editing: bool
+  +folder_title: String
+  +edge_hover: Option<(i8, Instant)>
+  +edge_cooldown_until: Option<Instant>
+  +edge_needs_exit: bool
+  +page_move: Option<PageMove>
+  +folder_move: Option<FolderMove>
+  +dragging: Option<String>
+  +close_folder(now)
+  +page_to(page, now)
 }
 enum LauncherAction {
   Launch(id)
   TogglePin(id)
+  PlaceGrid(id, folder, order)
+  RenameFolder(id, name)
 }
 class Catalog {
   +load()
@@ -341,6 +367,7 @@ class BarApp {
   +volume_osd_height: Animated
   +launcher_apps: Vec<LauncherItem>
   +launcher_folders: Vec<LauncherFolder>
+  +launcher_base_folders: Vec<LauncherFolder>
   +launcher_state: LauncherState
   +launcher_open: bool
   +launcher_morph: Option<Morph>
@@ -350,6 +377,8 @@ class BarApp {
   +dock_windows: HashMap<Window, String>
   +dock_preview: Option<DockPreview>
   +dock_preview_suppressed: Option<String>
+  +dock_press: Option<DockPress>
+  +dock_drag: Option<String>
   +window_close_commands: SyncSender<Window>
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)
@@ -357,6 +386,10 @@ class BarApp {
   +process_panel(context)
   +toggle_launcher(now)
   +toggle_launcher_pin(id)
+  +place_dock_pin(id, slot)
+  +place_launcher_item(id, folder, order)
+  +rename_launcher_folder(id, name)
+  +refresh_launcher_folders()
 }
 class MediaSwitch {
   +current: Option<MediaVisual>
@@ -386,6 +419,10 @@ class DockActionStrip {
   +app_id: String
   +open: bool
 }
+class DockPress {
+  +app_id: String
+  +started: Instant
+}
 class DockPreview {
   +app_id: String
   +reveal: Animated
@@ -405,6 +442,9 @@ BarApp *-- ClosingCard
 BarApp *-- VolumeOsd
 BarApp *-- DockActionStrip
 BarApp *-- DockPreview
+BarApp *-- DockPress
+LauncherState *-- PageMove
+LauncherState *-- FolderMove
 DockPreview *-- Animated
 DockActionStrip ..> DockAction
 BarApp *-- MediaSwitch
@@ -517,6 +557,7 @@ LauncherWorker ..> Catalog
 LauncherWorker ..> LauncherSnapshot
 LauncherSnapshot *-- LauncherItem
 LauncherSnapshot *-- LauncherFolder
+Launcher --> LauncherFolder : saved overrides
 LauncherWorker ..> LauncherItem
 LauncherItem *-- App
 X11Platform ..> SuperTap
@@ -606,7 +647,9 @@ class "Expanded cards renderer" as Cards {
   +quick_height(context, status): f32
   +airplane_active(context, status): bool
   +show(ui, id, card, width, palette, data, interactive, scroll_ready)
-  +show_launcher(ui, card, dock, palette, apps, folders, textures, state, pinned): LauncherAction
+  +show_launcher(ui, card, dock, palette, apps, folders, textures, state, pinned, prefs): LauncherAction
+  -paint_main_backdrop(ui, card, apps, folders, page, alpha)
+  +paint_launcher_icon_on(context, painter, item, textures, rect, color, alpha)
 }
 class MediaTextTransition {
   +old_title: Option<String>
@@ -672,6 +715,7 @@ enum Glyph {
   Rotate
   Search
   ChevronLeft
+  Pencil
   Chevron
   ChevronDown
   Check

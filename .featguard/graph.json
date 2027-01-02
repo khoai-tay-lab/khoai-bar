@@ -31,12 +31,13 @@
     "app-launcher": {
       "id": "app-launcher",
       "name": "Built-in desktop app catalog",
-      "description": "Scans and deduplicates XDG-visible desktop apps on a background worker, filtering unavailable nonempty Exec targets, assigning apps to visible GNOME folders through explicit IDs and categories while honoring exclusions, reading app-picker positions, and decoding icons with scalable terminal fallbacks.",
+      "description": "Scans and deduplicates XDG-visible desktop apps on a background worker, filtering unavailable nonempty Exec targets, assigning apps to visible GNOME folders through explicit IDs and categories while honoring exclusions, reading app-picker positions, and decoding icons with scalable terminal fallbacks. Applies saved launcher folder names and membership overrides to the worker catalog while retaining GNOME matching as the default.",
       "files": [
         "src/collectors/launcher.rs"
       ],
       "dependsOn": [
-        "app-dock"
+        "app-dock",
+        "configuration"
       ],
       "invariants": [
         "Desktop entry scans and icon file reads or decoding never block the UI thread.",
@@ -46,10 +47,12 @@
         "GNOME folder settings are read on the background catalog worker; missing gsettings or invalid folders leave a usable flat app grid.",
         "A desktop app appears once in the main launcher grid or its first matching folder, and remains directly searchable.",
         "Folder previews reference only decoded catalog items and retain unique desktop source paths.",
-        "Parseable GNOME app-picker positions order top-level apps and folders; unavailable or invalid layout uses alphabetical order.",
+        "Parseable GNOME app-picker positions order top-level apps and folders by default; saved custom positions take precedence, and unavailable or invalid GNOME layout uses alphabetical order.",
         "Terminal desktop entries with missing or unsuitable icons use an installed scalable terminal icon when available, with a visible UI badge as the final fallback.",
         "A visible GNOME folder claims matching launcher apps by explicit desktop file ID or category, except IDs in excluded-apps; claimed apps are absent from the top-level grid when search is empty.",
-        "Folder membership recognizes all visible desktop file IDs retained by a deduplicated launcher item, and each app belongs to at most its first matching folder."
+        "Folder membership recognizes all visible desktop file IDs retained by a deduplicated launcher item, and each app belongs to at most its first matching folder.",
+        "Saved folder overrides move each app into one existing folder or back to the main grid without changing desktop visibility filtering.",
+        "Folder previews reflect saved membership, order, and name changes immediately after accepted drops."
       ]
     },
     "application-bootstrap": {
@@ -105,7 +108,7 @@
     "configuration": {
       "id": "configuration",
       "name": "Configuration management",
-      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with dock pin persistence. Empty pins use GNOME favorites only while use_favorites is enabled; an explicit empty pin set stays empty.",
+      "description": "Creates, validates, reloads, saves, and resets backward-compatible TOML configuration with dock pin persistence. Empty pins use GNOME favorites only while use_favorites is enabled; an explicit empty pin set stays empty. Launcher layout preferences persist item order, folder order, membership overrides, and folder names in the same TOML file.",
       "files": [
         "src/config.rs"
       ],
@@ -122,7 +125,9 @@
         "Default layout places media and telemetry on the left, the dock at monitor center, and system status and clock on the right.",
         "Launcher, Khoai Fish, and Settings button are disabled by default but remain configurable.",
         "Manual is the default hide mode; always, autohide, and smart remain valid configuration values.",
-        "The Dock use_favorites flag defaults to true for backward-compatible GNOME favorite fallback, and false preserves an explicitly empty pin set."
+        "The Dock use_favorites flag defaults to true for backward-compatible GNOME favorite fallback, and false preserves an explicitly empty pin set.",
+        "Older config files default to GNOME launcher layout and folder membership when custom launcher preferences are absent.",
+        "Saved launcher order, folder membership overrides, and folder names survive config reloads."
       ]
     },
     "dashboard": {
@@ -223,7 +228,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row, cards, centered App Dock, and built-in App Launcher with a taller three-row grid, capped two-line labels, GNOME ordering, folder view, stable search, and persisted pins.",
+      "description": "Renders the fixed-bottom island row, cards, centered App Dock, and built-in App Launcher with animated page and folder navigation, icon-only folder controls, boundary-aware pagination, stable search, and drag-to-pin dock ordering. Supports clipped 220-millisecond carousel slides, edge-hover cross-page grid dragging, reorder previews, folder drops, inline folder renaming, and saved launcher layout. Edge drag paging has a cooldown, and cross-page reorder preview and persistence share page-aware insertion math.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -265,7 +270,8 @@
         "assets/icons/square-plus.svg",
         "assets/icons/x.svg",
         "assets/icons/search.svg",
-        "assets/icons/chevron-left.svg"
+        "assets/icons/chevron-left.svg",
+        "assets/icons/pencil.svg"
       ],
       "dependsOn": [
         "configuration",
@@ -377,16 +383,25 @@
         "The launcher displays eight columns and three rows per page, with wheel, arrow-key, chevron, and dot pagination and live search reset to the first page.",
         "Launcher app clicks launch detached with null standard streams and close the card; right-clicking an app toggles persisted dock pin state.",
         "The launcher closes on its grid button, an outside press, or Escape when search and folder views are clear; its sampled card rectangle enters X11 Shape Input without filling transparent gaps.",
-        "Opening and closing the launcher request continuous frames only while the morph moves; a closed launcher adds no idle repaint.",
+        "Launcher morphs, page and folder transitions, and active drags request continuous frames only while active; a settled launcher adds no continuous repaint.",
         "Expanded card widget hover and active background fills stay transparent where controls paint their own surfaces; media row and secondary control hover overlays use at most thirteen-alpha white over dark surfaces.",
         "The launcher and dock row share one connected surface while the dock row stays centered on its fixed baseline.",
         "Launcher app cells use unique index and desktop entry path ID scopes; the search field is clickable and focused on opening.",
         "Launcher pages keep eight columns and three rows at full size, center partial rows, and distinguish the active page dot.",
         "The expanded launcher gives three full main-grid rows enough height and padding for captions capped at two rendered lines while preserving the fixed dock baseline, strut, and sampled Shape Input rectangle.",
-        "The main grid includes GNOME folder cells with four-icon previews; a compact centered folder view offers Back, Edit pins, and paginated app cells.",
+        "The main grid includes GNOME folder cells with four-icon previews; a dimmed compact folder card offers Lucide Back and Pencil controls, inline title editing, and paginated app cells.",
         "A stable TextEdit ID retains search focus when the query becomes empty; Escape clears a query, then leaves a folder, then closes the launcher.",
         "Folder cells and app cells have unique push_id scopes; search includes folder members and Enter launches the top app match.",
-        "The Search apps placeholder and input text share the rounded search pill's vertical center with its bundled Lucide search icon, while the persistent TextEdit ID and focus behavior remain stable."
+        "The Search apps placeholder and input text share the rounded search pill's vertical center with its bundled Lucide search icon, while the persistent TextEdit ID and focus behavior remain stable.",
+        "Launcher main and folder pages render adjacent outgoing and incoming pages inside the inner grid clip, sliding in the navigation direction for about 220 milliseconds with ease-out timing; the outgoing page has no pointer hits.",
+        "Folder opening and closing scale and fade subtly while the main grid crossfades behind the folder.",
+        "Main pagination arrows are absent at the first and last page boundaries; folder pagination uses dots and wheel or keyboard navigation without arrows.",
+        "A held or dragged launcher app can be dropped into a dock slot; dragging a pinned dock icon can reorder it, and every accepted drop persists the explicit pin order with at most six pins.",
+        "Launcher and dock drags show a pointer ghost and dock insertion marker without launching an app or toggling a folder on release.",
+        "Grid drags show a floating ghost above the clipped carousel, a smoothly shifting drop gap or rounded slot highlight, and a highlighted folder target. Edge hover changes pages after about 400 milliseconds, then enforces a 600-millisecond cooldown and requires the pointer to leave the edge zone before another switch.",
+        "Accepted grid reorders and folder drops persist in config.toml and refresh folder mini previews without disturbing dock drop behavior.",
+        "Folder open and close retain scale and fade motion over a dark scrim while the fixed dock baseline, centered title, search alignment, and X11 input shape remain stable.",
+        "Grid reorder targets use the active page offset and resting grid coordinates. Preview and final order remove the source first, subtract one when moving forward, clamp the insertion index, and use the same target index."
       ]
     },
     "media-playback": {

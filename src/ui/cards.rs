@@ -1,4 +1,5 @@
 use crate::collectors::{launcher, media, power, status, system};
+use crate::config::Launcher as LauncherConfig;
 use crate::theme::{self, palette::Palette};
 use crate::ui::{dashboard, icons};
 use egui::{self, text::LayoutJob, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -14,6 +15,22 @@ const AIRPLANE_PENDING_ID: &str = "quick-airplane-pending";
 const AIRPLANE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
 pub const LAUNCHER_WIDTH: f32 = 720.0;
 pub const LAUNCHER_HEIGHT: f32 = 456.0;
+const PAGE_MOVE: Duration = Duration::from_millis(220);
+const FOLDER_MOVE: Duration = Duration::from_millis(180);
+const EDGE_HOVER: Duration = Duration::from_millis(400);
+const EDGE_COOLDOWN: Duration = Duration::from_millis(600);
+
+struct PageMove {
+    from: usize,
+    started: Instant,
+    direction: f32,
+}
+
+struct FolderMove {
+    started: Instant,
+    closing: bool,
+    main_page: usize,
+}
 
 #[derive(Default)]
 pub struct LauncherState {
@@ -22,11 +39,83 @@ pub struct LauncherState {
     pub focus_search: bool,
     pub folder: Option<usize>,
     pub folder_editing: bool,
+    pub folder_title: String,
+    page_move: Option<PageMove>,
+    folder_move: Option<FolderMove>,
+    pub dragging: Option<String>,
+    press: Option<(String, Instant)>,
+    edge_hover: Option<(i8, Instant)>,
+    edge_cooldown_until: Option<Instant>,
+    edge_needs_exit: bool,
+}
+
+impl LauncherState {
+    fn page_to(&mut self, page: usize, now: Instant) {
+        if page != self.page {
+            self.page_move = Some(PageMove {
+                from: self.page,
+                started: now,
+                direction: if page > self.page { 1.0 } else { -1.0 },
+            });
+            self.page = page;
+        }
+    }
+
+    pub fn close_folder(&mut self, now: Instant) {
+        if self.folder.is_some() && self.folder_move.as_ref().is_none_or(|m| !m.closing) {
+            self.folder_move = Some(FolderMove {
+                started: now,
+                closing: true,
+                main_page: self
+                    .folder_move
+                    .as_ref()
+                    .map_or(0, |movement| movement.main_page),
+            });
+            self.folder_editing = false;
+        }
+    }
+
+    pub fn reset_visuals(&mut self) {
+        self.page_move = None;
+        self.folder_move = None;
+        self.dragging = None;
+        self.press = None;
+        self.edge_hover = None;
+        self.edge_cooldown_until = None;
+        self.edge_needs_exit = false;
+    }
+
+    pub fn end_drag(&mut self) {
+        self.dragging = None;
+        self.press = None;
+        self.edge_hover = None;
+        self.edge_cooldown_until = None;
+        self.edge_needs_exit = false;
+    }
+
+    pub fn animating(&self, now: Instant) -> bool {
+        self.page_move
+            .as_ref()
+            .is_some_and(|m| now.duration_since(m.started) < PAGE_MOVE)
+            || self
+                .folder_move
+                .as_ref()
+                .is_some_and(|m| now.duration_since(m.started) < FOLDER_MOVE)
+    }
 }
 
 pub enum LauncherAction {
     Launch(String),
     TogglePin(String),
+    PlaceGrid {
+        id: String,
+        folder: Option<String>,
+        order: Vec<String>,
+    },
+    RenameFolder {
+        id: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -45,9 +134,33 @@ pub fn show_launcher(
     textures: &mut HashMap<String, egui::TextureHandle>,
     state: &mut LauncherState,
     pinned: &[String],
+    prefs: &LauncherConfig,
 ) -> Option<LauncherAction> {
     if card.width() < 200.0 || card.height() < 210.0 {
         return None;
+    }
+    let now = Instant::now();
+    if state
+        .folder_move
+        .as_ref()
+        .is_some_and(|m| m.closing && now.duration_since(m.started) >= FOLDER_MOVE)
+    {
+        state.page = state
+            .folder_move
+            .as_ref()
+            .map_or(0, |movement| movement.main_page);
+        state.folder = None;
+        state.folder_move = None;
+    }
+    if state
+        .page_move
+        .as_ref()
+        .is_some_and(|m| now.duration_since(m.started) >= PAGE_MOVE)
+    {
+        state.page_move = None;
+    }
+    if state.animating(now) || state.dragging.is_some() {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
     }
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -136,9 +249,20 @@ pub fn show_launcher(
         state.page = 0;
         state.folder = None;
         state.folder_editing = false;
+        state.reset_visuals();
     }
     let query = state.query.to_lowercase();
     let folder = state.folder.and_then(|index| folders.get(index));
+    let folder_progress = state.folder_move.as_ref().map_or(1.0, |movement| {
+        let t = (now.duration_since(movement.started).as_secs_f32() / FOLDER_MOVE.as_secs_f32())
+            .clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        if movement.closing {
+            1.0 - eased
+        } else {
+            eased
+        }
+    });
     let inner = folder.map(|_| {
         Rect::from_min_max(
             Pos2::new(
@@ -151,6 +275,35 @@ pub fn show_launcher(
             ),
         )
     });
+    let inner = inner.map(|rect| {
+        Rect::from_center_size(rect.center(), rect.size() * (0.96 + 0.04 * folder_progress))
+    });
+    if folder.is_some() {
+        paint_main_backdrop(
+            &mut child,
+            card,
+            pill_rect.bottom(),
+            body_bottom,
+            apps,
+            folders,
+            textures,
+            state
+                .folder_move
+                .as_ref()
+                .map_or(0, |movement| movement.main_page),
+            p,
+            1.0 - 0.45 * folder_progress,
+            prefs,
+        );
+        child.painter().rect_filled(
+            Rect::from_min_max(
+                Pos2::new(card.left() + 3.0, pill_rect.bottom() + 3.0),
+                Pos2::new(card.right() - 3.0, body_bottom),
+            ),
+            0.0,
+            egui::Color32::from_black_alpha((95.0 * folder_progress) as u8),
+        );
+    }
     if let Some(inner) = inner {
         if child.input(|input| {
             input.pointer.any_pressed()
@@ -158,9 +311,7 @@ pub fn show_launcher(
                     card.contains(pos) && !dock.contains(pos) && !inner.contains(pos)
                 })
         }) {
-            state.folder = None;
-            state.folder_editing = false;
-            state.page = 0;
+            state.close_folder(now);
         }
     }
     let folder = state.folder.and_then(|index| folders.get(index));
@@ -186,12 +337,7 @@ pub fn show_launcher(
                 .map(LauncherCell::App),
         );
         cells.extend((0..folders.len()).map(LauncherCell::Folder));
-        cells.sort_by_key(|cell| match cell {
-            LauncherCell::App(index) => (apps[*index].order, apps[*index].app.name.to_lowercase()),
-            LauncherCell::Folder(index) => {
-                (folders[*index].order, folders[*index].name.to_lowercase())
-            }
-        });
+        sort_main_cells(&mut cells, apps, folders, prefs);
     }
     let columns = if let Some(inner) = inner {
         if inner.width() < 520.0 {
@@ -216,25 +362,53 @@ pub fn show_launcher(
         )
     });
     let (left_key, right_key, enter, scroll, pointer) = input_action;
-    if enter {
+    if enter && !state.folder_editing {
         return cells.first().and_then(|cell| match cell {
             LauncherCell::App(index) => Some(LauncherAction::Launch(apps[*index].app.id.clone())),
             LauncherCell::Folder(_) => None,
         });
     }
     if let Some((folder, inner)) = folder.zip(inner) {
-        child
-            .painter()
-            .rect_filled(inner, 22.0, egui::Color32::from_rgb(0x29, 0x2e, 0x3b));
-        child.painter().text(
-            Pos2::new(inner.center().x, inner.top() + 25.0),
-            Align2::CENTER_CENTER,
-            &folder.name,
-            FontId::proportional(17.0),
-            p.text,
+        child.painter().rect_filled(
+            inner,
+            22.0,
+            egui::Color32::from_rgb(0x29, 0x2e, 0x3b).linear_multiply(folder_progress),
         );
-        let back = Rect::from_min_size(inner.min + Vec2::new(16.0, 9.0), Vec2::new(74.0, 32.0));
-        let back_response = child.interact(back, child.id().with("folder-back"), Sense::click());
+        if state.folder_editing {
+            let title_rect = Rect::from_center_size(
+                Pos2::new(inner.center().x, inner.top() + 25.0),
+                Vec2::new(250.0_f32.min(inner.width() - 110.0), 30.0),
+            );
+            let title_response = child.put(
+                title_rect,
+                egui::TextEdit::singleline(&mut state.folder_title)
+                    .id(child.id().with("folder-title"))
+                    .desired_width(title_rect.width())
+                    .horizontal_align(egui::Align::Center),
+            );
+            if title_response.lost_focus() || enter {
+                state.folder_editing = false;
+                let name = state.folder_title.trim();
+                if !name.is_empty() && name != folder.name {
+                    return Some(LauncherAction::RenameFolder {
+                        id: folder.id.clone(),
+                        name: name.to_string(),
+                    });
+                }
+            }
+        } else {
+            child.painter().text(
+                Pos2::new(inner.center().x, inner.top() + 25.0),
+                Align2::CENTER_CENTER,
+                &folder.name,
+                FontId::proportional(17.0),
+                p.text.linear_multiply(folder_progress),
+            );
+        }
+        let back = Rect::from_min_size(inner.min + Vec2::new(16.0, 9.0), Vec2::splat(32.0));
+        let back_response = child
+            .interact(back, child.id().with("folder-back"), Sense::click())
+            .on_hover_text("Back to Applications");
         if back_response.hovered() {
             child
                 .painter()
@@ -243,44 +417,52 @@ pub fn show_launcher(
         icons::paint(
             child.painter(),
             icons::Glyph::ChevronLeft,
-            Pos2::new(back.left() + 13.0, back.center().y),
+            back.center(),
             17.0,
-            p.text,
-        );
-        child.painter().text(
-            Pos2::new(back.left() + 27.0, back.center().y),
-            Align2::LEFT_CENTER,
-            "Back",
-            FontId::proportional(12.0),
-            p.text,
+            p.text.linear_multiply(folder_progress),
         );
         if back_response.clicked() {
-            state.folder = None;
-            state.folder_editing = false;
-            state.page = 0;
+            state.close_folder(now);
             return None;
         }
         let edit = Rect::from_min_size(
-            Pos2::new(inner.right() - 76.0, inner.top() + 9.0),
-            Vec2::new(60.0, 32.0),
+            Pos2::new(inner.right() - 48.0, inner.top() + 9.0),
+            Vec2::splat(32.0),
         );
         let edit_response = child
             .interact(edit, child.id().with("folder-edit"), Sense::click())
-            .on_hover_text("Click apps to pin or unpin");
+            .on_hover_text(if state.folder_editing {
+                "Save folder name"
+            } else {
+                "Rename folder"
+            });
         if edit_response.hovered() {
             child
                 .painter()
                 .rect_filled(edit, 16.0, egui::Color32::from_white_alpha(13));
         }
-        child.painter().text(
+        icons::paint(
+            child.painter(),
+            icons::Glyph::Pencil,
             edit.center(),
-            Align2::CENTER_CENTER,
-            if state.folder_editing { "Done" } else { "Edit" },
-            FontId::proportional(12.0),
-            p.text,
+            17.0,
+            p.text.linear_multiply(folder_progress),
         );
         if edit_response.clicked() {
-            state.folder_editing = !state.folder_editing;
+            if state.folder_editing {
+                state.folder_editing = false;
+                let name = state.folder_title.trim();
+                if !name.is_empty() && name != folder.name {
+                    return Some(LauncherAction::RenameFolder {
+                        id: folder.id.clone(),
+                        name: name.to_string(),
+                    });
+                }
+            } else {
+                state.folder_title = folder.name.clone();
+                state.folder_editing = true;
+                child.memory_mut(|memory| memory.request_focus(child.id().with("folder-title")));
+            }
         }
     }
     let grid = if let Some(inner) = inner {
@@ -303,14 +485,68 @@ pub fn show_launcher(
         0.0
     };
     if (left_key || scroll_step > 5.0) && state.page > 0 {
-        state.page -= 1;
+        state.page_to(state.page - 1, now);
     } else if (right_key || scroll_step < -5.0) && state.page + 1 < pages {
-        state.page += 1;
+        state.page_to(state.page + 1, now);
+    }
+    let edge = if state.dragging.is_some() {
+        pointer
+            .filter(|pos| pos.y >= grid.top() && pos.y <= grid.bottom())
+            .and_then(|pos| {
+                if pos.x >= grid.left() && pos.x <= grid.left() + 28.0 && state.page > 0 {
+                    Some(-1)
+                } else if pos.x <= grid.right()
+                    && pos.x >= grid.right() - 28.0
+                    && state.page + 1 < pages
+                {
+                    Some(1)
+                } else {
+                    None
+                }
+            })
+    } else {
+        None
+    };
+    if let Some(direction) = edge {
+        let cooling = state.edge_cooldown_until.is_some_and(|until| now < until);
+        if !cooling && !state.edge_needs_exit && state.page_move.is_none() {
+            let started = match state.edge_hover {
+                Some((previous, started)) if previous == direction => started,
+                _ => now,
+            };
+            if now.duration_since(started) >= EDGE_HOVER {
+                state.page_to((state.page as isize + direction as isize) as usize, now);
+                state.edge_cooldown_until = Some(now + EDGE_COOLDOWN);
+                state.edge_needs_exit = true;
+                state.edge_hover = None;
+            } else {
+                state.edge_hover = Some((direction, started));
+            }
+        } else {
+            state.edge_hover = None;
+        }
+        let x = if direction < 0 {
+            grid.left()
+        } else {
+            grid.right() - 28.0
+        };
+        child.painter().rect_filled(
+            Rect::from_min_size(Pos2::new(x, grid.top()), Vec2::new(28.0, grid.height())),
+            8.0,
+            egui::Color32::from_white_alpha(18),
+        );
+        child.ctx().request_repaint_after(Duration::from_millis(16));
+    } else {
+        state.edge_hover = None;
+        state.edge_needs_exit = false;
     }
     for (left, glyph, enabled) in [
         (true, icons::Glyph::ChevronLeft, state.page > 0),
         (false, icons::Glyph::Chevron, state.page + 1 < pages),
     ] {
+        if !enabled || inner.is_some() {
+            continue;
+        }
         let center = Pos2::new(
             if left {
                 if let Some(inner) = inner {
@@ -333,23 +569,17 @@ pub fn show_launcher(
             child.id().with(("launcher-page", left)),
             Sense::click(),
         );
-        if response.hovered() && enabled {
+        if response.hovered() {
             child
                 .painter()
                 .rect_filled(rect, 16.0, egui::Color32::from_white_alpha(13));
         }
-        icons::paint(
-            child.painter(),
-            glyph,
-            center,
-            20.0,
-            if enabled { p.text } else { p.faint },
-        );
-        if enabled && response.clicked() {
+        icons::paint(child.painter(), glyph, center, 20.0, p.text);
+        if response.clicked() {
             if left {
-                state.page -= 1;
+                state.page_to(state.page - 1, now);
             } else {
-                state.page += 1;
+                state.page_to(state.page + 1, now);
             }
         }
     }
@@ -362,127 +592,271 @@ pub fn show_launcher(
             p.dim,
         );
     }
-    let visible = cells
-        .len()
-        .saturating_sub(state.page * page_size)
-        .min(page_size);
-    let rows = visible.div_ceil(columns);
     let cell = Vec2::new(
         grid.width() / columns as f32,
         grid.height() / rows_per_page as f32,
     );
-    let first_row_y = grid.center().y - rows as f32 * cell.y / 2.0;
-    for (slot, entry) in cells
-        .iter()
-        .skip(state.page * page_size)
-        .take(page_size)
-        .enumerate()
-    {
-        let row = slot / columns;
-        let col = slot % columns;
-        let row_count = (visible - row * columns).min(columns);
-        let row_start = grid.center().x - row_count as f32 * cell.x / 2.0;
-        let rect = Rect::from_min_size(
-            Pos2::new(
-                row_start + col as f32 * cell.x,
-                first_row_y + row as f32 * cell.y,
-            ),
-            cell,
+    let drop_slot =
+        pointer.and_then(|pos| grid_slot_at(pos, grid, &cells, state.page, columns, page_size));
+    let drop_folder = if folder.is_none() {
+        drop_slot.and_then(|slot| match cells.get(slot) {
+            Some(LauncherCell::Folder(index)) => Some(folders[*index].id.clone()),
+            _ => None,
+        })
+    } else {
+        None
+    };
+    let mut display_cells = cells.clone();
+    if let (Some(id), Some(slot)) = (state.dragging.as_ref(), drop_slot) {
+        if drop_folder.is_none() {
+            display_cells = preview_grid_order(&cells, apps, id, slot);
+        }
+    }
+    let mut passes = Vec::with_capacity(2);
+    if let Some(movement) = &state.page_move {
+        let t = (now.duration_since(movement.started).as_secs_f32() / PAGE_MOVE.as_secs_f32())
+            .clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        passes.push((
+            movement.from,
+            -movement.direction * grid.width() * eased,
+            1.0,
+            false,
+        ));
+        passes.push((
+            state.page,
+            movement.direction * grid.width() * (1.0 - eased),
+            1.0,
+            true,
+        ));
+    } else {
+        passes.push((state.page, 0.0, 1.0, true));
+    }
+    for (paint_page, slide, alpha, interactive) in passes {
+        let mut page_child = child.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("launcher-page-content", interactive))
+                .max_rect(grid),
         );
-        let cell_id = match entry {
-            LauncherCell::App(index) => format!("app:{}:{}", index, apps[*index].path.display()),
-            LauncherCell::Folder(index) => format!("folder:{}", folders[*index].id),
-        };
-        let action = child.push_id(cell_id, |child| {
-            let hit = rect.shrink2(Vec2::new(3.0, 5.0));
-            let response = child.interact(hit, child.id().with("app"), Sense::click());
-            if response.hovered() {
-                child
-                    .painter()
-                    .rect_filled(hit, 13.0, egui::Color32::from_white_alpha(13));
-            }
-            let icon = Rect::from_center_size(
-                Pos2::new(rect.center().x, rect.top() + 30.0),
-                Vec2::splat(42.0),
-            );
-            let label = match entry {
-                LauncherCell::App(index) => {
-                    let item = &apps[*index];
-                    paint_launcher_icon(child, item, textures, icon, p.text);
-                    if pinned.iter().any(|id| id == &item.app.id) {
-                        child.painter().circle_filled(
-                            Pos2::new(icon.right() - 2.0, icon.bottom() - 2.0),
-                            3.0,
-                            p.accent,
-                        );
-                    }
-                    &item.app.name
-                }
-                LauncherCell::Folder(index) => {
-                    let folder = &folders[*index];
-                    child.painter().rect_filled(
-                        icon.expand(4.0),
-                        13.0,
-                        egui::Color32::from_rgb(0x3b, 0x42, 0x55),
-                    );
-                    for (preview, app_index) in folder.apps.iter().take(4).enumerate() {
-                        let x = preview % 2;
-                        let y = preview / 2;
-                        let mini = Rect::from_min_size(
-                            Pos2::new(icon.left() + x as f32 * 22.0, icon.top() + y as f32 * 22.0),
-                            Vec2::splat(19.0),
-                        );
-                        paint_launcher_icon(child, &apps[*app_index], textures, mini, p.text);
-                    }
-                    &folder.name
-                }
-            };
-            let caption = Rect::from_min_max(
-                Pos2::new(rect.left() + 3.0, rect.top() + 58.0),
-                Pos2::new(rect.right() - 3.0, rect.bottom() - 5.0),
-            );
-            let mut job = LayoutJob::simple(
-                label.clone(),
-                FontId::proportional(11.5),
-                p.text,
-                caption.width(),
-            );
-            job.wrap.max_rows = 2;
-            let galley = child.painter().layout_job(job);
-            child.painter().with_clip_rect(caption).galley(
+        page_child.set_clip_rect(grid.intersect(child.clip_rect()));
+        let visible = display_cells
+            .len()
+            .saturating_sub(paint_page * page_size)
+            .min(page_size);
+        let rows = visible.div_ceil(columns);
+        let first_row_y = grid.center().y - rows as f32 * cell.y / 2.0;
+        for (slot, entry) in display_cells
+            .iter()
+            .skip(paint_page * page_size)
+            .take(page_size)
+            .enumerate()
+        {
+            let row = slot / columns;
+            let col = slot % columns;
+            let row_count = (visible - row * columns).min(columns);
+            let row_start = grid.center().x - row_count as f32 * cell.x / 2.0 + slide;
+            let mut rect = Rect::from_min_size(
                 Pos2::new(
-                    caption.center().x - galley.size().x / 2.0,
-                    caption.top() + (caption.height() - galley.size().y).max(0.0) / 2.0,
+                    row_start + col as f32 * cell.x,
+                    first_row_y + row as f32 * cell.y,
                 ),
-                galley,
-                p.text,
+                cell,
             );
-            if response.clicked() {
-                match entry {
+            let cell_id = match entry {
+                LauncherCell::App(index) => {
+                    format!("app:{}:{}", index, apps[*index].path.display())
+                }
+                LauncherCell::Folder(index) => format!("folder:{}", folders[*index].id),
+            };
+            if state.page_move.is_none() {
+                let x = child.ctx().animate_value_with_time(
+                    egui::Id::new(("launcher-drag-x", &cell_id)),
+                    rect.min.x,
+                    0.16,
+                );
+                let y = child.ctx().animate_value_with_time(
+                    egui::Id::new(("launcher-drag-y", &cell_id)),
+                    rect.min.y,
+                    0.16,
+                );
+                rect = Rect::from_min_size(Pos2::new(x, y), cell);
+            }
+            let action = page_child.push_id(cell_id, |child| {
+                let hit = rect.shrink2(Vec2::new(3.0, 5.0));
+                let dragged = matches!(entry, LauncherCell::App(index)
+                    if state.dragging.as_deref() == Some(apps[*index].app.id.as_str()));
+                let response = child.interact(
+                    hit,
+                    child.id().with("app"),
+                    if interactive {
+                        Sense::click_and_drag()
+                    } else {
+                        Sense::hover()
+                    },
+                );
+                if dragged {
+                    child.painter().rect_filled(
+                        hit.shrink(7.0), 12.0, egui::Color32::from_white_alpha(18),
+                    );
+                    return None;
+                }
+                if interactive && state.dragging.is_some() && matches!(entry,
+                    LauncherCell::Folder(index) if drop_folder.as_deref() == Some(folders[*index].id.as_str())) {
+                    child.painter().rect_filled(
+                        hit, 13.0, p.accent.linear_multiply(0.35),
+                    );
+                } else if interactive && response.hovered() && state.dragging.is_none() {
+                    child
+                        .painter()
+                        .rect_filled(hit, 13.0, egui::Color32::from_white_alpha(13));
+                }
+                let icon = Rect::from_center_size(
+                    Pos2::new(rect.center().x, rect.top() + 30.0),
+                    Vec2::splat(42.0),
+                );
+                let label = match entry {
                     LauncherCell::App(index) => {
-                        return Some(if state.folder_editing {
-                            LauncherAction::TogglePin(apps[*index].app.id.clone())
-                        } else {
-                            LauncherAction::Launch(apps[*index].app.id.clone())
-                        });
+                        let item = &apps[*index];
+                        paint_launcher_icon(
+                            child,
+                            item,
+                            textures,
+                            icon,
+                            p.text,
+                            alpha * folder_progress,
+                        );
+                        if pinned.iter().any(|id| id == &item.app.id) {
+                            child.painter().circle_filled(
+                                Pos2::new(icon.right() - 2.0, icon.bottom() - 2.0),
+                                3.0,
+                                p.accent.linear_multiply(alpha * folder_progress),
+                            );
+                        }
+                        &item.app.name
                     }
                     LauncherCell::Folder(index) => {
-                        state.folder = Some(*index);
-                        state.folder_editing = false;
-                        state.page = 0;
-                        return None;
+                        let folder = &folders[*index];
+                        child.painter().rect_filled(
+                            icon.expand(4.0),
+                            13.0,
+                            egui::Color32::from_rgb(0x3b, 0x42, 0x55)
+                                .linear_multiply(alpha * folder_progress),
+                        );
+                        for (preview, app_index) in folder.apps.iter().take(4).enumerate() {
+                            let x = preview % 2;
+                            let y = preview / 2;
+                            let mini = Rect::from_min_size(
+                                Pos2::new(
+                                    icon.left() + x as f32 * 22.0,
+                                    icon.top() + y as f32 * 22.0,
+                                ),
+                                Vec2::splat(19.0),
+                            );
+                            paint_launcher_icon(
+                                child,
+                                &apps[*app_index],
+                                textures,
+                                mini,
+                                p.text,
+                                alpha * folder_progress,
+                            );
+                        }
+                        &folder.name
+                    }
+                };
+                let caption = Rect::from_min_max(
+                    Pos2::new(rect.left() + 3.0, rect.top() + 58.0),
+                    Pos2::new(rect.right() - 3.0, rect.bottom() - 5.0),
+                );
+                let mut job = LayoutJob::simple(
+                    label.clone(),
+                    FontId::proportional(11.5),
+                    p.text.linear_multiply(alpha * folder_progress),
+                    caption.width(),
+                );
+                job.wrap.max_rows = 2;
+                let galley = child.painter().layout_job(job);
+                child.painter().with_clip_rect(caption).galley(
+                    Pos2::new(
+                        caption.center().x - galley.size().x / 2.0,
+                        caption.top() + (caption.height() - galley.size().y).max(0.0) / 2.0,
+                    ),
+                    galley,
+                    p.text.linear_multiply(alpha * folder_progress),
+                );
+                if interactive {
+                    if let LauncherCell::App(index) = entry {
+                        let id = &apps[*index].app.id;
+                        if response.is_pointer_button_down_on() {
+                            let pressed = state.press.get_or_insert_with(|| (id.clone(), now));
+                            if pressed.0 == *id
+                                && (response.drag_started()
+                                    || now.duration_since(pressed.1) >= Duration::from_millis(350))
+                            {
+                                state.dragging = Some(id.clone());
+                            } else {
+                                child
+                                    .ctx()
+                                    .request_repaint_after(Duration::from_millis(350));
+                            }
+                        }
                     }
                 }
+                if interactive && response.clicked() && state.dragging.is_none() {
+                    match entry {
+                        LauncherCell::App(index) => {
+                            return Some(LauncherAction::Launch(apps[*index].app.id.clone()));
+                        }
+                        LauncherCell::Folder(index) => {
+                            let main_page = state.page;
+                            state.folder = Some(*index);
+                            state.folder_editing = false;
+                            state.folder_title = folders[*index].name.clone();
+                            state.page = 0;
+                            state.page_move = None;
+                            state.folder_move = Some(FolderMove {
+                                started: now,
+                                closing: false,
+                                main_page,
+                            });
+                            return None;
+                        }
+                    }
+                }
+                if interactive && response.secondary_clicked() {
+                    if let LauncherCell::App(index) = entry {
+                        return Some(LauncherAction::TogglePin(apps[*index].app.id.clone()));
+                    }
+                }
+                None
+            });
+            if action.inner.is_some() {
+                return action.inner;
             }
-            if response.secondary_clicked() {
-                if let LauncherCell::App(index) = entry {
-                    return Some(LauncherAction::TogglePin(apps[*index].app.id.clone()));
+        }
+        if interactive && state.page_move.is_none() && state.dragging.is_some() {
+            if let Some(target_idx) = drop_slot.filter(|_| drop_folder.is_none()) {
+                let page_start = paint_page * page_size;
+                if target_idx >= page_start && target_idx <= page_start + visible {
+                    let local_slot = (target_idx - page_start).min(visible.saturating_sub(1));
+                    let row = local_slot / columns;
+                    let col = local_slot % columns;
+                    let row_count = visible.saturating_sub(row * columns).min(columns).max(1);
+                    let slot_rect = Rect::from_min_size(
+                        Pos2::new(
+                            grid.center().x - row_count as f32 * cell.x / 2.0 + col as f32 * cell.x,
+                            first_row_y + row as f32 * cell.y,
+                        ),
+                        cell,
+                    );
+                    page_child.painter().rect_stroke(
+                        slot_rect.shrink2(Vec2::new(6.0, 8.0)),
+                        12.0,
+                        Stroke::new(1.5_f32, p.accent.linear_multiply(0.8)),
+                        egui::StrokeKind::Inside,
+                    );
                 }
             }
-            None
-        });
-        if action.inner.is_some() {
-            return action.inner;
         }
     }
     let dots_y = inner.map_or(body_bottom - 18.0, |inner| inner.bottom() - 12.0);
@@ -492,8 +866,7 @@ pub fn show_launcher(
         let dot = Rect::from_center_size(center, Vec2::splat(8.0));
         let response = child.interact(dot, child.id().with(("launcher-dot", page)), Sense::click());
         if response.clicked() {
-            state.page = page;
-            child.ctx().request_repaint();
+            state.page_to(page, now);
         }
         child.painter().circle_filled(
             center,
@@ -505,37 +878,273 @@ pub fn show_launcher(
             },
         );
     }
+    if let (Some(id), Some(_)) = (state.dragging.as_ref(), drop_slot) {
+        if child.input(|input| input.pointer.any_released()) {
+            let destination = drop_folder
+                .clone()
+                .or_else(|| folder.map(|folder| folder.id.clone()));
+            let order = if let Some(folder_id) = &drop_folder {
+                folders
+                    .iter()
+                    .find(|folder| &folder.id == folder_id)
+                    .map(|folder| {
+                        folder
+                            .apps
+                            .iter()
+                            .map(|index| format!("app:{}", apps[*index].app.id))
+                            .chain(std::iter::once(format!("app:{id}")))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                display_cells
+                    .iter()
+                    .map(|cell| cell_key(*cell, apps, folders))
+                    .collect()
+            };
+            return Some(LauncherAction::PlaceGrid {
+                id: id.clone(),
+                folder: destination,
+                order,
+            });
+        }
+    }
     None
 }
 
-fn paint_launcher_icon(
+fn grid_slot_at(
+    pos: Pos2,
+    grid: Rect,
+    cells: &[LauncherCell],
+    page: usize,
+    columns: usize,
+    page_size: usize,
+) -> Option<usize> {
+    if !grid.contains(pos) {
+        return None;
+    }
+    let visible = cells.len().saturating_sub(page * page_size).min(page_size);
+    let rows = visible.div_ceil(columns).max(1);
+    let cell = Vec2::new(
+        grid.width() / columns as f32,
+        grid.height() / (page_size / columns) as f32,
+    );
+    let first_y = grid.center().y - rows as f32 * cell.y / 2.0;
+    let row = ((pos.y - first_y) / cell.y)
+        .floor()
+        .clamp(0.0, (rows - 1) as f32) as usize;
+    let row_count = visible.saturating_sub(row * columns).min(columns);
+    let first_x = grid.center().x - row_count as f32 * cell.x / 2.0;
+    let column = ((pos.x - first_x) / cell.x)
+        .floor()
+        .clamp(0.0, row_count as f32) as usize;
+    let local_slot = row * columns + column;
+    Some((page * page_size + local_slot).min(cells.len()))
+}
+
+fn preview_grid_order(
+    cells: &[LauncherCell],
+    apps: &[launcher::Item],
+    id: &str,
+    target_idx: usize,
+) -> Vec<LauncherCell> {
+    let mut preview = cells.to_vec();
+    if let Some(from_idx) = preview
+        .iter()
+        .position(|entry| matches!(entry, LauncherCell::App(index) if apps[*index].app.id == id))
+    {
+        move_to_target(&mut preview, from_idx, target_idx);
+    } else if let Some(index) = apps.iter().position(|item| item.app.id == id) {
+        preview.insert(target_idx.min(preview.len()), LauncherCell::App(index));
+    }
+    preview
+}
+
+fn move_to_target<T>(items: &mut Vec<T>, from_idx: usize, target_idx: usize) {
+    let entry = items.remove(from_idx);
+    let insert_idx = target_idx
+        .saturating_sub(usize::from(from_idx < target_idx))
+        .min(items.len());
+    items.insert(insert_idx, entry);
+}
+
+fn cell_key(cell: LauncherCell, apps: &[launcher::Item], folders: &[launcher::Folder]) -> String {
+    match cell {
+        LauncherCell::App(index) => format!("app:{}", apps[index].app.id),
+        LauncherCell::Folder(index) => format!("folder:{}", folders[index].id),
+    }
+}
+
+fn sort_main_cells(
+    cells: &mut [LauncherCell],
+    apps: &[launcher::Item],
+    folders: &[launcher::Folder],
+    prefs: &LauncherConfig,
+) {
+    cells.sort_by_key(|cell| {
+        let key = cell_key(*cell, apps, folders);
+        let custom = prefs.item_order.iter().position(|item| item == &key);
+        let (gnome, name) = match cell {
+            LauncherCell::App(index) => (apps[*index].order, apps[*index].app.name.to_lowercase()),
+            LauncherCell::Folder(index) => {
+                (folders[*index].order, folders[*index].name.to_lowercase())
+            }
+        };
+        (custom.is_none(), custom.unwrap_or(usize::MAX), gnome, name)
+    });
+}
+
+fn paint_main_backdrop(
+    ui: &mut egui::Ui,
+    card: Rect,
+    search_bottom: f32,
+    body_bottom: f32,
+    apps: &[launcher::Item],
+    folders: &[launcher::Folder],
+    textures: &mut HashMap<String, egui::TextureHandle>,
+    page: usize,
+    palette: Palette,
+    alpha: f32,
+    prefs: &LauncherConfig,
+) {
+    let grid = Rect::from_min_max(
+        Pos2::new(card.left() + 49.0, search_bottom + 12.0),
+        Pos2::new(card.right() - 49.0, body_bottom - 31.0),
+    );
+    if grid.height() < 190.0 {
+        return;
+    }
+    let grouped: std::collections::HashSet<_> = folders
+        .iter()
+        .flat_map(|folder| folder.apps.iter().copied())
+        .collect();
+    let mut cells: Vec<_> = (0..apps.len())
+        .filter(|index| !grouped.contains(index))
+        .map(LauncherCell::App)
+        .chain((0..folders.len()).map(LauncherCell::Folder))
+        .collect();
+    sort_main_cells(&mut cells, apps, folders, prefs);
+    let cell_size = Vec2::new(grid.width() / 8.0, grid.height() / 3.0);
+    let visible = cells.len().saturating_sub(page * 24).min(24);
+    let rows = visible.div_ceil(8);
+    let first_y = grid.center().y - rows as f32 * cell_size.y / 2.0;
+    let mut backdrop = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("folder-backdrop")
+            .max_rect(grid),
+    );
+    backdrop.set_clip_rect(grid.intersect(ui.clip_rect()));
+    for (slot, entry) in cells.iter().skip(page * 24).take(24).enumerate() {
+        let row = slot / 8;
+        let row_count = (visible - row * 8).min(8);
+        let x = grid.center().x - row_count as f32 * cell_size.x / 2.0
+            + (slot % 8) as f32 * cell_size.x;
+        let rect = Rect::from_min_size(Pos2::new(x, first_y + row as f32 * cell_size.y), cell_size);
+        let icon = Rect::from_center_size(
+            Pos2::new(rect.center().x, rect.top() + 30.0),
+            Vec2::splat(42.0),
+        );
+        let label = match entry {
+            LauncherCell::App(index) => {
+                paint_launcher_icon(
+                    &backdrop,
+                    &apps[*index],
+                    textures,
+                    icon,
+                    palette.text,
+                    alpha,
+                );
+                &apps[*index].app.name
+            }
+            LauncherCell::Folder(index) => {
+                let folder = &folders[*index];
+                backdrop.painter().rect_filled(
+                    icon.expand(4.0),
+                    13.0,
+                    egui::Color32::from_rgb(0x3b, 0x42, 0x55).linear_multiply(alpha),
+                );
+                for (preview, app_index) in folder.apps.iter().take(4).enumerate() {
+                    let mini = Rect::from_min_size(
+                        icon.min
+                            + Vec2::new((preview % 2) as f32 * 22.0, (preview / 2) as f32 * 22.0),
+                        Vec2::splat(19.0),
+                    );
+                    paint_launcher_icon(
+                        &backdrop,
+                        &apps[*app_index],
+                        textures,
+                        mini,
+                        palette.text,
+                        alpha,
+                    );
+                }
+                &folder.name
+            }
+        };
+        let caption = Rect::from_min_max(
+            Pos2::new(rect.left() + 3.0, rect.top() + 58.0),
+            Pos2::new(rect.right() - 3.0, rect.bottom() - 5.0),
+        );
+        let mut job = LayoutJob::simple(
+            label.clone(),
+            FontId::proportional(11.5),
+            palette.text.linear_multiply(alpha),
+            caption.width(),
+        );
+        job.wrap.max_rows = 2;
+        let galley = backdrop.painter().layout_job(job);
+        backdrop.painter().with_clip_rect(caption).galley(
+            Pos2::new(
+                caption.center().x - galley.size().x / 2.0,
+                caption.top() + (caption.height() - galley.size().y).max(0.0) / 2.0,
+            ),
+            galley,
+            palette.text.linear_multiply(alpha),
+        );
+    }
+}
+
+pub(crate) fn paint_launcher_icon(
     ui: &egui::Ui,
     item: &launcher::Item,
     textures: &mut HashMap<String, egui::TextureHandle>,
     rect: Rect,
     color: egui::Color32,
+    alpha: f32,
+) {
+    paint_launcher_icon_on(ui.ctx(), ui.painter(), item, textures, rect, color, alpha);
+}
+
+pub(crate) fn paint_launcher_icon_on(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    item: &launcher::Item,
+    textures: &mut HashMap<String, egui::TextureHandle>,
+    rect: Rect,
+    color: egui::Color32,
+    alpha: f32,
 ) {
     if let Some(image) = &item.image {
         let texture = textures.entry(item.app.id.clone()).or_insert_with(|| {
-            ui.ctx().load_texture(
+            ctx.load_texture(
                 format!("launcher-{}", item.app.id),
                 image.clone(),
                 egui::TextureOptions::LINEAR,
             )
         });
-        ui.painter().image(
+        painter.image(
             texture.id(),
             rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            egui::Color32::WHITE,
+            egui::Color32::WHITE.linear_multiply(alpha),
         );
     } else {
-        ui.painter().rect_filled(
+        painter.rect_filled(
             rect,
             rect.width() / 4.0,
-            egui::Color32::from_rgb(0x24, 0x25, 0x2a),
+            egui::Color32::from_rgb(0x24, 0x25, 0x2a).linear_multiply(alpha),
         );
-        ui.painter().text(
+        painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
             item.app
@@ -546,7 +1155,7 @@ fn paint_launcher_icon(
                 .to_uppercase()
                 .to_string(),
             FontId::proportional(rect.width() * 0.5),
-            color,
+            color.linear_multiply(alpha),
         );
     }
 }
@@ -2368,6 +2977,37 @@ fn telemetry(ui: &mut egui::Ui, r: Rect, p: Palette, data: &mut Data<'_>) {
 mod tests {
     use super::*;
     use crate::config::Appearance;
+
+    #[test]
+    fn grid_reorder_uses_absolute_page_targets() {
+        let grid = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0));
+        let cells: Vec<_> = (0..32).map(LauncherCell::App).collect();
+        let target = |column: f32| {
+            grid_slot_at(
+                Pos2::new(column * 100.0 + 50.0, 150.0),
+                grid,
+                &cells,
+                1,
+                8,
+                24,
+            )
+            .unwrap()
+        };
+        assert_eq!(target(0.0), 24);
+        assert_eq!(target(4.0), 28);
+
+        let mut first: Vec<_> = (0..32).collect();
+        move_to_target(&mut first, 2, target(0.0));
+        assert_eq!(first.iter().position(|item| *item == 2), Some(23));
+
+        let mut middle: Vec<_> = (0..32).collect();
+        move_to_target(&mut middle, 2, target(4.0));
+        assert_eq!(middle.iter().position(|item| *item == 2), Some(27));
+
+        let mut same_page: Vec<_> = (0..32).collect();
+        move_to_target(&mut same_page, 25, target(5.0));
+        assert_eq!(same_page.iter().position(|item| *item == 25), Some(28));
+    }
 
     #[test]
     fn bluetooth_split_tile_keeps_toggle_and_chevron_clicks_separate() {

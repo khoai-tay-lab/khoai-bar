@@ -58,6 +58,11 @@ struct DockPreview {
     scroll: f32,
 }
 
+struct DockPress {
+    app_id: String,
+    started: Instant,
+}
+
 #[derive(Clone, Copy)]
 enum DockAction {
     Pin,
@@ -292,6 +297,7 @@ pub struct BarApp {
     super_receiver: mpsc::Receiver<()>,
     launcher_apps: Vec<launcher::Item>,
     launcher_folders: Vec<launcher::Folder>,
+    launcher_base_folders: Vec<launcher::Folder>,
     launcher_textures: HashMap<String, egui::TextureHandle>,
     launcher_state: cards::LauncherState,
     launcher_open: bool,
@@ -303,6 +309,8 @@ pub struct BarApp {
     dock_action_width: Animated,
     dock_preview: Option<DockPreview>,
     dock_preview_suppressed: Option<String>,
+    dock_press: Option<DockPress>,
+    dock_drag: Option<String>,
     window_close_commands: mpsc::SyncSender<Window>,
     icon_cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
     dashboard: Arc<Mutex<DashboardState>>,
@@ -399,6 +407,7 @@ impl BarApp {
             super_receiver: wake_receiver(X11Platform::spawn_super_listener(), ctx.clone()),
             launcher_apps: Vec::new(),
             launcher_folders: Vec::new(),
+            launcher_base_folders: Vec::new(),
             launcher_textures: HashMap::new(),
             launcher_state: cards::LauncherState::default(),
             launcher_open: false,
@@ -410,6 +419,8 @@ impl BarApp {
             dock_action_width: Animated::new(0.0),
             dock_preview: None,
             dock_preview_suppressed: None,
+            dock_press: None,
+            dock_drag: None,
             window_close_commands: X11Platform::spawn_window_closer(),
             icon_cache: HashMap::new(),
             attached: false,
@@ -442,10 +453,12 @@ impl BarApp {
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(snapshot) = self.launcher_receiver.try_recv() {
             self.launcher_apps = snapshot.items;
-            self.launcher_folders = snapshot.folders;
+            self.launcher_base_folders = snapshot.folders;
+            self.refresh_launcher_folders();
             self.launcher_state.folder = None;
             self.launcher_state.folder_editing = false;
             self.launcher_state.page = 0;
+            self.launcher_state.reset_visuals();
             self.launcher_textures.clear();
         }
         while let Ok(clocks) = self.world_clock_receiver.try_recv() {
@@ -523,6 +536,7 @@ impl BarApp {
             self.last_config_poll = Instant::now();
             if self.config.poll() {
                 self.apply_runtime_config(ctx);
+                self.refresh_launcher_folders();
                 let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
                 panel.config = self.config.current.clone();
                 panel.revision = panel.revision.wrapping_add(1);
@@ -591,6 +605,15 @@ impl BarApp {
         }
     }
 
+    fn refresh_launcher_folders(&mut self) {
+        self.launcher_folders = self.launcher_base_folders.clone();
+        launcher::apply_preferences(
+            &self.launcher_apps,
+            &mut self.launcher_folders,
+            &self.config.current.modules.launcher,
+        );
+    }
+
     fn process_panel(&mut self, ctx: &egui::Context) {
         let (next, actions) = {
             let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
@@ -606,6 +629,7 @@ impl BarApp {
             config.sanitize();
             self.config.current = config;
             self.apply_runtime_config(ctx);
+            self.refresh_launcher_folders();
         }
         for action in actions {
             let result = match action {
@@ -622,6 +646,7 @@ impl BarApp {
                 Action::Revert => {
                     self.config.reload();
                     self.apply_runtime_config(ctx);
+                    self.refresh_launcher_folders();
                     let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
                     panel.config = self.config.current.clone();
                     panel.revision = panel.revision.wrapping_add(1);
@@ -1841,6 +1866,101 @@ impl BarApp {
         panel.revision = panel.revision.wrapping_add(1);
         self.panel_revision = panel.revision;
     }
+
+    fn place_dock_pin(&mut self, id: &str, slot: usize) {
+        let mut pins: Vec<String> = self
+            .dock_apps
+            .iter()
+            .filter(|app| app.pinned)
+            .map(|app| app.id.clone())
+            .collect();
+        let original = pins.clone();
+        let previous_slot = pins.iter().position(|pin| pin == id);
+        pins.retain(|pin| pin != id);
+        let slot = if previous_slot.is_some_and(|old| old < slot) {
+            slot.saturating_sub(1)
+        } else {
+            slot
+        };
+        let slot = if previous_slot.is_none() && pins.len() >= 6 {
+            slot.min(5)
+        } else {
+            slot.min(pins.len())
+        };
+        pins.insert(slot, id.to_string());
+        pins.truncate(6);
+        if pins == original && !self.config.current.modules.dock.use_favorites {
+            return;
+        }
+        let previous = self.config.current.modules.dock.clone();
+        self.config.current.modules.dock.pinned = pins;
+        self.config.current.modules.dock.use_favorites = false;
+        if let Err(error) = self.config.save() {
+            self.config.current.modules.dock = previous;
+            eprintln!("khoai-bar: could not save dock order: {error}");
+            return;
+        }
+        self.last_apps_poll = Instant::now() - Duration::from_secs(1);
+        if let Ok(windows) = self.platform.app_windows() {
+            self.dock_apps = self.app_catalog.apps_with_favorites(
+                &self.config.current.modules.dock.pinned,
+                false,
+                &windows,
+            );
+        }
+        let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+        panel.config = self.config.current.clone();
+        panel.revision = panel.revision.wrapping_add(1);
+        self.panel_revision = panel.revision;
+    }
+
+    fn save_launcher_preferences(&mut self, previous: crate::config::Launcher) {
+        if let Err(error) = self.config.save() {
+            self.config.current.modules.launcher = previous;
+            eprintln!("khoai-bar: could not save launcher layout: {error}");
+            return;
+        }
+        self.refresh_launcher_folders();
+        let mut panel = self.panel.lock().unwrap_or_else(|p| p.into_inner());
+        panel.config = self.config.current.clone();
+        panel.revision = panel.revision.wrapping_add(1);
+        self.panel_revision = panel.revision;
+    }
+
+    fn place_launcher_item(&mut self, id: String, folder: Option<String>, order: Vec<String>) {
+        let previous = self.config.current.modules.launcher.clone();
+        let prefs = &mut self.config.current.modules.launcher;
+        prefs
+            .memberships
+            .insert(id, folder.clone().unwrap_or_default());
+        if let Some(folder_id) = folder {
+            prefs.folder_order.insert(
+                folder_id,
+                order
+                    .into_iter()
+                    .filter_map(|key| key.strip_prefix("app:").map(str::to_owned))
+                    .collect(),
+            );
+        } else {
+            prefs.item_order = order;
+        }
+        self.save_launcher_preferences(previous);
+    }
+
+    fn rename_launcher_folder(&mut self, id: String, name: String) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let previous = self.config.current.modules.launcher.clone();
+        self.config
+            .current
+            .modules
+            .launcher
+            .folder_names
+            .insert(id, name.to_string());
+        self.save_launcher_preferences(previous);
+    }
 }
 
 impl eframe::App for BarApp {
@@ -1856,6 +1976,9 @@ impl eframe::App for BarApp {
             self.dock_preview = None;
             self.dock_preview_suppressed = None;
             self.launcher_open = false;
+            self.launcher_state.end_drag();
+            self.dock_drag = None;
+            self.dock_press = None;
         }
         let scale = ctx.pixels_per_point();
         if (scale - self.last_scale).abs() > f32::EPSILON {
@@ -1893,14 +2016,15 @@ impl eframe::App for BarApp {
         };
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if escape {
+            self.launcher_state.end_drag();
+            self.dock_drag = None;
+            self.dock_press = None;
             if self.launcher_open && !self.launcher_state.query.is_empty() {
                 self.launcher_state.query.clear();
                 self.launcher_state.page = 0;
                 self.launcher_state.focus_search = true;
             } else if self.launcher_open && self.launcher_state.folder.is_some() {
-                self.launcher_state.folder = None;
-                self.launcher_state.folder_editing = false;
-                self.launcher_state.page = 0;
+                self.launcher_state.close_folder(now);
                 self.launcher_state.focus_search = true;
             } else {
                 self.launcher_open = false;
@@ -2485,8 +2609,15 @@ impl eframe::App for BarApp {
                     } else {
                         card_pill_click_rect(island.rect, bottom_strip)
                     };
-                    let response =
-                        ui.interact(click_rect, Id::new(("island", &island.id)), Sense::click());
+                    let response = ui.interact(
+                        click_rect,
+                        Id::new(("island", &island.id)),
+                        if island.id == "dock" {
+                            Sense::click_and_drag()
+                        } else {
+                            Sense::click()
+                        },
+                    );
                     let bottom_clicked = bottom_strip.is_some_and(|strip| {
                         ui.interact(strip, Id::new("card-bottom-strip"), Sense::click())
                             .clicked()
@@ -2559,6 +2690,44 @@ impl eframe::App for BarApp {
                         && response
                             .hover_pos()
                             .is_some_and(|pos| dock_grid_rect(island.rect).contains(pos));
+                    if island.id == "dock"
+                        && response.is_pointer_button_down_on()
+                        && ui.input(|input| input.pointer.primary_down())
+                    {
+                        if self.dock_press.is_none() {
+                            let origin = ui.input(|input| input.pointer.press_origin());
+                            let (action_index, action_width) = self.dock_action_geometry(now);
+                            if let Some(index) = dock_hover_index(
+                                origin,
+                                island.rect,
+                                self.config.current.modules.dock.icon_size,
+                                self.dock_apps.len(),
+                                self.dock_pinned_count(),
+                                action_index,
+                                action_width,
+                            ) {
+                                if let Some(app) =
+                                    self.dock_apps.get(index).filter(|app| app.pinned)
+                                {
+                                    self.dock_press = Some(DockPress {
+                                        app_id: app.id.clone(),
+                                        started: now,
+                                    });
+                                }
+                            }
+                        }
+                        if let Some(press) = &self.dock_press {
+                            if response.drag_started()
+                                || now.duration_since(press.started) >= Duration::from_millis(350)
+                            {
+                                self.dock_drag = Some(press.app_id.clone());
+                                self.dock_preview = None;
+                                self.close_dock_actions(now);
+                            } else {
+                                ctx.request_repaint_after(Duration::from_millis(350));
+                            }
+                        }
+                    }
                     let expanded_card =
                         island.id == active_card && (card_open || self.card_progress > 0.0);
                     let paint_rect = if expanded_card {
@@ -2848,7 +3017,11 @@ impl eframe::App for BarApp {
                             self.close_dock_actions(now);
                         }
                         ctx.request_repaint();
-                    } else if island.id == "dock" && response.clicked() {
+                    } else if island.id == "dock"
+                        && response.clicked()
+                        && self.dock_drag.is_none()
+                        && self.launcher_state.dragging.is_none()
+                    {
                         let clicked = response.interact_pointer_pos();
                         if let Some((index, action)) = clicked.and_then(|pos| {
                             let index = self.dock_action_geometry(now).0?;
@@ -2964,6 +3137,7 @@ impl eframe::App for BarApp {
                             &mut self.launcher_textures,
                             &mut self.launcher_state,
                             &pins,
+                            &self.config.current.modules.launcher,
                         );
                         match action {
                             Some(cards::LauncherAction::Launch(id)) => {
@@ -2982,6 +3156,14 @@ impl eframe::App for BarApp {
                                 self.toggle_launcher_pin(&id);
                                 ctx.request_repaint();
                             }
+                            Some(cards::LauncherAction::PlaceGrid { id, folder, order }) => {
+                                self.place_launcher_item(id, folder, order);
+                                ctx.request_repaint();
+                            }
+                            Some(cards::LauncherAction::RenameFolder { id, name }) => {
+                                self.rename_launcher_folder(id, name);
+                                ctx.request_repaint();
+                            }
                             None => {}
                         }
                     }
@@ -2994,6 +3176,128 @@ impl eframe::App for BarApp {
                         appearance.border_width,
                         &Palette::for_appearance(&appearance, 1.0),
                     );
+                }
+                let drag_id = self
+                    .launcher_state
+                    .dragging
+                    .clone()
+                    .or_else(|| self.dock_drag.clone());
+                if let Some(dock) = islands
+                    .iter()
+                    .find(|island| island.id == "dock")
+                    .map(|island| island.rect)
+                {
+                    let pointer = ui.input(|input| {
+                        input
+                            .pointer
+                            .hover_pos()
+                            .or_else(|| input.pointer.interact_pos())
+                    });
+                    if let (Some(id), Some(pointer)) = (drag_id.as_deref(), pointer) {
+                        let size = self.config.current.modules.dock.icon_size;
+                        let pinned = self.dock_pinned_count();
+                        if dock.contains(pointer) {
+                            let slot = dock_drop_slot(dock, pointer.x, size, pinned);
+                            let x = if slot < pinned {
+                                dock_icon_left(
+                                    dock,
+                                    slot,
+                                    size,
+                                    pinned,
+                                    self.dock_separator_width(),
+                                ) - DOCK_ICON_GAP / 2.0
+                            } else if pinned > 0 {
+                                dock_icon_left(
+                                    dock,
+                                    pinned - 1,
+                                    size,
+                                    pinned,
+                                    self.dock_separator_width(),
+                                ) + size
+                                    + DOCK_ICON_GAP / 2.0
+                            } else {
+                                dock.left() + DOCK_INSET + GRID_WIDTH + DOCK_ICON_GAP / 2.0
+                            };
+                            ui.painter().rect_filled(
+                                Rect::from_center_size(
+                                    Pos2::new(x, dock.center().y),
+                                    Vec2::new(2.0, size * 0.7),
+                                ),
+                                1.0,
+                                accent.linear_multiply(0.8),
+                            );
+                        }
+                        let ghost = Rect::from_center_size(
+                            pointer + Vec2::new(9.0, -9.0),
+                            Vec2::splat(size),
+                        );
+                        let ghost_painter = ctx.layer_painter(egui::LayerId::new(
+                            egui::Order::Foreground,
+                            egui::Id::new("launcher-drag-ghost"),
+                        ));
+                        ghost_painter.rect_filled(
+                            ghost.expand(3.0),
+                            10.0,
+                            Color32::from_rgba_unmultiplied(35, 39, 53, 210),
+                        );
+                        if let Some(item) = self.launcher_apps.iter().find(|item| item.app.id == id)
+                        {
+                            cards::paint_launcher_icon_on(
+                                ctx,
+                                &ghost_painter,
+                                item,
+                                &mut self.launcher_textures,
+                                ghost,
+                                text,
+                                0.88,
+                            );
+                        } else if let Some(app) = self.dock_apps.iter().find(|app| app.id == id) {
+                            let texture = app.icon.as_ref().and_then(|path| {
+                                self.icon_cache
+                                    .entry(path.clone())
+                                    .or_insert_with(|| load_icon(ctx, path))
+                                    .as_ref()
+                            });
+                            if let Some(texture) = texture {
+                                ghost_painter.image(
+                                    texture.id(),
+                                    ghost,
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE.linear_multiply(0.88),
+                                );
+                            } else {
+                                ghost_painter.text(
+                                    ghost.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    app.name
+                                        .chars()
+                                        .next()
+                                        .unwrap_or('?')
+                                        .to_uppercase()
+                                        .to_string(),
+                                    FontId::proportional(size * 0.6),
+                                    text,
+                                );
+                            }
+                        }
+                        ctx.request_repaint_after(Duration::from_millis(16));
+                    }
+                    if ui.input(|input| input.pointer.any_released()) {
+                        if let (Some(id), Some(pointer)) = (drag_id, pointer) {
+                            if dock.contains(pointer) {
+                                let slot = dock_drop_slot(
+                                    dock,
+                                    pointer.x,
+                                    self.config.current.modules.dock.icon_size,
+                                    self.dock_pinned_count(),
+                                );
+                                self.place_dock_pin(&id, slot);
+                            }
+                        }
+                        self.launcher_state.end_drag();
+                        self.dock_drag = None;
+                        self.dock_press = None;
+                    }
                 }
                 if let Some(osd) = self.volume_osd {
                     if let Some(status) = islands.iter().find(|island| island.id == "system_stats")
@@ -3191,6 +3495,9 @@ impl eframe::App for BarApp {
             ctx.request_repaint();
         }
         let animation_active = self.hidden != target
+            || self.launcher_state.animating(now)
+            || self.launcher_state.dragging.is_some()
+            || self.dock_drag.is_some()
             || self
                 .launcher_morph
                 .as_ref()
@@ -3444,6 +3751,12 @@ fn dock_icon_left(rect: Rect, index: usize, icon_size: f32, pinned: usize, separ
         + DOCK_ICON_GAP
         + (icon_size + DOCK_ICON_GAP) * index as f32
         + if index >= pinned { separator } else { 0.0 }
+}
+
+fn dock_drop_slot(rect: Rect, x: f32, icon_size: f32, pinned: usize) -> usize {
+    (0..pinned)
+        .find(|&index| x < dock_icon_left(rect, index, icon_size, pinned, 0.0) + icon_size / 2.0)
+        .unwrap_or(pinned)
 }
 
 fn dock_shifted_icon_left(

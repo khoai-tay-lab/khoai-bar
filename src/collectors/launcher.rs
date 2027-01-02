@@ -1,4 +1,5 @@
 use crate::collectors::apps::{self, Catalog};
+use crate::config::Launcher;
 use egui::ColorImage;
 use resvg::{tiny_skia, usvg};
 use std::collections::{HashMap, HashSet};
@@ -17,6 +18,7 @@ pub struct Item {
     pub order: Option<usize>,
 }
 
+#[derive(Clone)]
 pub struct Folder {
     pub id: String,
     pub name: String,
@@ -27,6 +29,38 @@ pub struct Folder {
 pub struct Snapshot {
     pub items: Vec<Item>,
     pub folders: Vec<Folder>,
+}
+
+pub fn apply_preferences(items: &[Item], folders: &mut [Folder], prefs: &Launcher) {
+    for folder in folders.iter_mut() {
+        if let Some(name) = prefs
+            .folder_names
+            .get(&folder.id)
+            .filter(|name| !name.trim().is_empty())
+        {
+            folder.name = name.clone();
+        }
+        folder
+            .apps
+            .retain(|index| !prefs.memberships.contains_key(&items[*index].app.id));
+    }
+    for (index, item) in items.iter().enumerate() {
+        if let Some(folder_id) = prefs.memberships.get(&item.app.id) {
+            if let Some(folder) = folders.iter_mut().find(|folder| &folder.id == folder_id) {
+                folder.apps.push(index);
+            }
+        }
+    }
+    for folder in folders {
+        if let Some(order) = prefs.folder_order.get(&folder.id) {
+            folder.apps.sort_by_key(|index| {
+                order
+                    .iter()
+                    .position(|id| id == &items[*index].app.id)
+                    .unwrap_or(usize::MAX)
+            });
+        }
+    }
 }
 
 pub fn spawn() -> Receiver<Snapshot> {
@@ -340,9 +374,54 @@ fn decode_icon(path: &Path) -> Option<ColorImage> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apps, decode_icon, folder_apps, parse_app_picker_layout, quoted_strings, Item};
+    use super::{
+        apply_preferences, apps, decode_icon, folder_apps, parse_app_picker_layout, quoted_strings,
+        Folder, Item,
+    };
+    use crate::config::Launcher;
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn custom_membership_updates_folder_preview_order() {
+        let item = |id: &str| Item {
+            app: apps::App {
+                id: id.into(),
+                name: id.into(),
+                icon: None,
+                windows: Vec::new(),
+                active: false,
+                pinned: false,
+            },
+            path: PathBuf::from(id),
+            keywords: String::new(),
+            categories: String::new(),
+            desktop_ids: vec![id.into()],
+            image: None,
+            order: None,
+        };
+        let items = [item("first.desktop"), item("second.desktop")];
+        let mut folders = [Folder {
+            id: "Utilities".into(),
+            name: "Utilities".into(),
+            apps: vec![0],
+            order: None,
+        }];
+        let mut prefs = Launcher::default();
+        prefs
+            .memberships
+            .insert("second.desktop".into(), "Utilities".into());
+        prefs
+            .folder_names
+            .insert("Utilities".into(), "Tools".into());
+        prefs.folder_order.insert(
+            "Utilities".into(),
+            vec!["second.desktop".into(), "first.desktop".into()],
+        );
+        apply_preferences(&items, &mut folders, &prefs);
+        assert_eq!(folders[0].name, "Tools");
+        assert_eq!(folders[0].apps, [1, 0]);
+    }
 
     #[test]
     fn folder_membership_uses_categories_exclusions_and_desktop_aliases() {

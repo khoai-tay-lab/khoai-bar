@@ -60,9 +60,13 @@ rectangle "khoai-bar" {
   usecase "Search and page installed apps" as LauncherBrowse
   usecase "Browse GNOME app folders" as LauncherFolders
   usecase "Launch or pin a launcher app" as LauncherAction
+  usecase "Reorder launcher apps across pages" as LauncherReorder
+  usecase "Move a launcher app into a folder" as LauncherFolderDrop
+  usecase "Rename a launcher folder" as LauncherRename
   usecase "Manage inline dock actions" as DockActions
   usecase "Preview and manage app windows" as DockPreview
   usecase "Pin or unpin dock app" as DockPin
+  usecase "Drag pin or reorder dock app" as DockDrag
   usecase "Open new app window" as DockNewWindow
   usecase "Close running app windows" as DockClose
 }
@@ -91,8 +95,12 @@ User --> Applications
 User --> LauncherBrowse
 User --> LauncherFolders
 User --> LauncherAction
+User --> LauncherReorder
+User --> LauncherFolderDrop
+User --> LauncherRename
 User --> DockActions
 User --> DockPreview
+User --> DockDrag
 WM --> Start
 WM --> Visibility
 WM --> AppDock
@@ -137,9 +145,14 @@ LauncherBrowse ..> Applications : <<include>>
 LauncherFolders ..> Applications : <<extend>>
 LauncherAction ..> Applications : <<extend>>
 LauncherAction ..> DockPin : <<include>>
+LauncherReorder ..> LauncherBrowse : <<extend>>
+LauncherFolderDrop ..> LauncherFolders : <<extend>>
+LauncherRename ..> LauncherFolders : <<extend>>
 DockActions ..> AppDock : <<extend>>
 DockPreview ..> AppDock : <<extend>>
 DockPin ..> DockActions : <<extend>>
+DockDrag ..> AppDock : <<extend>>
+DockDrag ..> Applications : <<extend>>
 DockNewWindow ..> DockActions : <<extend>>
 DockClose ..> DockActions : <<extend>>
 WM --> DockClose

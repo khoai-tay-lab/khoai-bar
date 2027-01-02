@@ -25,6 +25,10 @@ if (Pointer over app icon?) then (yes)
     :Center the app name tooltip above the pill and clamp at screen edges;
   endif
 endif
+if (Pinned icon held or dragged horizontally?) then (yes)
+  :Close any inline action strip and show a floating ghost and dock insertion marker;
+  :Persist the reordered explicit pin list on a valid drop;
+endif
 if (Right-click app icon?) then (yes)
   :Spring-expand the inline action strip after that icon;
   :Shift later icons and the pill width with the sampled spring;
@@ -50,6 +54,6 @@ else (no)
     endif
   endif
 endif
-:Repaint only while a visual spring moves, hover grace expires, or new input arrives;
+:Repaint only while a visual spring or drag moves, hover grace expires, or new input arrives;
 stop
 @enduml

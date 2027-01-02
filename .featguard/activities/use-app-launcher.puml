@@ -9,6 +9,7 @@ start
 :Deduplicate apps by normalized name or executable target while retaining dock lookup entries and each visible desktop ID and category;
 :Read GNOME folder children, explicit app IDs, categories, excluded app IDs, and names on the same worker;
 :Read and parse GNOME app-picker layout positions on the same worker;
+:Apply saved launcher folder names and membership overrides after the catalog arrives;
 if (Folder settings available and matched apps found?) then (yes)
   :Match explicit IDs or categories, reject exclusions, and assign each app to at most its first visible folder;
   :Publish folders and decoded app icons with source desktop paths;
@@ -30,22 +31,46 @@ if (Dock grid clicked or solo Super released?) then (yes)
     :Show folder cells with four-icon previews and only ungrouped apps at the top level;
   endif
   if (GNOME app-picker positions available?) then (yes)
-    :Order top-level apps and folders by GNOME page position;
+    :Order top-level apps and folders by saved order first, then GNOME page position;
     :Append unplaced entries alphabetically;
   else (no)
-    :Order top-level apps and folders alphabetically;
+    :Order top-level apps and folders by saved order first, then alphabetically;
   endif
   :Lay out eight columns and three padded rows on each full main page;
   :Keep each caption within two rendered lines and reserve its full row height;
   :Scope each app or folder cell with a unique push_id;
   if (Folder clicked?) then (yes)
-    :Open a compact centered inner folder view with title, Back, and Edit pins;
-    :Show up to ten folder apps per page with chevrons and dots;
+    :Dim the launcher grid with a dark scrim and scale and fade in a centered folder card with Lucide Back and Pencil controls;
+    :Show up to ten folder apps per page with dots and no folder chevrons;
+    :Use the Pencil control to focus a centered inline title field and save a renamed folder to config.toml;
     if (Back or click outside inner view?) then (yes)
-      :Return to the main grid;
+      :Scale and fade out the folder and scrim while the original main page returns;
     endif
   endif
-  :Navigate pages with chevrons, wheel, arrow keys, or dots;
+  :Navigate main pages with boundary-aware chevrons, wheel, arrow keys, or dots and folder pages without chevrons;
+  :Slide outgoing and incoming pages side by side for about 220 milliseconds with ease-out timing inside the strict inner grid clip;
+  :Disable pointer hits on the outgoing page;
+  if (App dragged within the grid?) then (yes)
+    :Paint the pointer ghost above the clipped carousel;
+    :Hit-test resting grid rects on the active page and add the page offset to the local slot;
+    :Smoothly shift neighboring icons and outline the active drop slot using the final insertion math;
+    if (Pointer rests by a grid edge for about 400 milliseconds?) then (yes)
+      :Highlight the edge and change to the adjacent page;
+      :Enforce a 600-millisecond cooldown and require the pointer to leave the edge zone before another switch;
+      :Recompute the drop target from the new active page after its slide finishes;
+    endif
+    if (Dropped on a folder cell?) then (yes)
+      :Highlight the folder and move the app into its membership list;
+      :Refresh its four-icon preview;
+    else (grid slot)
+      :Remove the dragged item, shift a forward target back by one, clamp, and persist the top-level or folder item order;
+    endif
+    :Save accepted layout changes to config.toml;
+  endif
+  if (App held or dragged to a dock slot?) then (yes)
+    :Show a floating ghost and dock insertion marker;
+    :Persist the app in the selected dock pin slot;
+  endif
   if (App clicked or Enter on a matching app?) then (yes)
     :Launch the selected app detached with null streams;
     :Close without reclaiming focus from the launched app;
@@ -60,6 +85,6 @@ if (Dock grid clicked or solo Super released?) then (yes)
     :Spring-close the launcher and restore prior focus when appropriate;
   endif
 endif
-:Repaint continuously only while the launcher morph moves;
+:Repaint continuously only while a launcher morph, page or folder transition, or drag is active;
 stop
 @enduml
