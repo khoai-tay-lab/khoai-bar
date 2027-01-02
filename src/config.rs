@@ -190,6 +190,7 @@ pub struct Launcher {
     pub enabled: bool,
     pub label: String,
     pub item_order: Vec<String>,
+    pub item_pages: Vec<Vec<String>>,
     pub folder_order: HashMap<String, Vec<String>>,
     pub memberships: HashMap<String, String>,
     pub folder_names: HashMap<String, String>,
@@ -201,6 +202,7 @@ impl Default for Launcher {
             enabled: false,
             label: "Khoai".into(),
             item_order: Vec::new(),
+            item_pages: Vec::new(),
             folder_order: HashMap::new(),
             memberships: HashMap::new(),
             folder_names: HashMap::new(),
@@ -464,6 +466,10 @@ enabled = true
         let mut store = ConfigStore::at_path(path.clone(), false).unwrap();
         let launcher = &mut store.current.modules.launcher;
         launcher.item_order = vec!["folder:Utilities".into(), "app:editor.desktop".into()];
+        launcher.item_pages = vec![
+            vec!["folder:Utilities".into()],
+            vec!["app:editor.desktop".into()],
+        ];
         launcher
             .memberships
             .insert("editor.desktop".into(), "Utilities".into());
@@ -477,6 +483,7 @@ enabled = true
         let reloaded = ConfigStore::at_path(path.clone(), false).unwrap();
         let launcher = &reloaded.current.modules.launcher;
         assert_eq!(launcher.item_order[0], "folder:Utilities");
+        assert_eq!(launcher.item_pages[1], ["app:editor.desktop"]);
         assert_eq!(launcher.memberships["editor.desktop"], "Utilities");
         assert_eq!(launcher.folder_order["Utilities"], ["editor.desktop"]);
         assert_eq!(launcher.folder_names["Utilities"], "Tools");

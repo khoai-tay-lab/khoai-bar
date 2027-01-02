@@ -9,7 +9,7 @@ if (File changed?) then (yes)
   else (no)
     :Warn and use safe defaults;
   endif
-  :Update panel state, collector interval, Fish command, App Dock pins, GNOME favorites fallback preference, and saved launcher layout;
+  :Update panel state, collector interval, Fish command, App Dock pins, GNOME favorites fallback preference, and saved independent launcher pages;
     :Reapply folder names and membership overrides to the launcher catalog;
   :Select configured monitor;
   :Reset runtime manual hidden state if leaving manual mode;

@@ -273,6 +273,7 @@ pub struct LauncherState {
     edge_hover: Option<(i8, Instant)>,
     edge_cooldown_until: Option<Instant>,
     edge_needs_exit: bool,
+    temporary_pages: usize,
 }
 
 impl LauncherState {
@@ -309,6 +310,7 @@ impl LauncherState {
         self.edge_hover = None;
         self.edge_cooldown_until = None;
         self.edge_needs_exit = false;
+        self.temporary_pages = 0;
     }
 
     pub fn end_drag(&mut self) {
@@ -317,6 +319,7 @@ impl LauncherState {
         self.edge_hover = None;
         self.edge_cooldown_until = None;
         self.edge_needs_exit = false;
+        self.temporary_pages = 0;
     }
 
     pub fn animating(&self, now: Instant) -> bool {
@@ -337,6 +340,7 @@ pub enum LauncherAction {
         id: String,
         folder: Option<String>,
         order: Vec<String>,
+        pages: Option<Vec<Vec<String>>>,
     },
     RenameFolder {
         id: String,
@@ -576,7 +580,23 @@ pub fn show_launcher(
     };
     let rows_per_page = if folder.is_some() { 2 } else { 3 };
     let page_size = columns * rows_per_page;
-    let pages = cells.len().div_ceil(page_size).max(1);
+    let mut page_cells = if folder.is_none() && query.is_empty() {
+        main_cell_pages(&cells, apps, folders, prefs)
+    } else {
+        cells
+            .chunks(page_size)
+            .map(|chunk| chunk.to_vec())
+            .collect::<Vec<_>>()
+    };
+    if page_cells.is_empty() {
+        page_cells.push(Vec::new());
+    }
+    if folder.is_none() && query.is_empty() && state.dragging.is_some() {
+        page_cells.extend((0..state.temporary_pages).map(|_| Vec::new()));
+    } else {
+        state.temporary_pages = 0;
+    }
+    let mut pages = page_cells.len();
     state.page = state.page.min(pages - 1);
     let input_action = child.input(|input| {
         (
@@ -715,16 +735,13 @@ pub fn show_launcher(
     } else if (right_key || scroll_step < -5.0) && state.page + 1 < pages {
         state.page_to(state.page + 1, now);
     }
-    let edge = if state.dragging.is_some() {
+    let edge = if state.dragging.is_some() && inner.is_none() && query.is_empty() {
         pointer
             .filter(|pos| pos.y >= grid.top() && pos.y <= grid.bottom())
             .and_then(|pos| {
-                if pos.x >= grid.left() && pos.x <= grid.left() + 28.0 && state.page > 0 {
+                if pos.x >= card.left() && pos.x < grid.left() && state.page > 0 {
                     Some(-1)
-                } else if pos.x <= grid.right()
-                    && pos.x >= grid.right() - 28.0
-                    && state.page + 1 < pages
-                {
+                } else if pos.x > grid.right() && pos.x <= card.right() {
                     Some(1)
                 } else {
                     None
@@ -741,6 +758,11 @@ pub fn show_launcher(
                 _ => now,
             };
             if now.duration_since(started) >= EDGE_HOVER {
+                if direction > 0 && state.page + 1 == pages {
+                    state.temporary_pages += 1;
+                    page_cells.push(Vec::new());
+                    pages += 1;
+                }
                 state.page_to((state.page as isize + direction as isize) as usize, now);
                 state.edge_cooldown_until = Some(now + EDGE_COOLDOWN);
                 state.edge_needs_exit = true;
@@ -751,16 +773,6 @@ pub fn show_launcher(
         } else {
             state.edge_hover = None;
         }
-        let x = if direction < 0 {
-            grid.left()
-        } else {
-            grid.right() - 28.0
-        };
-        child.painter().rect_filled(
-            Rect::from_min_size(Pos2::new(x, grid.top()), Vec2::new(28.0, grid.height())),
-            8.0,
-            egui::Color32::from_white_alpha(18),
-        );
         child.ctx().request_repaint_after(Duration::from_millis(16));
     } else {
         state.edge_hover = None;
@@ -770,7 +782,8 @@ pub fn show_launcher(
         (true, icons::Glyph::ChevronLeft, state.page > 0),
         (false, icons::Glyph::Chevron, state.page + 1 < pages),
     ] {
-        if !enabled || inner.is_some() {
+        let highlighted = edge == Some(if left { -1 } else { 1 });
+        if (!enabled && !highlighted) || inner.is_some() {
             continue;
         }
         let center = Pos2::new(
@@ -795,13 +808,15 @@ pub fn show_launcher(
             child.id().with(("launcher-page", left)),
             Sense::click(),
         );
-        if response.hovered() {
-            child
-                .painter()
-                .rect_filled(rect, 16.0, egui::Color32::from_white_alpha(13));
+        if response.hovered() || highlighted {
+            child.painter().rect_filled(
+                rect,
+                16.0,
+                egui::Color32::from_white_alpha(if highlighted { 22 } else { 13 }),
+            );
         }
         icons::paint(child.painter(), glyph, center, 20.0, p.text);
-        if response.clicked() {
+        if enabled && response.clicked() {
             if left {
                 state.page_to(state.page - 1, now);
             } else {
@@ -822,20 +837,25 @@ pub fn show_launcher(
         grid.width() / columns as f32,
         grid.height() / rows_per_page as f32,
     );
-    let drop_slot =
-        pointer.and_then(|pos| grid_slot_at(pos, grid, &cells, state.page, columns, page_size));
+    let drop_slot = pointer
+        .and_then(|pos| grid_slot_at(pos, grid, &page_cells[state.page], columns, page_size));
     let drop_folder = if folder.is_none() {
-        drop_slot.and_then(|slot| match cells.get(slot) {
+        drop_slot.and_then(|slot| match page_cells[state.page].get(slot) {
             Some(LauncherCell::Folder(index)) => Some(folders[*index].id.clone()),
             _ => None,
         })
     } else {
         None
     };
-    let mut display_cells = cells.clone();
+    let mut display_pages = page_cells.clone();
     if let (Some(id), Some(slot)) = (state.dragging.as_ref(), drop_slot) {
         if drop_folder.is_none() {
-            display_cells = preview_grid_order(&cells, apps, id, slot);
+            if folder.is_none() && query.is_empty() {
+                display_pages = preview_main_pages(&page_cells, apps, id, Some((state.page, slot)));
+            } else {
+                let flat = preview_grid_order(&cells, apps, id, state.page * page_size + slot);
+                display_pages = flat.chunks(page_size).map(|chunk| chunk.to_vec()).collect();
+            }
         }
     }
     let mut passes = Vec::with_capacity(2);
@@ -865,16 +885,13 @@ pub fn show_launcher(
                 .max_rect(grid),
         );
         page_child.set_clip_rect(grid.intersect(child.clip_rect()));
-        let visible = display_cells
-            .len()
-            .saturating_sub(paint_page * page_size)
-            .min(page_size);
+        let visible = display_pages.get(paint_page).map_or(0, Vec::len);
         let rows = visible.div_ceil(columns);
         let first_row_y = grid.center().y - rows as f32 * cell.y / 2.0;
-        for (slot, entry) in display_cells
-            .iter()
-            .skip(paint_page * page_size)
-            .take(page_size)
+        for (slot, entry) in display_pages
+            .get(paint_page)
+            .into_iter()
+            .flatten()
             .enumerate()
         {
             let row = slot / columns;
@@ -1062,9 +1079,8 @@ pub fn show_launcher(
         }
         if interactive && state.page_move.is_none() && state.dragging.is_some() {
             if let Some(target_idx) = drop_slot.filter(|_| drop_folder.is_none()) {
-                let page_start = paint_page * page_size;
-                if target_idx >= page_start && target_idx <= page_start + visible {
-                    let local_slot = (target_idx - page_start).min(visible.saturating_sub(1));
+                if target_idx <= visible {
+                    let local_slot = target_idx.min(visible.saturating_sub(1));
                     let row = local_slot / columns;
                     let col = local_slot % columns;
                     let row_count = visible.saturating_sub(row * columns).min(columns).max(1);
@@ -1123,15 +1139,41 @@ pub fn show_launcher(
                     })
                     .unwrap_or_default()
             } else {
-                display_cells
+                display_pages
                     .iter()
+                    .flatten()
                     .map(|cell| cell_key(*cell, apps, folders))
                     .collect()
+            };
+            let pages = if folder.is_none() && query.is_empty() {
+                let placed = if drop_folder.is_some() {
+                    preview_main_pages(&page_cells, apps, id, None)
+                } else {
+                    preview_main_pages(
+                        &page_cells,
+                        apps,
+                        id,
+                        Some((state.page, drop_slot.unwrap())),
+                    )
+                };
+                Some(
+                    placed
+                        .iter()
+                        .map(|page| {
+                            page.iter()
+                                .map(|cell| cell_key(*cell, apps, folders))
+                                .collect()
+                        })
+                        .collect(),
+                )
+            } else {
+                None
             };
             return Some(LauncherAction::PlaceGrid {
                 id: id.clone(),
                 folder: destination,
                 order,
+                pages,
             });
         }
     }
@@ -1142,14 +1184,13 @@ fn grid_slot_at(
     pos: Pos2,
     grid: Rect,
     cells: &[LauncherCell],
-    page: usize,
     columns: usize,
     page_size: usize,
 ) -> Option<usize> {
     if !grid.contains(pos) {
         return None;
     }
-    let visible = cells.len().saturating_sub(page * page_size).min(page_size);
+    let visible = cells.len().min(page_size);
     let rows = visible.div_ceil(columns).max(1);
     let cell = Vec2::new(
         grid.width() / columns as f32,
@@ -1165,7 +1206,7 @@ fn grid_slot_at(
         .floor()
         .clamp(0.0, row_count as f32) as usize;
     let local_slot = row * columns + column;
-    Some((page * page_size + local_slot).min(cells.len()))
+    Some(local_slot.min(cells.len()))
 }
 
 fn preview_grid_order(
@@ -1199,6 +1240,87 @@ fn cell_key(cell: LauncherCell, apps: &[launcher::Item], folders: &[launcher::Fo
         LauncherCell::App(index) => format!("app:{}", apps[index].app.id),
         LauncherCell::Folder(index) => format!("folder:{}", folders[index].id),
     }
+}
+
+fn main_cell_pages(
+    cells: &[LauncherCell],
+    apps: &[launcher::Item],
+    folders: &[launcher::Folder],
+    prefs: &LauncherConfig,
+) -> Vec<Vec<LauncherCell>> {
+    if prefs.item_pages.is_empty() {
+        return cells.chunks(24).map(|chunk| chunk.to_vec()).collect();
+    }
+    let mut remaining = cells.to_vec();
+    let mut pages = Vec::new();
+    for saved_page in &prefs.item_pages {
+        let mut page = Vec::new();
+        for key in saved_page.iter().take(24) {
+            if let Some(index) = remaining
+                .iter()
+                .position(|cell| cell_key(*cell, apps, folders) == *key)
+            {
+                page.push(remaining.remove(index));
+            }
+        }
+        pages.push(page);
+    }
+    for cell in remaining {
+        if pages
+            .last()
+            .is_none_or(|page: &Vec<LauncherCell>| page.len() == 24)
+        {
+            pages.push(Vec::new());
+        }
+        pages.last_mut().unwrap().push(cell);
+    }
+    while pages.len() > 1 && pages.last().is_some_and(Vec::is_empty) {
+        pages.pop();
+    }
+    pages
+}
+
+fn preview_main_pages(
+    pages: &[Vec<LauncherCell>],
+    apps: &[launcher::Item],
+    id: &str,
+    target: Option<(usize, usize)>,
+) -> Vec<Vec<LauncherCell>> {
+    let mut result = pages.to_vec();
+    let mut source = None;
+    let mut item = None;
+    for (page_index, page) in result.iter_mut().enumerate() {
+        if let Some(index) = page.iter().position(
+            |entry| matches!(entry, LauncherCell::App(app_index) if apps[*app_index].app.id == id),
+        ) {
+            item = Some(page.remove(index));
+            source = Some((page_index, index));
+            break;
+        }
+    }
+    if item.is_none() {
+        item = apps
+            .iter()
+            .position(|app| app.app.id == id)
+            .map(LauncherCell::App);
+    }
+    if let (Some((page_index, slot)), Some(item)) = (target, item) {
+        if let Some(page) = result.get_mut(page_index) {
+            let adjusted =
+                slot.saturating_sub(usize::from(source.is_some_and(|(from_page, from_slot)| {
+                    from_page == page_index && from_slot < slot
+                })));
+            page.insert(adjusted.min(page.len()), item);
+            if page.len() > 24 {
+                let overflow = page.pop().unwrap();
+                result.push(vec![overflow]);
+            }
+        }
+    }
+    while result.len() > 1 && result.last().is_some_and(Vec::is_empty) {
+        result.pop();
+    }
+    result
 }
 
 fn sort_main_cells(
@@ -1250,8 +1372,10 @@ fn paint_main_backdrop(
         .chain((0..folders.len()).map(LauncherCell::Folder))
         .collect();
     sort_main_cells(&mut cells, apps, folders, prefs);
+    let pages = main_cell_pages(&cells, apps, folders, prefs);
+    let page_cells = pages.get(page).map(Vec::as_slice).unwrap_or(&[]);
     let cell_size = Vec2::new(grid.width() / 8.0, grid.height() / 3.0);
-    let visible = cells.len().saturating_sub(page * 24).min(24);
+    let visible = page_cells.len();
     let rows = visible.div_ceil(8);
     let first_y = grid.center().y - rows as f32 * cell_size.y / 2.0;
     let mut backdrop = ui.new_child(
@@ -1260,7 +1384,7 @@ fn paint_main_backdrop(
             .max_rect(grid),
     );
     backdrop.set_clip_rect(grid.intersect(ui.clip_rect()));
-    for (slot, entry) in cells.iter().skip(page * 24).take(24).enumerate() {
+    for (slot, entry) in page_cells.iter().enumerate() {
         let row = slot / 8;
         let row_count = (visible - row * 8).min(8);
         let x = grid.center().x - row_count as f32 * cell_size.x / 2.0
@@ -3226,34 +3350,60 @@ mod tests {
     }
 
     #[test]
-    fn grid_reorder_uses_absolute_page_targets() {
+    fn grid_reorder_keeps_pages_independent() {
         let grid = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0));
-        let cells: Vec<_> = (0..32).map(LauncherCell::App).collect();
-        let target = |column: f32| {
-            grid_slot_at(
-                Pos2::new(column * 100.0 + 50.0, 150.0),
-                grid,
-                &cells,
-                1,
-                8,
-                24,
-            )
-            .unwrap()
-        };
-        assert_eq!(target(0.0), 24);
-        assert_eq!(target(4.0), 28);
+        let apps: Vec<_> = (0..26)
+            .map(|index| launcher::Item {
+                app: crate::collectors::apps::App {
+                    id: format!("app-{index}"),
+                    name: format!("App {index}"),
+                    icon: None,
+                    windows: Vec::new(),
+                    active: false,
+                    pinned: false,
+                },
+                path: Default::default(),
+                keywords: String::new(),
+                categories: String::new(),
+                desktop_ids: Vec::new(),
+                image: None,
+                order: None,
+            })
+            .collect();
+        let mut pages: Vec<Vec<LauncherCell>> = vec![
+            (0..24).map(LauncherCell::App).collect(),
+            (24..26).map(LauncherCell::App).collect(),
+        ];
+        let target = grid_slot_at(Pos2::new(50.0, 150.0), grid, &pages[1], 8, 24).unwrap();
+        assert_eq!(target, 0);
+        pages = preview_main_pages(&pages, &apps, "app-2", Some((1, target)));
+        assert_eq!(pages[0].len(), 23);
+        assert!(matches!(pages[1][0], LauncherCell::App(2)));
+        assert!(matches!(pages[1][1], LauncherCell::App(24)));
 
-        let mut first: Vec<_> = (0..32).collect();
-        move_to_target(&mut first, 2, target(0.0));
-        assert_eq!(first.iter().position(|item| *item == 2), Some(23));
+        let full = vec![
+            (0..24).map(LauncherCell::App).collect(),
+            (24..26).map(LauncherCell::App).collect(),
+        ];
+        let result = preview_main_pages(&full, &apps, "app-24", Some((0, 0)));
+        assert_eq!(result[0].len(), 24);
+        assert_eq!(result[1].len(), 1);
+        assert!(matches!(result[2][0], LauncherCell::App(23)));
 
-        let mut middle: Vec<_> = (0..32).collect();
-        move_to_target(&mut middle, 2, target(4.0));
-        assert_eq!(middle.iter().position(|item| *item == 2), Some(27));
-
-        let mut same_page: Vec<_> = (0..32).collect();
-        move_to_target(&mut same_page, 25, target(5.0));
-        assert_eq!(same_page.iter().position(|item| *item == 25), Some(28));
+        let mut prefs = LauncherConfig::default();
+        prefs.item_pages = vec![
+            (0..23)
+                .map(|index| format!("app-{index}"))
+                .map(|id| format!("app:{id}"))
+                .collect(),
+            vec!["app:app-24".into()],
+        ];
+        let all: Vec<_> = (0..26).map(LauncherCell::App).collect();
+        let restored = main_cell_pages(&all, &apps, &[], &prefs);
+        assert_eq!(restored[0].len(), 23);
+        assert!(matches!(restored[1][0], LauncherCell::App(24)));
+        assert!(matches!(restored[1][1], LauncherCell::App(23)));
+        assert!(matches!(restored[1][2], LauncherCell::App(25)));
     }
 
     #[test]

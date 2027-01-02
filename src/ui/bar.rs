@@ -2329,7 +2329,13 @@ impl BarApp {
         self.panel_revision = panel.revision;
     }
 
-    fn place_launcher_item(&mut self, id: String, folder: Option<String>, order: Vec<String>) {
+    fn place_launcher_item(
+        &mut self,
+        id: String,
+        folder: Option<String>,
+        order: Vec<String>,
+        pages: Option<Vec<Vec<String>>>,
+    ) {
         let previous = self.config.current.modules.launcher.clone();
         let prefs = &mut self.config.current.modules.launcher;
         prefs
@@ -2345,6 +2351,13 @@ impl BarApp {
             );
         } else {
             prefs.item_order = order;
+        }
+        if let Some(mut pages) = pages {
+            while pages.len() > 1 && pages.last().is_some_and(Vec::is_empty) {
+                pages.pop();
+            }
+            prefs.item_order = pages.iter().flatten().cloned().collect();
+            prefs.item_pages = pages;
         }
         self.save_launcher_preferences(previous);
     }
@@ -3565,8 +3578,13 @@ impl eframe::App for BarApp {
                                 self.toggle_launcher_pin(&id);
                                 ctx.request_repaint();
                             }
-                            Some(cards::LauncherAction::PlaceGrid { id, folder, order }) => {
-                                self.place_launcher_item(id, folder, order);
+                            Some(cards::LauncherAction::PlaceGrid {
+                                id,
+                                folder,
+                                order,
+                                pages,
+                            }) => {
+                                self.place_launcher_item(id, folder, order, pages);
                                 ctx.request_repaint();
                             }
                             Some(cards::LauncherAction::RenameFolder { id, name }) => {

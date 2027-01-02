@@ -43,6 +43,7 @@ class Layout {
 class Modules
 class Launcher {
   +item_order: Vec<String>
+  +item_pages: Vec<Vec<String>>
   +folder_order: HashMap<String, Vec<String>>
   +memberships: HashMap<String, String>
   +folder_names: HashMap<String, String>
@@ -220,6 +221,7 @@ class LauncherState {
   +edge_hover: Option<(i8, Instant)>
   +edge_cooldown_until: Option<Instant>
   +edge_needs_exit: bool
+  +temporary_pages: usize
   +page_move: Option<PageMove>
   +folder_move: Option<FolderMove>
   +dragging: Option<String>
@@ -229,7 +231,7 @@ class LauncherState {
 enum LauncherAction {
   Launch(id)
   TogglePin(id)
-  PlaceGrid(id, folder, order)
+  PlaceGrid(id, folder, order, pages)
   RenameFolder(id, name)
 }
 class Catalog {

@@ -61,7 +61,8 @@ rectangle "khoai-bar" {
   usecase "Search and page installed apps" as LauncherBrowse
   usecase "Browse GNOME app folders" as LauncherFolders
   usecase "Launch or pin a launcher app" as LauncherAction
-  usecase "Reorder launcher apps across pages" as LauncherReorder
+  usecase "Rearrange independent launcher pages" as LauncherReorder
+  usecase "Create a page by dragging to the last margin" as LauncherCreatePage
   usecase "Move a launcher app into a folder" as LauncherFolderDrop
   usecase "Rename a launcher folder" as LauncherRename
   usecase "Manage inline dock actions" as DockActions
@@ -98,6 +99,7 @@ User --> LauncherBrowse
 User --> LauncherFolders
 User --> LauncherAction
 User --> LauncherReorder
+User --> LauncherCreatePage
 User --> LauncherFolderDrop
 User --> LauncherRename
 User --> DockActions
@@ -149,6 +151,7 @@ LauncherFolders ..> Applications : <<extend>>
 LauncherAction ..> Applications : <<extend>>
 LauncherAction ..> DockPin : <<include>>
 LauncherReorder ..> LauncherBrowse : <<extend>>
+LauncherCreatePage ..> LauncherReorder : <<extend>>
 LauncherFolderDrop ..> LauncherFolders : <<extend>>
 LauncherRename ..> LauncherFolders : <<extend>>
 DockActions ..> AppDock : <<extend>>

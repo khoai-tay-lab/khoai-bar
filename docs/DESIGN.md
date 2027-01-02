@@ -231,9 +231,24 @@ overshoot; they never alter the stored spring trajectory.
 - Right-half cards hold their right edge and move left neighbors; left-half cards
   hold their left edge and move right neighbors. Neighbors follow actual spring
   bounds, including overshoot, and keep their row height/baseline.
-- The dock centers at monitor midpoint at rest, uses `max_pinned = 6`, and returns
-  there on collapse. Running underlines are painted overlays, with a wider/brighter
-  focused underline. They never move icon centers. Hide/Pin remains circular.
+- The dock centers at monitor midpoint at rest and returns there on collapse.
+  Running underlines are painted overlays, with a wider/brighter focused
+  underline. They never move icon centers. Hide/Pin remains circular.
+- **Seamless dock expansion (no detached popovers):** Hovering the right-side
+  `^` control expands the dock pill **itself** upward as one unified `Morph`
+  container anchored to the fixed bottom baseline—never render a separate
+  floating card or a title header (e.g., no `"Pinned / quick apps"` label).
+  Inside the expanded dock, keep pinned apps and unpinned running apps strictly
+  separated in two side-by-side grids (left-to-right, top-to-bottom) divided by
+  a full-height vertical line:
+  - **Left zone (Pinned apps):** uncapped in config; display up to **6 columns
+    × 3 rows** (18 items) when expanded.
+  - **Right zone (Unpinned running apps):** display up to **3 columns × 3 rows**
+    (9 items) when expanded.
+  - Opening the left 4-dot App Launcher mirrors this same full pinned + unpinned
+    running layout with the tall divider at the bottom of the launcher.
+  - Update the X11 Shape `Input` mask to match the unified expanded rectangle
+    and use a ~120 ms hover-intent delay to avoid flicker.
 - Manual mode starts pinned; Hide clears the strut and Pin restores it. Autohide,
   smart visibility, global pointer hysteresis and configured delays remain intact.
 - X11 Shape includes current card and island/control input rectangles; transparent
