@@ -149,11 +149,7 @@ impl Catalog {
         };
         let mut apps = Vec::new();
         let mut seen = HashSet::new();
-        let max_pinned = 6;
         for id in pinned {
-            if apps.len() >= max_pinned {
-                break;
-            }
             let app = self.make_app(id, true);
             let key = normalize(&app.id);
             if key.is_empty() || !seen.insert(key) {
@@ -771,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn limits_unique_pins_but_keeps_other_running_apps() {
+    fn keeps_all_unique_pins_and_other_running_apps() {
         let pins: Vec<_> = [
             "app0", "app0", "app1", "app2", "app3", "app4", "app5", "app6", "app7",
         ]
@@ -783,18 +779,28 @@ mod tests {
             icons: HashMap::new(),
             favorites: pins.clone(),
         };
-        let windows = [AppWindow {
-            id: 42,
-            class: "app7".into(),
-            title: "Running".into(),
-            active: true,
-        }];
+        let windows = [
+            AppWindow {
+                id: 42,
+                class: "app7".into(),
+                title: "Running".into(),
+                active: true,
+            },
+            AppWindow {
+                id: 43,
+                class: "app8".into(),
+                title: "Other".into(),
+                active: false,
+            },
+        ];
         for source in [pins.as_slice(), &[]] {
             let apps = catalog.apps(source, &windows);
-            assert_eq!(apps.len(), 7);
-            assert_eq!(apps.iter().filter(|app| app.pinned).count(), 6);
-            assert_eq!(apps[6].windows, vec![42]);
-            assert!(!apps[6].pinned);
+            assert_eq!(apps.len(), 9);
+            assert_eq!(apps.iter().filter(|app| app.pinned).count(), 8);
+            assert_eq!(apps[7].windows, vec![42]);
+            assert!(apps[7].pinned);
+            assert_eq!(apps[8].windows, vec![43]);
+            assert!(!apps[8].pinned);
         }
     }
 

@@ -379,6 +379,15 @@ class BarApp {
   +dock_preview_suppressed: Option<String>
   +dock_press: Option<DockPress>
   +dock_drag: Option<String>
+  +dock_visible_count: usize
+  +quick_open: bool
+  +quick_hover_started: Option<Instant>
+  +quick_last_inside: Option<Instant>
+  +quick_reveal: Animated
+  +quick_pinned_page: usize
+  +quick_running_page: usize
+  +quick_actions: Option<String>
+  +quick_preview_anchor: Option<(String, Rect)>
   +window_close_commands: SyncSender<Window>
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)
@@ -642,7 +651,15 @@ Morph *-- Animated
 Animated --> Spring
 GlassPainter --> Palette
 Palette ..> Appearance
+class QuickAppsLayout {
+  +rect: Rect
+  +pinned_cells: Vec<Rect>
+  +running_cells: Vec<Rect>
+  +actions: Option<Rect>
+}
 class "Expanded cards renderer" as Cards {
+  +quick_apps_layout(dock, screen_width, pinned, running, actions): QuickAppsLayout
+  +paint_quick_apps(ui, layout, pinned_page, pinned_pages, running_page, running_pages)
   +height(id): f32
   +quick_height(context, status): f32
   +airplane_active(context, status): bool
@@ -718,6 +735,7 @@ enum Glyph {
   Pencil
   Chevron
   ChevronDown
+  ChevronUp
   Check
   Pin
   PinOff
@@ -725,6 +743,7 @@ enum Glyph {
   Close
 }
 BarApp ..> LucideRenderer
+Cards ..> QuickAppsLayout
 Cards ..> LucideRenderer
 LucideRenderer --> Glyph
 LucideRenderer ..> IconTextureCache

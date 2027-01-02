@@ -35,7 +35,7 @@ start
 :Center dock app name tooltips for fewer than two windows and expand a clamped title-list preview for multiple windows;
 :Spring-expand inline dock actions after the selected app icon and shift later icons;
 :Overlay running indicators at the dock pill bottom without moving icon centers;
-:Apply stationary island, active card, closing card, launcher card, expanded dock, and visible dock tooltip or preview rectangles to X11 Shape Input only when the rectangles change;
+:Apply stationary island, active card, closing card, launcher card, expanded dock, sampled quick-apps drawer, and visible dock tooltip or preview rectangles to X11 Shape Input only when the rectangles change;
 :Use one spring-sampled expanded Status pill rectangle in Shape Input while the volume strip is visible;
 :Switch cards on one pill click and keep each closing spring until settled;
 :Measure Date and Time height from content and use stable content-fitted allocations for the taller Quick Settings grid, Media, and CPU/RAM;

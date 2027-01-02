@@ -4,7 +4,7 @@
     "app-dock": {
       "id": "app-dock",
       "name": "App Dock catalog and launcher",
-      "description": "Loads desktop entries and icons in XDG data-root priority, retaining higher-priority hidden overrides by desktop file ID. Filters launcher entries by Desktop Entry visibility, current desktop, TryExec, and nonempty Exec target availability, while preserving dock lookup, deduplicated launcher aliases and categories, configured pins or GNOME favorites, and detached launching.",
+      "description": "Loads desktop entries and icons in XDG data-root priority, preserves every unique configured pin or GNOME favorite, merges matching running windows, and launches closed apps detached. Launcher catalog filtering and dock lookup retain desktop visibility and priority rules.",
       "files": [
         "src/collectors/apps.rs"
       ],
@@ -14,7 +14,7 @@
       ],
       "invariants": [
         "Pinned and running references to the same desktop app produce one dock entry.",
-        "The first six unique pinned entries precede temporary running entries and retain their pin state; additional running apps remain visible.",
+        "All unique pinned entries precede temporary running entries and retain their pin state; additional running apps remain available.",
         "Closed apps launch without inheriting the bar's standard streams.",
         "Missing desktop entries or icons use safe names and a UI fallback badge.",
         "PNG icons at 48 pixels or larger are preferred over SVG; scalable icons are preferred over small raster icons.",
@@ -228,7 +228,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row, cards, centered App Dock, and built-in App Launcher with animated page and folder navigation, icon-only folder controls, boundary-aware pagination, stable search, and drag-to-pin dock ordering. Supports clipped 220-millisecond carousel slides, edge-hover cross-page grid dragging, reorder previews, folder drops, inline folder renaming, and saved launcher layout. Edge drag paging has a cooldown, and cross-page reorder preview and persistence share page-aware insertion math.",
+      "description": "Renders the fixed-bottom island row, a centered single-row App Dock with a right-side quick-apps drawer, and the distinct full App Launcher. The drawer pages pinned and running overflow grids, preserves dock actions and window previews, and enters X11 Shape Input while animated. Launcher search, folders, page transitions, and drag ordering remain available.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -271,7 +271,8 @@
         "assets/icons/x.svg",
         "assets/icons/search.svg",
         "assets/icons/chevron-left.svg",
-        "assets/icons/pencil.svg"
+        "assets/icons/pencil.svg",
+        "assets/icons/chevron-up.svg"
       ],
       "dependsOn": [
         "configuration",
@@ -376,7 +377,7 @@
         "App name tooltips for fewer than two windows center on the hovered icon rectangle and clamp to the monitor width only at screen edges; apps with multiple windows show a centered, clamped preview.",
         "The dock action strip expands inside the pill after its app icon, shifts later icons with a spring, closes on action, outside click, Escape, or a second right-click, and stops continuous repaint when settled.",
         "Dock Pin and Unpin persist explicit pins; New Window spawns a detached launcher and Close sends an EWMH request only for running windows.",
-        "The dock pill and visible tooltip or animated window preview enter X11 Shape Input at their sampled positions while the row baseline stays fixed.",
+        "The dock pill, sampled quick-apps drawer, visible tooltip, and animated window preview enter X11 Shape Input while the row baseline stays fixed.",
         "Dock, action strip, Status, Clock, and Quick Settings hover surfaces add at most an approximately five-percent white lift while active indigo tiles remain distinct.",
         "The multi-window preview uses cached X11 titles and window IDs, scrolls when needed, keeps a short pointer grace period, and dismisses on outside press, Escape, row focus, or action strip opening without idle repaint.",
         "Preview row focus requests X11 activation; preview close buttons use the bundled Lucide x glyph and queue a nonblocking close request for only the selected window.",
@@ -396,12 +397,16 @@
         "Launcher main and folder pages render adjacent outgoing and incoming pages inside the inner grid clip, sliding in the navigation direction for about 220 milliseconds with ease-out timing; the outgoing page has no pointer hits.",
         "Folder opening and closing scale and fade subtly while the main grid crossfades behind the folder.",
         "Main pagination arrows are absent at the first and last page boundaries; folder pagination uses dots and wheel or keyboard navigation without arrows.",
-        "A held or dragged launcher app can be dropped into a dock slot; dragging a pinned dock icon can reorder it, and every accepted drop persists the explicit pin order with at most six pins.",
+        "A held or dragged launcher app can be dropped into a dock slot; dragging a pinned dock icon can reorder it, and every accepted drop persists the explicit pin order without dropping existing pins.",
         "Launcher and dock drags show a pointer ghost and dock insertion marker without launching an app or toggling a folder on release.",
         "Grid drags show a floating ghost above the clipped carousel, a smoothly shifting drop gap or rounded slot highlight, and a highlighted folder target. Edge hover changes pages after about 400 milliseconds, then enforces a 600-millisecond cooldown and requires the pointer to leave the edge zone before another switch.",
         "Accepted grid reorders and folder drops persist in config.toml and refresh folder mini previews without disturbing dock drop behavior.",
         "Folder open and close retain scale and fade motion over a dark scrim while the fixed dock baseline, centered title, search alignment, and X11 input shape remain stable.",
-        "Grid reorder targets use the active page offset and resting grid coordinates. Preview and final order remove the source first, subtract one when moving forward, clamp the insertion index, and use the same target index."
+        "Grid reorder targets use the active page offset and resting grid coordinates. Preview and final order remove the source first, subtract one when moving forward, clamp the insertion index, and use the same target index.",
+        "The centered dock pill stays strictly single-row and fits a screen-dependent subset of all saved pins and running apps without changing its height or baseline.",
+        "The right Lucide chevron-up trigger opens a dark rounded quick-apps drawer after about 120 milliseconds of hover intent, with pointer grace on leave; the left grid button continues to open the full paginated App Launcher.",
+        "The quick-apps drawer shows at most six columns by three rows of pinned apps and three columns by three rows of unpinned running overflow per page; paging keeps every saved pin and running overflow app reachable.",
+        "Drawer app clicks focus or launch, right-click opens Pin or Unpin, New Window, and Close actions as applicable, and apps with multiple windows retain the existing preview."
       ]
     },
     "media-playback": {
@@ -530,7 +535,7 @@
         "The viewport remains stable during card animation while the card input shape changes; expansion never increases the collapsed bar strut reservation.",
         "Global left and right button observation does not grab or consume clicks destined for other windows.",
         "Close requests use _NET_CLOSE_WINDOW for the selected app windows without waiting for window termination.",
-        "The input shape includes the sampled expanded dock pill and visible dock tooltip or window preview while transparent gaps remain click-through.",
+        "The input shape includes the sampled dock pill, animated quick-apps drawer, visible tooltip, and window preview while transparent gaps remain click-through.",
         "Preview close requests use a bounded nonblocking queue and a dedicated X11 worker, which sends _NET_CLOSE_WINDOW for only the selected window.",
         "A background XInput listener toggles the launcher only when Super_L or Super_R is pressed and released without another held or pressed key.",
         "The unified launcher surface enters Shape Input at its sampled morph rectangle while the dock baseline and strut stay fixed.",

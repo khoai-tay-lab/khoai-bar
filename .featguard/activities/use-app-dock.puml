@@ -2,13 +2,29 @@
 title Use App Dock
 start
 :Read configured pins or GNOME favorites when fallback is enabled;
-:Select the first six unique pinned apps and retain other running apps;
+:Retain every unique pin and all other running apps;
 :Poll normal X11 windows and focused window;
 :Merge pinned and running references and load app icons;
 :Center the dock pill on the selected monitor;
 :Keep dock height and row baseline fixed;
+:Fit a screen-dependent subset in one dock row and reserve a right Lucide chevron-up trigger;
 :Draw the Applications grid and centered app icons with a dark pill surface;
 :Paint one faint running or focused icon fill and a single dash or two marks for multiple windows;
+if (Pointer rests over the right quick-apps trigger for about 120 milliseconds?) then (yes)
+  :Close inline dock actions, animate a dark rounded drawer directly above the dock, and include its sampled rectangle in X11 Shape Input;
+  :Show up to six columns by three rows of pinned quick apps per page;
+  :Show up to three columns by three rows of unpinned running overflow per page below a divider;
+  :Use page controls to reach every retained pin and running overflow app;
+  if (Drawer app has multiple windows and is hovered?) then (yes)
+    :Show the same centered and clamped multi-window preview;
+  endif
+  if (Drawer app clicked?) then (yes)
+    :Focus a running window or launch the closed app;
+  elseif (Drawer app right-clicked?) then (yes)
+    :Show applicable Pin or Unpin, New Window, and Close actions;
+  endif
+  :Close after pointer leave grace, Escape, launcher opening, or dock disable;
+endif
 if (Pointer over app icon?) then (yes)
   :Measure the hovered icon rectangle and replace its running fill with one thirteen-alpha white overlay;
   if (App has at least two windows and action strip is closed?) then (yes)
@@ -27,7 +43,7 @@ if (Pointer over app icon?) then (yes)
 endif
 if (Pinned icon held or dragged horizontally?) then (yes)
   :Close any inline action strip and show a floating ghost and dock insertion marker;
-  :Persist the reordered explicit pin list on a valid drop;
+  :Persist the reordered explicit pin list on a valid drop without discarding other pins;
 endif
 if (Right-click app icon?) then (yes)
   :Spring-expand the inline action strip after that icon;

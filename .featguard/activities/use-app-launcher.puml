@@ -69,13 +69,13 @@ if (Dock grid clicked or solo Super released?) then (yes)
   endif
   if (App held or dragged to a dock slot?) then (yes)
     :Show a floating ghost and dock insertion marker;
-    :Persist the app in the selected dock pin slot;
+    :Persist the app in the selected dock pin slot without discarding existing pins;
   endif
   if (App clicked or Enter on a matching app?) then (yes)
     :Launch the selected app detached with null streams;
     :Close without reclaiming focus from the launched app;
   elseif (App right-clicked or selected while editing pins?) then (yes)
-    :Toggle its persisted dock pin;
+    :Toggle its persisted dock pin without a six-app cap;
   endif
   if (Escape and search is nonempty?) then (yes)
     :Clear search and retain TextEdit focus;

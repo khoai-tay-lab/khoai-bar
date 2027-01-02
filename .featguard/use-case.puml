@@ -56,6 +56,7 @@ rectangle "khoai-bar" {
   usecase "View and manage world clocks" as WorldClocks
   usecase "Browse monthly calendar" as Calendar
   usecase "Use App Dock" as AppDock
+  usecase "Browse quick apps drawer" as QuickApps
   usecase "Open built-in App Launcher" as Applications
   usecase "Search and page installed apps" as LauncherBrowse
   usecase "Browse GNOME app folders" as LauncherFolders
@@ -91,6 +92,7 @@ User --> Dashboard
 User --> WorldClocks
 User --> Calendar
 User --> AppDock
+User --> QuickApps
 User --> Applications
 User --> LauncherBrowse
 User --> LauncherFolders
@@ -141,6 +143,7 @@ Display ..> Bluetooth : <<include>>
 Display ..> Volume : <<include>>
 ManualVisibility ..> Visibility : <<extend>>
 Applications ..> AppDock : <<extend>>
+QuickApps ..> AppDock : <<extend>>
 LauncherBrowse ..> Applications : <<include>>
 LauncherFolders ..> Applications : <<extend>>
 LauncherAction ..> Applications : <<extend>>
