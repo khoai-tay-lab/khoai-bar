@@ -7,16 +7,18 @@ start
 :Merge pinned and running references and load app icons;
 :Center the dock pill on the selected monitor;
 :Keep the collapsed dock row and its bottom baseline fixed;
-:Fit a screen-dependent subset in one dock row and reserve a right Lucide chevron-up trigger;
+:Fit at most six pinned icons and three unpinned running icons in Row 0, reserving a running slot when one exists;
+:Reserve a right Lucide chevron-up trigger;
+:Draw the pinned/running divider in Row 0 whenever an unpinned running app exists;
 :Draw the Applications grid and centered app icons with a dark pill surface;
 :Paint one faint running or focused icon fill and a single dash or two marks for multiple windows;
 if (Pointer rests over the right quick-apps trigger for about 120 milliseconds?) then (yes)
   :Close inline dock actions, smoothly expand the same rounded dock pill upward, and include its sampled full rectangle in X11 Shape Input;
   :Treat the fixed collapsed dock row as Row 0 with at most six pinned and three unpinned running icons;
   :Show only remaining pinned apps in the left zone and unpinned running apps in the right zone;
-  :Anchor both zones to the Row 0 divider and icon pitch, then fill overflow left to right from the row immediately above Row 0 upward with at most two overflow rows per zone;
+  :Anchor both zones to the same Row 0 divider, slot size, icon draw size, padding, and pitch, then fill overflow left to right from the row immediately above Row 0 upward with at most two overflow rows per zone;
   :Keep the dock compact when Row 0 contains every app;
-  :Draw one vertical divider through the icon rows from the bottom of Row 0 icons to the top of the highest occupied overflow row, outside dock padding;
+  :Extend the Row 0 divider through the icon rows to the top of the highest occupied overflow row, outside dock padding;
   :Use Lucide page controls to reach every retained pin and unpinned running app;
   if (Expanded dock app has multiple windows and is hovered?) then (yes)
     :Show the same centered and clamped multi-window preview;

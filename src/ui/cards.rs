@@ -64,13 +64,13 @@ pub fn quick_apps_layout(
         Pos2::new(pinned_right, row0_bottom),
     );
     let top_space = if visible_rows > 0 { 22.0 } else { 0.0 } + if actions { 42.0 } else { 0.0 };
-    let left = if visible_rows == 0 {
+    let left = if visible_rows == 0 || pinned == 0 {
         dock.left()
     } else {
         dock.left().min(pinned_zone_rect.left() - 12.0)
     }
     .max(4.0);
-    let right = if visible_rows == 0 {
+    let right = if visible_rows == 0 || running == 0 {
         dock.right()
     } else {
         dock.right().max(running_zone_right + 12.0)
@@ -3322,6 +3322,25 @@ mod tests {
             layout.pinned_cells[1].left() - layout.pinned_cells[0].right(),
             8.0
         );
+    }
+
+    #[test]
+    fn running_overflow_keeps_the_dock_slot_grid_without_an_empty_pinned_zone() {
+        let dock = Rect::from_min_size(Pos2::new(280.0, 480.0), Vec2::new(300.0, 56.0));
+        let divider_x = 410.0;
+        let layout = quick_apps_layout(dock, 800.0, 0, 4, divider_x, 40.0, 8.0, true, false);
+        assert_eq!(layout.rect.left(), dock.left());
+        assert!(layout.pinned_cells.is_empty());
+        assert!(layout
+            .running_cells
+            .iter()
+            .all(|cell| cell.size() == Vec2::splat(40.0)));
+        assert_eq!(layout.running_cells[0].left(), divider_x + 8.5);
+        assert_eq!(
+            layout.running_cells[1].left() - layout.running_cells[0].left(),
+            48.0
+        );
+        assert_eq!(layout.divider.unwrap().0.x, divider_x);
     }
 
     #[test]

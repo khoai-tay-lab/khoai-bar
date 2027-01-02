@@ -308,6 +308,7 @@ pub struct BarApp {
     launcher_outside_armed: bool,
     dock_apps: Vec<apps::App>,
     dock_visible_count: usize,
+    dock_visible_pinned: usize,
     dock_windows: HashMap<Window, String>,
     dock_actions: Option<DockActionStrip>,
     dock_action_width: Animated,
@@ -427,6 +428,7 @@ impl BarApp {
             launcher_outside_armed: false,
             dock_apps: Vec::new(),
             dock_visible_count: 0,
+            dock_visible_pinned: 0,
             dock_windows: HashMap::new(),
             dock_actions: None,
             dock_action_width: Animated::new(0.0),
@@ -1198,27 +1200,16 @@ impl BarApp {
             .min(640.0)
             .max(base);
         let pinned_total = self.dock_apps.iter().take_while(|app| app.pinned).count();
-        let mut visible = 0;
-        for count in 1..=self.dock_apps.len() {
-            let pinned_visible = count.min(pinned_total);
-            let running_visible = count.saturating_sub(pinned_total);
-            if pinned_visible > 6 || running_visible > 3 {
-                break;
-            }
-            let separator = if pinned_total > 0 && pinned_total < count {
-                DOCK_ICON_GAP + 1.0
-            } else {
-                0.0
-            };
-            if dock_width_for(config.modules.dock.icon_size, count, separator)
-                + self.dock_action_width.value(now)
-                > max_width
-            {
-                break;
-            }
-            visible = count;
-        }
-        self.dock_visible_count = visible;
+        let running_total = self.dock_apps.len() - pinned_total;
+        let (pinned_visible, running_visible) = dock_row_counts(
+            config.modules.dock.icon_size,
+            max_width,
+            self.dock_action_width.value(now),
+            pinned_total,
+            running_total,
+        );
+        self.dock_visible_pinned = pinned_visible;
+        self.dock_visible_count = pinned_visible + running_visible;
         let dock_width = self.dock_width(now);
         let dock_start = centered_dock_left(screen_left, screen_width, dock_width);
         let center_start = dock_start - group_width(&center) - gap;
@@ -1252,25 +1243,42 @@ impl BarApp {
     }
 
     fn dock_pinned_count(&self) -> usize {
-        self.dock_apps
-            .iter()
-            .take(self.dock_visible_count)
-            .take_while(|app| app.pinned)
-            .count()
+        self.dock_visible_pinned
+    }
+
+    fn dock_visible_app_index(&self, slot: usize) -> usize {
+        if slot < self.dock_visible_pinned {
+            slot
+        } else {
+            self.dock_apps.iter().take_while(|app| app.pinned).count() + slot
+                - self.dock_visible_pinned
+        }
+    }
+
+    fn dock_visible_slot(&self, index: usize) -> Option<usize> {
+        let pinned_total = self.dock_apps.iter().take_while(|app| app.pinned).count();
+        if index < self.dock_visible_pinned {
+            Some(index)
+        } else if index >= pinned_total
+            && index - pinned_total < self.dock_visible_count - self.dock_visible_pinned
+        {
+            Some(self.dock_visible_pinned + index - pinned_total)
+        } else {
+            None
+        }
     }
 
     fn dock_separator_width(&self) -> f32 {
-        let pinned = self.dock_pinned_count();
-        if pinned > 0 && pinned < self.dock_visible_count {
+        if self.dock_pinned_count() < self.dock_visible_count {
             DOCK_ICON_GAP + 1.0
         } else {
             0.0
         }
     }
 
-    fn dock_grid_divider_x(&self, dock: Rect, pinned_total: usize) -> f32 {
+    fn dock_grid_divider_x(&self, dock: Rect) -> f32 {
         let size = self.config.current.modules.dock.icon_size;
-        let pinned_row0 = pinned_total.min(self.dock_visible_count);
+        let pinned_row0 = self.dock_pinned_count();
         let running_row0 = self.dock_visible_count - pinned_row0;
         if pinned_row0 > 0 && running_row0 > 0 {
             dock_separator_x(dock, pinned_row0, size, self.dock_separator_width())
@@ -1280,7 +1288,7 @@ impl BarApp {
                 + DOCK_ICON_GAP
                 + 0.5
         } else if running_row0 > 0 {
-            dock_icon_left(dock, 0, size, 0, 0.0) - DOCK_ICON_GAP - 0.5
+            dock_icon_left(dock, 0, size, 0, self.dock_separator_width()) - DOCK_ICON_GAP - 0.5
         } else {
             dock.center().x
         }
@@ -1298,7 +1306,8 @@ impl BarApp {
         let index = self
             .dock_actions
             .as_ref()
-            .and_then(|strip| self.dock_apps.iter().position(|app| app.id == strip.app_id));
+            .and_then(|strip| self.dock_apps.iter().position(|app| app.id == strip.app_id))
+            .and_then(|index| self.dock_visible_slot(index));
         (
             index,
             index.map_or(0.0, |_| self.dock_action_width.value(now)),
@@ -1387,8 +1396,8 @@ impl BarApp {
                 .rect_filled(grid, 9.0, with_alpha(accent, 0.03));
         }
         paint_app_grid(ui.painter(), grid, if grid_hover { accent } else { text });
-        if separator > 0.0 && show_separator {
-            let x = dock_separator_x(rect, pinned, size, separator)
+        if show_separator && self.dock_apps.iter().any(|app| !app.pinned) {
+            let x = self.dock_grid_divider_x(rect)
                 + if action_index.is_some_and(|index| index < pinned) {
                     action_width
                 } else {
@@ -1405,12 +1414,8 @@ impl BarApp {
                 ),
             );
         }
-        for (index, app) in self
-            .dock_apps
-            .iter()
-            .take(self.dock_visible_count)
-            .enumerate()
-        {
+        for index in 0..self.dock_visible_count {
+            let app = &self.dock_apps[self.dock_visible_app_index(index)];
             let center = Pos2::new(
                 dock_shifted_icon_left(
                     rect,
@@ -1497,7 +1502,7 @@ impl BarApp {
         }
         if let Some(index) = action_index {
             if action_width > 0.5 {
-                let app = &self.dock_apps[index];
+                let app = &self.dock_apps[self.dock_visible_app_index(index)];
                 let icon_right = dock_shifted_icon_left(
                     rect,
                     index,
@@ -1558,7 +1563,7 @@ impl BarApp {
         suspended: bool,
     ) -> (Option<Rect>, Option<Rect>) {
         let pinned_total = self.dock_apps.iter().take_while(|app| app.pinned).count();
-        let pinned_row0 = pinned_total.min(self.dock_visible_count);
+        let pinned_row0 = self.dock_pinned_count();
         let running_row0 = self.dock_visible_count.saturating_sub(pinned_row0);
         let pinned_overflow = pinned_total - pinned_row0;
         let running_overflow = self.dock_apps.len() - pinned_total - running_row0;
@@ -1581,10 +1586,10 @@ impl BarApp {
             screen_width,
             pinned_total.saturating_sub(pinned_start),
             self.dock_apps.len().saturating_sub(running_start),
-            self.dock_grid_divider_x(dock, pinned_total),
+            self.dock_grid_divider_x(dock),
             self.config.current.modules.dock.icon_size,
             DOCK_ICON_GAP,
-            pinned_total > 0 && pinned_total < self.dock_apps.len(),
+            pinned_total < self.dock_apps.len(),
             self.quick_actions.is_some(),
         );
         let pointer = ui.input(|input| input.pointer.hover_pos());
@@ -1825,7 +1830,7 @@ impl BarApp {
         index: usize,
         inside_launcher: bool,
     ) {
-        let hit = cell.shrink(2.0);
+        let hit = cell;
         let response = ui.interact(hit, Id::new(("quick-app", &app.id)), Sense::click());
         let running = !app.windows.is_empty();
         if response.hovered() || running {
@@ -1837,10 +1842,10 @@ impl BarApp {
                 8
             };
             ui.painter()
-                .rect_filled(hit, 9.0, Color32::from_white_alpha(alpha));
+                .rect_filled(hit.expand(1.0), 9.0, Color32::from_white_alpha(alpha));
         }
-        let size = (hit.width() - 7.0).min(39.0).max(8.0);
-        let center = hit.center() - Vec2::new(0.0, if running { 2.0 } else { 0.0 });
+        let size = hit.width() - 2.0;
+        let center = hit.center();
         let texture = app.icon.as_ref().and_then(|path| {
             self.icon_cache
                 .entry(path.clone())
@@ -1860,7 +1865,10 @@ impl BarApp {
             ui.painter().rect_filled(
                 Rect::from_center_size(center, Vec2::splat(size)),
                 7.0,
-                Color32::from_white_alpha(25),
+                with_alpha(
+                    Palette::for_appearance(&self.config.current.appearance, 0.0).accent,
+                    0.28,
+                ),
             );
             ui.painter().text(
                 center,
@@ -1871,8 +1879,8 @@ impl BarApp {
                     .unwrap_or('?')
                     .to_uppercase()
                     .to_string(),
-                FontId::proportional(size * 0.55),
-                Color32::WHITE,
+                FontId::proportional(hit.width() * 0.60),
+                Palette::for_appearance(&self.config.current.appearance, 0.0).text,
             );
         }
         if running {
@@ -1920,7 +1928,7 @@ impl BarApp {
         now: Instant,
     ) {
         let pinned_total = self.dock_apps.iter().take_while(|app| app.pinned).count();
-        let pinned_row0 = pinned_total.min(self.dock_visible_count);
+        let pinned_row0 = self.dock_pinned_count();
         let running_row0 = self.dock_visible_count.saturating_sub(pinned_row0);
         let pinned_overflow = pinned_total - pinned_row0;
         let running_overflow = self.dock_apps.len() - pinned_total - running_row0;
@@ -1936,10 +1944,10 @@ impl BarApp {
             screen_width,
             pinned_total.saturating_sub(pinned_start),
             self.dock_apps.len().saturating_sub(running_start),
-            self.dock_grid_divider_x(dock, pinned_total),
+            self.dock_grid_divider_x(dock),
             self.config.current.modules.dock.icon_size,
             DOCK_ICON_GAP,
-            pinned_total > 0 && pinned_total < self.dock_apps.len(),
+            pinned_total < self.dock_apps.len(),
             false,
         );
         let mut grid = ui.new_child(
@@ -2055,7 +2063,8 @@ impl BarApp {
             pinned,
             action_index,
             action_width,
-        );
+        )
+        .map(|slot| self.dock_visible_app_index(slot));
         let quick_hover = self.quick_preview_anchor.as_ref().and_then(|(id, rect)| {
             (self.quick_open && pointer.is_some_and(|pos| rect.contains(pos)))
                 .then(|| self.dock_apps.iter().position(|app| &app.id == id))
@@ -2333,7 +2342,7 @@ impl BarApp {
         let size = self.config.current.modules.dock.icon_size;
         let pinned = self.dock_pinned_count();
         let separator = self.dock_separator_width();
-        let app = &self.dock_apps[index];
+        let app = &self.dock_apps[self.dock_visible_app_index(index)];
         let icon_right =
             dock_shifted_icon_left(rect, index, size, pinned, separator, Some(index), width) + size;
         let visible = Rect::from_min_max(
@@ -3316,8 +3325,10 @@ impl eframe::App for BarApp {
                                 action_index,
                                 action_width,
                             ) {
-                                if let Some(app) =
-                                    self.dock_apps.get(index).filter(|app| app.pinned)
+                                if let Some(app) = self
+                                    .dock_apps
+                                    .get(self.dock_visible_app_index(index))
+                                    .filter(|app| app.pinned)
                                 {
                                     self.dock_press = Some(DockPress {
                                         app_id: app.id.clone(),
@@ -3628,7 +3639,7 @@ impl eframe::App for BarApp {
                             action_index,
                             action_width,
                         ) {
-                            self.toggle_dock_actions(index, now);
+                            self.toggle_dock_actions(self.dock_visible_app_index(index), now);
                         } else {
                             self.close_dock_actions(now);
                         }
@@ -3642,7 +3653,7 @@ impl eframe::App for BarApp {
                         if let Some((index, action)) = clicked.and_then(|pos| {
                             let index = self.dock_action_geometry(now).0?;
                             self.dock_action_at(island.rect, pos, now)
-                                .map(|action| (index, action))
+                                .map(|action| (self.dock_visible_app_index(index), action))
                         }) {
                             self.run_dock_action(index, action);
                             self.close_dock_actions(now);
@@ -3665,6 +3676,7 @@ impl eframe::App for BarApp {
                                 self.platform.forget_launcher_focus();
                                 self.launcher_open = false;
                             }
+                            let index = self.dock_visible_app_index(index);
                             self.activate_app(index);
                             self.dock_preview_suppressed =
                                 self.dock_apps.get(index).map(|app| app.id.clone());
@@ -4034,7 +4046,7 @@ impl eframe::App for BarApp {
                                     ui,
                                     icon_rect,
                                     dock.rect,
-                                    &self.dock_apps[index].name,
+                                    &self.dock_apps[self.dock_visible_app_index(index)].name,
                                     screen_width,
                                 ))
                             } else if let (Some(index), Some(strip)) =
@@ -4043,7 +4055,7 @@ impl eframe::App for BarApp {
                                 if !strip.open {
                                     return None;
                                 }
-                                let app = &self.dock_apps[index];
+                                let app = &self.dock_apps[self.dock_visible_app_index(index)];
                                 let icon_right = dock_shifted_icon_left(
                                     dock.rect,
                                     index,
@@ -4360,6 +4372,28 @@ fn dock_width_for(icon_size: f32, count: usize, separator: f32) -> f32 {
     DOCK_INSET * 2.0 + GRID_WIDTH + icons_width + DOCK_ICON_GAP + QUICK_TRIGGER_WIDTH
 }
 
+fn dock_row_counts(
+    icon_size: f32,
+    max_width: f32,
+    action_width: f32,
+    pinned_total: usize,
+    running_total: usize,
+) -> (usize, usize) {
+    let mut pinned = 0;
+    let mut running = usize::from(running_total > 0);
+    let fits = |pins: usize, apps: usize| {
+        let separator = if apps > 0 { DOCK_ICON_GAP + 1.0 } else { 0.0 };
+        dock_width_for(icon_size, pins + apps, separator) + action_width <= max_width
+    };
+    while pinned < pinned_total.min(6) && fits(pinned + 1, running) {
+        pinned += 1;
+    }
+    while running < running_total.min(3) && fits(pinned, running + 1) {
+        running += 1;
+    }
+    (pinned, running)
+}
+
 fn quick_trigger_rect(rect: Rect) -> Rect {
     Rect::from_center_size(
         Pos2::new(
@@ -4452,7 +4486,7 @@ fn dock_hover_index(
     if !rect.contains(pos) {
         return None;
     }
-    let separator = if pinned > 0 && pinned < count {
+    let separator = if pinned < count {
         DOCK_ICON_GAP + 1.0
     } else {
         0.0
@@ -5139,6 +5173,41 @@ mod tests {
         let first_unpinned_left = dock_icon_left(rect, 2, 40.0, 2, separator);
         let divider = dock_separator_x(rect, 2, 40.0, separator);
         assert_eq!(divider - last_pinned_right, first_unpinned_left - divider);
+    }
+
+    #[test]
+    fn dock_row_reserves_running_columns_after_pins_overflow() {
+        let separator = DOCK_ICON_GAP + 1.0;
+        assert_eq!(dock_row_counts(40.0, 640.0, 0.0, 8, 5), (6, 3));
+        assert_eq!(
+            dock_row_counts(40.0, dock_width_for(40.0, 4, separator), 0.0, 8, 5),
+            (3, 1)
+        );
+        assert_eq!(dock_row_counts(40.0, 640.0, 0.0, 8, 0), (6, 0));
+    }
+
+    #[test]
+    fn running_only_dock_places_divider_between_grid_and_icon() {
+        let separator = DOCK_ICON_GAP + 1.0;
+        let rect = Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(dock_width_for(40.0, 1, separator), 56.0),
+        );
+        let icon_left = dock_icon_left(rect, 0, 40.0, 0, separator);
+        let divider = icon_left - DOCK_ICON_GAP - 0.5;
+        assert_eq!(divider - dock_grid_rect(rect).right(), icon_left - divider);
+        assert_eq!(
+            dock_hover_index(
+                Some(Pos2::new(icon_left + 20.0, rect.center().y)),
+                rect,
+                40.0,
+                1,
+                0,
+                None,
+                0.0,
+            ),
+            Some(0)
+        );
     }
 
     #[test]

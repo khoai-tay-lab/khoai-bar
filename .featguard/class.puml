@@ -382,6 +382,7 @@ class BarApp {
   +dock_press: Option<DockPress>
   +dock_drag: Option<String>
   +dock_visible_count: usize
+  +dock_visible_pinned: usize
   +quick_open: bool
   +quick_hover_started: Option<Instant>
   +quick_last_inside: Option<Instant>
@@ -391,7 +392,7 @@ class BarApp {
   +quick_actions: Option<String>
   +quick_preview_anchor: Option<(String, Rect)>
   -paint_launcher_dock_grid(context, ui, dock, screen_width, now)
-  -dock_grid_divider_x(dock, pinned_total): f32
+  -dock_grid_divider_x(dock): f32
   +window_close_commands: SyncSender<Window>
   +art_cache: HashMap<String, TextureHandle>
   +new(config, platform, receiver, interval, process_view_active, context)

@@ -229,7 +229,7 @@
     "island-ui": {
       "id": "island-ui",
       "name": "Floating island interface",
-      "description": "Renders the fixed-bottom island row, centered single-row App Dock, compact upward-expanding overflow grid, and App Launcher with the same Row 0 and overflow layout at its bottom. The launcher retains independently persisted pages, drag paging, search, folders, page transitions, dock actions, and X11 Shape Input.",
+      "description": "Renders the fixed-bottom island row, centered single-row App Dock with a persistent pinned/running divider, and an upward-expanding overflow grid on the same column and icon sizing. The App Launcher uses the same Row 0 and overflow layout at its bottom and retains independently persisted pages, drag paging, search, folders, page transitions, dock actions, and X11 Shape Input.",
       "files": [
         "src/ui/mod.rs",
         "src/ui/bar.rs",
@@ -406,7 +406,7 @@
         "Grid reorder targets use the active page and resting grid coordinates. Preview and final placement remove the source first, adjust forward insertion within that page, and never pull items from the next page into the source page.",
         "The centered dock pill stays single-row when collapsed and fits a screen-dependent subset of all saved pins and running apps without changing its bottom baseline.",
         "The right Lucide chevron-up trigger smoothly expands the dock pill upward as one rounded surface after about 120 milliseconds of hover intent, with pointer grace on leave; the left grid button continues to open the full paginated App Launcher.",
-        "The expanded dock and launcher bottom area use the collapsed dock as Row 0, show each remaining pin or unpinned running app only once in separate left six-column and right three-column zones, fill overflow left to right from the row above Row 0 upward, and use at most three occupied rows per zone. No overflow leaves the dock compact. One divider spans from the bottom of Row 0 to the top of the highest occupied row; paging keeps every saved pin and running app reachable.",
+        "The expanded dock and launcher bottom area use the collapsed dock as Row 0, show each remaining pin or unpinned running app only once in separate left six-column and right three-column zones, fill overflow left to right from the row above Row 0 upward, and use at most three occupied rows per zone. Row 0 reserves a running icon whenever an unpinned running app exists. One divider remains visible in Row 0 and extends to the top of the highest occupied overflow row at the same x coordinate; paging keeps every saved pin and running app reachable. All dock rows use the same icon slot size, draw size, and padding.",
         "Drawer app clicks focus or launch, right-click opens Pin or Unpin, New Window, and Close actions as applicable, and apps with multiple windows retain the existing preview.",
         "Dragging over the right arrow margin on the last page creates a temporary empty page; accepted drops persist it, while canceled drags and removal of the final item prune trailing empty pages.",
         "Moving an item between launcher pages keeps other pages' items in place; a full destination page spills only its own last item to a new trailing page."
